@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from celery import Celery
+from celery.schedules import crontab
 from kombu import Queue
 
 from app.core.config import get_settings
@@ -21,6 +22,7 @@ celery_app = Celery(
     "apparel_ai_cockpit",
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
+    include=["app.tasks.alert_tasks"],
 )
 
 celery_app.conf.update(
@@ -30,20 +32,29 @@ celery_app.conf.update(
     result_serializer="json",
     accept_content=["json"],
     task_default_queue="queue_patrol",
-    task_queues=tuple(Queue(name) for name in ISOLATED_QUEUES),
+    task_queues=tuple(Queue(name, routing_key=name) for name in ISOLATED_QUEUES),
     task_routes={
-        "app.tasks.health.*": {"queue": "queue_patrol"},
-        "app.tasks.patrol.*": {"queue": "queue_patrol"},
-        "app.tasks.ai_patrol.*": {"queue": "queue_ai_patrol"},
-        "app.tasks.inventory.*": {"queue": "queue_inventory"},
-        "app.tasks.integration.*": {"queue": "queue_integration"},
+        "app.tasks.health.*": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
+        "app.tasks.patrol.*": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
+        "app.tasks.ai_patrol.*": {"queue": "queue_ai_patrol", "routing_key": "queue_ai_patrol"},
+        "app.tasks.inventory.*": {"queue": "queue_inventory", "routing_key": "queue_inventory"},
+        "app.tasks.integration.*": {
+            "queue": "queue_integration",
+            "routing_key": "queue_integration",
+        },
     },
     task_track_started=True,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
-    # JOB-001 ~ JOB-011 beat schedules will be registered incrementally in Sprint 1-5
-    beat_schedule={},
+    # JOB-010 registered in DEV-006; remaining JOB-001~011 schedules added incrementally
+    beat_schedule={
+        "job-010-sla-overdue-escalation-15m": {
+            "task": "app.tasks.patrol.scan_overdue_alerts_and_escalate",
+            "schedule": crontab(minute="*/15"),
+            "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
+        },
+    },
 )
 
 

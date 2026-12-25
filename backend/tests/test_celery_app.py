@@ -25,6 +25,13 @@ def test_celery_configuration_matches_spec_07() -> None:
         "queue_integration",
     }
     assert set(ISOLATED_QUEUES) == configured_queues
+    for queue in celery_app.conf.task_queues:
+        assert queue.routing_key == queue.name
+
+    assert "job-010-sla-overdue-escalation-15m" in celery_app.conf.beat_schedule
+    job_010 = celery_app.conf.beat_schedule["job-010-sla-overdue-escalation-15m"]
+    assert job_010["task"] == "app.tasks.patrol.scan_overdue_alerts_and_escalate"
+    assert job_010["options"]["queue"] == "queue_patrol"
 
 
 @pytest.mark.unit

@@ -12,6 +12,7 @@ import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from decimal import Decimal
 from typing import Any, ParamSpec, TypeVar, cast
 from urllib.parse import parse_qsl
 
@@ -160,7 +161,7 @@ def _extract_json_result(
     if isinstance(result, Response):
         return result.status_code, None, {}, False
 
-    encoded = jsonable_encoder(result)
+    encoded = jsonable_encoder(result, custom_encoder={Decimal: str})
     return default_status_code, encoded, {}, True
 
 
