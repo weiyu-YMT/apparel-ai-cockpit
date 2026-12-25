@@ -136,6 +136,17 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
     status: 'live',
   },
   {
+    key: 'live-schedules',
+    title: '直播排期资料审核台',
+    path: '/live-schedules',
+    pageId: 'PAGE-005',
+    group: '商品与供应链',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: 'product:live:read',
+    description: '直播手卡完整度 AI 核对、暂停推广硬拦截 (42211)、产能回写与 CHK-054 退回',
+    status: 'live',
+  },
+  {
     key: 'suppliers',
     title: '供应商档案与准入巡检',
     path: '/suppliers',

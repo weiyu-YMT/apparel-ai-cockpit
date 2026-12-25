@@ -25,6 +25,7 @@ celery_app = Celery(
     include=[
         "app.tasks.alert_tasks",
         "app.tasks.erp_tasks",
+        "app.tasks.live_schedule_tasks",
         "app.tasks.supplier_sample_tasks",
     ],
 )
@@ -71,6 +72,11 @@ celery_app.conf.update(
         "job-011-weekly-supplier-completeness-mon": {
             "task": "app.tasks.patrol.scan_supplier_profile_completeness",
             "schedule": crontab(hour=8, minute=0, day_of_week=1),
+            "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
+        },
+        "job-012-live-schedule-deadline-patrol-30m": {
+            "task": "app.tasks.patrol.scan_live_schedule_deadlines",
+            "schedule": crontab(minute="*/30"),
             "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
         },
     },

@@ -140,6 +140,18 @@ export const routes: RouteRecordRaw[] = [
         redirect: '/products/master',
       },
       {
+        path: 'live-schedules',
+        name: 'LiveSchedules',
+        component: () => import('@/views/LiveScheduleView.vue'),
+        meta: {
+          title: '直播排期资料提报与准入审核',
+          pageId: 'PAGE-005',
+          requiresAuth: true,
+          tierLevels: ['EMP', 'MGMT', 'GM'],
+          permCode: 'product:live:read',
+        },
+      },
+      {
         path: 'suppliers',
         name: 'SupplierProfiles',
         component: () => import('@/views/SupplierProfileView.vue'),

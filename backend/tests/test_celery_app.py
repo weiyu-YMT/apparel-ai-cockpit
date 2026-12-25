@@ -48,6 +48,11 @@ def test_celery_configuration_matches_spec_07() -> None:
     assert job_sup["task"] == "app.tasks.patrol.scan_supplier_profile_completeness"
     assert job_sup["options"]["queue"] == "queue_patrol"
 
+    assert "job-012-live-schedule-deadline-patrol-30m" in celery_app.conf.beat_schedule
+    job_live = celery_app.conf.beat_schedule["job-012-live-schedule-deadline-patrol-30m"]
+    assert job_live["task"] == "app.tasks.patrol.scan_live_schedule_deadlines"
+    assert job_live["options"]["queue"] == "queue_patrol"
+
 
 @pytest.mark.unit
 def test_celery_health_ping_task() -> None:
