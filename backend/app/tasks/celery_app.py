@@ -22,7 +22,7 @@ celery_app = Celery(
     "apparel_ai_cockpit",
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
-    include=["app.tasks.alert_tasks"],
+    include=["app.tasks.alert_tasks", "app.tasks.erp_tasks"],
 )
 
 celery_app.conf.update(
@@ -47,8 +47,13 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
-    # JOB-010 registered in DEV-006; remaining JOB-001~011 schedules added incrementally
+    # JOB-004 (DEV-008) & JOB-010 (DEV-006) registered; remaining schedules added incrementally
     beat_schedule={
+        "job-004-erp-sync-patrol-daily": {
+            "task": "app.tasks.integration.run_daily_erp_sync_patrol",
+            "schedule": crontab(hour=9, minute=30),
+            "options": {"queue": "queue_integration", "routing_key": "queue_integration"},
+        },
         "job-010-sla-overdue-escalation-15m": {
             "task": "app.tasks.patrol.scan_overdue_alerts_and_escalate",
             "schedule": crontab(minute="*/15"),

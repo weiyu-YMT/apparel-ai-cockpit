@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.erp_adapter import ERP_XLSX_MIME
 from app.core.database import get_db_session
 from app.core.idempotency import idempotent
 from app.core.security import UserContext, require_perms
 from app.schemas.common import ApiResponse, PaginatedData
+from app.schemas.erp import ErpSyncAndCheckRequest, ErpSyncAndCheckResponse
 from app.schemas.product import (
     ComplianceValidateRequest,
     ComplianceValidateResponse,
@@ -18,6 +20,7 @@ from app.schemas.product import (
     SpuSaveValidateResponse,
     SpuSummaryItem,
 )
+from app.services.erp_sync_service import download_erp_package, execute_erp_sync_and_check
 from app.services.product_service import (
     batch_import_spus_from_excel,
     get_spu_detail,
@@ -114,3 +117,39 @@ async def api_010_validate_spu_compliance(
         client_ip=client_ip,
     )
     return ApiResponse[ComplianceValidateResponse](data=data)
+
+
+@router.post("/erp-sync-and-check", response_model=ApiResponse[ErpSyncAndCheckResponse])
+@idempotent(api_code="API-011", required=True)
+async def api_011_erp_sync_and_check(
+    body: ErpSyncAndCheckRequest,
+    request: Request,
+    user_ctx: UserContext = Depends(require_perms("product:erp:sync")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[ErpSyncAndCheckResponse]:
+    """API-011: Dual-channel ERP sync, manual receipt confirm, and published-SPU CHK-055 patrol."""
+    client_ip = request.client.host if request.client else ""
+    data = await execute_erp_sync_and_check(session, user_ctx, body, client_ip=client_ip)
+    return ApiResponse[ErpSyncAndCheckResponse](data=data)
+
+
+@router.get("/erp-packages/{package_name}")
+async def download_erp_export_package(
+    package_name: str,
+    request: Request,
+    user_ctx: UserContext = Depends(require_perms("product:erp:sync")),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Download generated `.xlsx` ERP fallback package from MinIO `biz-assets` (RULE-036 guarded)."""
+    client_ip = request.client.host if request.client else ""
+    valid_name, xlsx_bytes = await download_erp_package(
+        session,
+        user_ctx,
+        package_name,
+        client_ip=client_ip,
+    )
+    return Response(
+        content=xlsx_bytes,
+        media_type=ERP_XLSX_MIME,
+        headers={"Content-Disposition": f'attachment; filename="{valid_name}"'},
+    )

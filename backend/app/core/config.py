@@ -87,6 +87,8 @@ class Settings(BaseSettings):
     LLM_API_BASE_URL: str = "https://api.example.com/v1"
     LLM_API_KEY: str = ""
     OCR_SERVICE_URL: str = ""
+    ERP_OPEN_API_BASE_URL: str = ""
+    ERP_OPEN_API_KEY: str = ""
 
     # 6. WeCom alert webhook
     WECOM_WEBHOOK_KEY: str = ""
@@ -127,6 +129,7 @@ class Settings(BaseSettings):
             self.S3_SECRET_KEY,
             self.S3_RAW_WRITER_SECRET_KEY,
             self.LLM_API_KEY,
+            self.ERP_OPEN_API_KEY,
             self.WECOM_WEBHOOK_KEY,
         ):
             if secret and len(secret) >= 4:

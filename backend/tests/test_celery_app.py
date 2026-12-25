@@ -28,6 +28,11 @@ def test_celery_configuration_matches_spec_07() -> None:
     for queue in celery_app.conf.task_queues:
         assert queue.routing_key == queue.name
 
+    assert "job-004-erp-sync-patrol-daily" in celery_app.conf.beat_schedule
+    job_004 = celery_app.conf.beat_schedule["job-004-erp-sync-patrol-daily"]
+    assert job_004["task"] == "app.tasks.integration.run_daily_erp_sync_patrol"
+    assert job_004["options"]["queue"] == "queue_integration"
+
     assert "job-010-sla-overdue-escalation-15m" in celery_app.conf.beat_schedule
     job_010 = celery_app.conf.beat_schedule["job-010-sla-overdue-escalation-15m"]
     assert job_010["task"] == "app.tasks.patrol.scan_overdue_alerts_and_escalate"
