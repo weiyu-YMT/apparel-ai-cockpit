@@ -179,6 +179,26 @@ function navigateTo(path: string): void {
   }
 }
 
+function navigateToSummaryCard(ruleCode: string, targetRoute: string): void {
+  if (targetRoute && targetRoute.startsWith('/reports')) {
+    void router.push(targetRoute)
+    return
+  }
+  if (ruleCode === 'SUM-012') {
+    void router.push('/reports?tab=sales')
+    return
+  }
+  if (ruleCode === 'SUM-015') {
+    void router.push('/reports?tab=competitor')
+    return
+  }
+  if (ruleCode === 'SUM-016') {
+    void router.push('/reports?tab=ad-roi')
+    return
+  }
+  navigateTo(targetRoute)
+}
+
 function deptRowClassName({ row }: { row: MatrixDisplayRow }): string {
   if (row.is_total_row) {
     return 'matrix-total-row'
@@ -481,7 +501,7 @@ onMounted(() => {
           :key="card.card_key"
           class="summary-card"
           :data-testid="`summary-card-${card.rule_code}`"
-          @click="navigateTo(card.target_route)"
+          @click="navigateToSummaryCard(card.rule_code, card.target_route)"
         >
           <div class="summary-card-head">
             <el-tag size="small" type="primary" effect="plain">{{ card.rule_code }}</el-tag>

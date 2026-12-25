@@ -138,13 +138,18 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'reports',
         name: 'ReportsCenter',
-        component: () => import('@/views/WorkbenchLandingView.vue'),
+        component: () => import('@/views/BusinessReportsView.vue'),
         meta: {
           title: '经营汇总报表中心',
           pageId: 'PAGE-002',
           requiresAuth: true,
           tierLevels: ['GM', 'MGMT', 'EMP'],
-          permCode: ['reports:sales:read', 'reports:sales:upload', 'reports:ad_roi:analyze'],
+          permCode: [
+            'reports:sales:read',
+            'reports:sales:upload',
+            'reports:ad_roi:analyze',
+            'reports:ad_roi:lock_target',
+          ],
         },
       },
       {

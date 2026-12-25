@@ -131,9 +131,14 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
     pageId: 'PAGE-002',
     group: '经营与督办中枢',
     tiers: ['GM', 'MGMT', 'EMP'],
-    permCode: ['reports:sales:read', 'reports:sales:upload', 'reports:ad_roi:analyze'],
+    permCode: [
+      'reports:sales:read',
+      'reports:sales:upload',
+      'reports:ad_roi:analyze',
+      'reports:ad_roi:lock_target',
+    ],
     description: '渠道销售日周月报缺口、五大竞品动态与四渠道投放 ROI 漏斗',
-    status: 'upcoming',
+    status: 'live',
   },
   {
     key: 'products',
