@@ -26,6 +26,7 @@ celery_app = Celery(
         "app.tasks.alert_tasks",
         "app.tasks.erp_tasks",
         "app.tasks.live_schedule_tasks",
+        "app.tasks.risk_patrol_tasks",
         "app.tasks.supplier_sample_tasks",
     ],
 )
@@ -63,6 +64,16 @@ celery_app.conf.update(
             "task": "app.tasks.integration.run_daily_erp_sync_patrol",
             "schedule": crontab(hour=9, minute=30),
             "options": {"queue": "queue_integration", "routing_key": "queue_integration"},
+        },
+        "job-007-promo-price-guard-15m": {
+            "task": "app.tasks.ai_patrol.run_promo_and_price_guard",
+            "schedule": crontab(minute="*/15"),
+            "options": {"queue": "queue_ai_patrol", "routing_key": "queue_ai_patrol"},
+        },
+        "job-008-daily-compliance-patrol": {
+            "task": "app.tasks.ai_patrol.run_daily_compliance_patrol",
+            "schedule": crontab(hour="10,18", minute=0),
+            "options": {"queue": "queue_ai_patrol", "routing_key": "queue_ai_patrol"},
         },
         "job-010-sla-overdue-escalation-15m": {
             "task": "app.tasks.patrol.scan_overdue_alerts_and_escalate",
