@@ -10,11 +10,19 @@ import http, {
 export type ReviewChannelCode = 'DOUYIN' | 'TMALL' | 'WECHAT_VIDEO' | 'XIAOHONGSHU'
 export type ProgressChannelCode = ReviewChannelCode | 'ALL_CHANNELS'
 export type ReviewClusterMode = 'SELF_CLUSTER' | 'COMPETITOR_BENCHMARK'
+export type ReviewInsightType = 'SELF_REVIEW_LOOK' | 'COMPETITOR_EVAL_BENCH'
 export type ReviewSentiment = 'POSITIVE' | 'NEUTRAL' | 'NEGATIVE'
 export type ProgressPeriodType = 'WEEKLY' | 'MONTHLY'
 export type TaskCompletionStatus = 'COMPLETED' | 'IN_PROGRESS' | 'UNFINISHED' | 'DELAYED'
-export type TeamProgressAction = 'SAVE_DRAFT' | 'SUBMIT' | 'PATROL_CHECK' | 'PUBLISH'
+export type TeamProgressAction =
+  | 'SAVE_DRAFT'
+  | 'SUBMIT'
+  | 'PATROL_CHECK'
+  | 'PUBLISH'
+  | 'REUSE'
+  | 'PATROL_SOP_GAP'
 export type WorkProgressStatus = 'DRAFT' | 'SUBMITTED' | 'ABNORMAL_UNEXPLAINED' | 'PUBLISHED'
+export type KnowledgeCategory = 'SOP_REVIEW' | 'WEEKLY_SELLING_POINT' | 'AI_PROMPT_TEMPLATE'
 
 // =====================================================================
 // API-028: 3-Channel Hot-Style Masked Review Clustering (REQ-032)
@@ -42,9 +50,29 @@ export interface ReviewClusterRequest {
   spu_code: string
   period_code?: string | null
   channel_codes?: ReviewChannelCode[]
-  reviews_payload: ReviewInputItem[]
+  reviews_payload?: ReviewInputItem[]
+  competitor_brand?: string | null
+  competitor_reviews_payload?: ReviewInputItem[]
+  self_reviews_payload?: ReviewInputItem[]
   publish_now?: boolean
   version?: number | null
+}
+
+export interface ReviewBenchmarkDiffItem {
+  theme_code: string
+  theme_label: string
+  self_neg_cnt: number
+  self_neg_rate_pct: string
+  comp_neg_cnt: number
+  comp_neg_rate_pct: string
+  diff_pp: string
+  ratio_vs_competitor: string | null
+  self_pos_rate_pct: string
+  comp_pos_rate_pct: string
+  is_self_only_pain_point: boolean
+  is_differentiated_advantage: boolean
+  self_evidence_quotes: string[]
+  competitor_evidence_quotes: string[]
 }
 
 export interface ReviewThemeCluster {
@@ -121,7 +149,16 @@ export interface ReviewClusterResponse {
   pii_redaction_summary: PiiRedactionSummary
   ai_action_advice: string
   degraded_to_manual: boolean
-  benchmark_diffs: Record<string, unknown>[]
+  benchmark_diffs: ReviewBenchmarkDiffItem[]
+  /** DEV-032 COMPETITOR_BENCHMARK fields (optional for DEV-028 backward compatibility) */
+  competitor_brand?: string | null
+  competitor_shop_name?: string | null
+  competitor_reviews_cnt?: number
+  sample_size_insufficient?: boolean
+  min_sample_size?: number
+  self_only_pain_points?: ReviewBenchmarkDiffItem[]
+  differentiated_advantages?: ReviewBenchmarkDiffItem[]
+  chk005_ticket_no?: string | null
   audit_log_id: number | null
   operated_at: string
 }
@@ -131,6 +168,7 @@ export interface ListReviewInsightsQuery extends PaginationQuery {
   channel_code?: ReviewChannelCode | ''
   period_code?: string
   publish_status?: 'DRAFT' | 'PUBLISHED' | ''
+  insight_type?: ReviewInsightType
   keyword?: string
 }
 
@@ -211,6 +249,63 @@ export interface ListWorkProgressQuery extends PaginationQuery {
   keyword?: string
 }
 
+export interface KnowledgeEntryItem {
+  record_id: number
+  record_code: string
+  knowledge_category: KnowledgeCategory | string
+  record_category: string
+  period_type: string
+  period_code: string
+  title: string
+  content_markdown: string
+  tags: string[]
+  linked_rule_codes: string[]
+  applicable_channels: string[]
+  spu_code: string | null
+  owner_user_id: number
+  owner_name: string
+  reuse_count: number
+  status: string
+  version: number
+  updated_at: string
+}
+
+export interface KnowledgeBaseSummary {
+  total_cnt: number
+  sop_review_cnt: number
+  weekly_selling_point_cnt: number
+  ai_prompt_cnt: number
+  total_reuse_cnt: number
+}
+
+export interface KnowledgeBaseListResponse {
+  total: number
+  page: number
+  page_size: number
+  summary: KnowledgeBaseSummary
+  records: KnowledgeEntryItem[]
+}
+
+export interface ListKnowledgeBaseQuery extends PaginationQuery {
+  category?: KnowledgeCategory | ''
+  keyword?: string
+  tag?: string
+  linked_rule_code?: string
+  status?: string
+}
+
+export interface SopGapItem {
+  rule_code: string
+  rule_desc: string
+  dept_name: string
+  severity_level: string
+  repeat_cnt: number
+  window_days: number
+  covered_by_sop: boolean
+  chk014_ticket_no: string | null
+  sample_ticket_nos: string[]
+}
+
 export interface TeamProgressAndKnowledgeRequest {
   domain: 'WORK_PROGRESS' | 'KNOWLEDGE_BASE'
   action: TeamProgressAction
@@ -222,6 +317,13 @@ export interface TeamProgressAndKnowledgeRequest {
   tasks?: WorkProgressTaskInput[]
   content_markdown?: string
   strict_validate_reason?: boolean
+  knowledge_category?: KnowledgeCategory
+  tags?: string[]
+  linked_rule_codes?: string[]
+  applicable_channels?: string[]
+  spu_code?: string | null
+  window_days?: number
+  min_repeat_cnt?: number
   version?: number | null
 }
 
@@ -249,7 +351,9 @@ export interface TeamProgressAndKnowledgeResponse {
   content_markdown: string
   generated_tickets: string[]
   patrolled_records: WorkProgressRecordItem[]
-  knowledge_items: Record<string, unknown>[]
+  knowledge_item?: KnowledgeEntryItem | null
+  knowledge_items: KnowledgeEntryItem[]
+  sop_gaps?: SopGapItem[]
   audit_log_id: number | null
   operated_at: string
 }
@@ -292,6 +396,9 @@ export async function listReviewInsights(
   }
   if (query.publish_status) {
     params.publish_status = query.publish_status
+  }
+  if (query.insight_type) {
+    params.insight_type = query.insight_type
   }
   if (query.keyword && query.keyword.trim()) {
     params.keyword = query.keyword.trim()
@@ -355,11 +462,24 @@ export async function clusterAndBenchmarkReviews(
           ? async () => {
               const res = await listReviewInsights({
                 spu_code: spu,
+                insight_type:
+                  payload.mode === 'COMPETITOR_BENCHMARK'
+                    ? 'COMPETITOR_EVAL_BENCH'
+                    : 'SELF_REVIEW_LOOK',
                 period_code: payload.period_code || undefined,
                 page: 1,
-                page_size: 20,
+                page_size: 100,
               })
-              const matched = res.records[0]
+              const targetBrand =
+                payload.mode === 'COMPETITOR_BENCHMARK' && payload.competitor_brand
+                  ? payload.competitor_brand.trim().toUpperCase()
+                  : ''
+              const matched =
+                (targetBrand
+                  ? res.records.find(
+                      (r) => (r.competitor_brand || '').trim().toUpperCase() === targetBrand,
+                    )
+                  : undefined) ?? res.records[0]
               return {
                 version: matched?.version ?? 1,
                 record: (matched ?? {}) as unknown as Record<string, unknown>,
@@ -414,7 +534,8 @@ export async function operateTeamProgressOrKnowledge(
   options?: OpsMutationOptions<TeamProgressAndKnowledgeResponse>,
 ): Promise<TeamProgressAndKnowledgeResponse> {
   const recId = payload.record_id
-  const isPatrol = payload.action === 'PATROL_CHECK'
+  const isPatrol = payload.action === 'PATROL_CHECK' || payload.action === 'PATROL_SOP_GAP'
+  const isKb = payload.domain === 'KNOWLEDGE_BASE'
   const response = await http.post<ApiResponse<TeamProgressAndKnowledgeResponse>>(
     '/v1/ops/team-progress-and-knowledge',
     payload,
@@ -422,16 +543,33 @@ export async function operateTeamProgressOrKnowledge(
       timeout: 30000,
       meta: {
         draftKey: !isPatrol
-          ? options?.draftKey ?? `page012:work-progress:${recId ?? payload.period_code ?? 'new'}`
+          ? options?.draftKey ??
+            (isKb
+              ? `page012:knowledge-base:${recId ?? 'new'}`
+              : `page012:work-progress:${recId ?? payload.period_code ?? 'new'}`)
           : undefined,
         draftLabel: !isPatrol
-          ? `运营工作进度汇报 ${payload.period_code || (recId ? `#${recId}` : '')}`.trim()
+          ? isKb
+            ? `运营知识条目 ${payload.title || (recId ? `#${recId}` : '')}`.trim()
+            : `运营工作进度汇报 ${payload.period_code || (recId ? `#${recId}` : '')}`.trim()
           : undefined,
         draftPayload: !isPatrol ? (payload as unknown as Record<string, unknown>) : undefined,
-        conflictEntityLabel: recId ? `工作进度汇报 #${recId}` : undefined,
+        conflictEntityLabel: recId
+          ? isKb
+            ? `运营知识条目 #${recId}`
+            : `工作进度汇报 #${recId}`
+          : undefined,
         fetchLatest:
           typeof recId === 'number'
             ? async () => {
+                if (isKb) {
+                  const res = await listKnowledgeBase({ page: 1, page_size: 100 })
+                  const matched = res.records.find((r) => r.record_id === recId)
+                  return {
+                    version: matched?.version ?? 1,
+                    record: (matched ?? {}) as unknown as Record<string, unknown>,
+                  }
+                }
                 const res = await listWorkProgress({
                   page: 1,
                   page_size: 100,
@@ -454,6 +592,55 @@ export async function operateTeamProgressOrKnowledge(
         onConflictAdopted: options?.onConflictAdopted,
       },
     },
+  )
+  return response.data.data
+}
+
+export async function listKnowledgeBase(
+  query: ListKnowledgeBaseQuery = {},
+): Promise<KnowledgeBaseListResponse> {
+  const params: Record<string, unknown> = {
+    page: query.page ?? 1,
+    page_size: query.page_size ?? 20,
+  }
+  if (query.category) {
+    params.category = query.category
+  }
+  if (query.keyword && query.keyword.trim()) {
+    params.keyword = query.keyword.trim()
+  }
+  if (query.tag && query.tag.trim()) {
+    params.tag = query.tag.trim()
+  }
+  if (query.linked_rule_code && query.linked_rule_code.trim()) {
+    params.linked_rule_code = query.linked_rule_code.trim()
+  }
+  if (query.status && query.status.trim()) {
+    params.status = query.status.trim()
+  }
+  const response = await http.get<ApiResponse<KnowledgeBaseListResponse>>(
+    '/v1/ops/knowledge-base',
+    { params },
+  )
+  return response.data.data
+}
+
+export async function reuseKnowledgeEntry(recordId: number): Promise<KnowledgeEntryItem> {
+  const response = await http.post<ApiResponse<KnowledgeEntryItem>>(
+    `/v1/ops/knowledge-base/${recordId}/reuse`,
+    {},
+    { timeout: 15000 },
+  )
+  return response.data.data
+}
+
+export async function patrolKnowledgeSopGap(
+  params: { window_days?: number; min_repeat_cnt?: number } = {},
+): Promise<TeamProgressAndKnowledgeResponse> {
+  const response = await http.post<ApiResponse<TeamProgressAndKnowledgeResponse>>(
+    '/v1/ops/knowledge-base/patrol-sop-gap',
+    params,
+    { timeout: 30000 },
   )
   return response.data.data
 }

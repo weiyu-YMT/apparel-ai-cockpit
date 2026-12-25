@@ -29,9 +29,19 @@ from app.schemas.reports import (
     AdRoiAnalyzeOrConfirmRequest,
     AdRoiReportResponse,
     AdRoiTargetsUpdateRequest,
+    CompetitorPeriodType,
+    CompetitorReportGenerateRequest,
+    CompetitorReportResponse,
     ReportPeriodType,
     SalesReportResponse,
     SalesReportUploadRequest,
+)
+from app.services.competitor_report_service import (
+    MAX_COMPETITOR_EXCEL_BYTES,
+    build_competitor_template_xlsx,
+    generate_competitor_report,
+    get_competitor_report_summary,
+    import_competitor_excel,
 )
 from app.services.reports_service import (
     analyze_or_confirm_ad_roi,
@@ -77,6 +87,31 @@ async def _require_ad_roi_access(
             client_ip=client_ip,
         )
         raise BizError(ErrorCode.RBAC_FORBIDDEN, "缺少投放ROI报表访问权限，操作已拦截")
+    return user_ctx
+
+
+async def _require_competitor_read_access(
+    request: Request,
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> UserContext:
+    perms = set(user_ctx.perm_codes)
+    if "reports:competitor:generate" not in perms and "reports:sales:read" not in perms:
+        client_ip = request.client.host if request.client else ""
+        await record_security_audit(
+            session,
+            action_code="RBAC_FORBIDDEN",
+            entity_type="api_endpoint",
+            entity_id=f"{request.method} {request.url.path}",
+            user_ctx=user_ctx,
+            detail={
+                "required_any_perms": ["reports:competitor:generate", "reports:sales:read"],
+                "actual_roles": list(user_ctx.roles),
+                "error_code": int(ErrorCode.RBAC_FORBIDDEN),
+            },
+            client_ip=client_ip,
+        )
+        raise BizError(ErrorCode.RBAC_FORBIDDEN, "缺少五大竞品分析报表查看权限，操作已拦截")
     return user_ctx
 
 
@@ -268,3 +303,86 @@ async def api_007_ad_roi_import_excel(
         client_ip=client_ip,
     )
     return ApiResponse[AdRoiReportResponse](data=data)
+
+
+# =====================================================================
+# DEV-032 / API-006: 5-Competitor Anti-Hallucination Reports (PAGE-002 Tab 2)
+# =====================================================================
+
+
+@router.get("/competitors/summary", response_model=ApiResponse[CompetitorReportResponse])
+async def get_competitor_summary_endpoint(
+    period_type: CompetitorPeriodType = Query(default="WEEKLY", description="WEEKLY / MONTHLY"),
+    period_code: str | None = Query(default=None, description="统计周期如 2026-W52 / 2026-12"),
+    _user_ctx: UserContext = Depends(_require_competitor_read_access),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[CompetitorReportResponse]:
+    """Read latest or requested period 5-competitor report (missing shops explicitly NOT_COLLECTED)."""
+    data = await get_competitor_report_summary(
+        session,
+        period_type=period_type,
+        period_code=period_code,
+    )
+    return ApiResponse[CompetitorReportResponse](data=data)
+
+
+@router.get("/competitors/template")
+async def download_competitor_template_endpoint(
+    _user_ctx: UserContext = Depends(_require_competitor_read_access),
+) -> Response:
+    """Download zero-cost `.xlsx` template for 5-competitor flagship store monitoring."""
+    xlsx_bytes = build_competitor_template_xlsx()
+    return Response(
+        content=xlsx_bytes,
+        media_type=XLSX_MIME,
+        headers={
+            "Content-Disposition": 'attachment; filename="competitor_monitor_template.xlsx"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post("/competitors/generate", response_model=ApiResponse[CompetitorReportResponse])
+@idempotent(api_code="API-006", required=False)
+async def api_006_generate_competitor_report(
+    body: CompetitorReportGenerateRequest,
+    request: Request,
+    user_ctx: UserContext = Depends(require_perms("reports:competitor:generate")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[CompetitorReportResponse]:
+    """API-006: Generate 5-competitor anti-hallucination weekly/monthly report (REQ-007 / TC-006)."""
+    client_ip = request.client.host if request.client else ""
+    data = await generate_competitor_report(
+        session,
+        user_ctx,
+        body,
+        client_ip=client_ip,
+    )
+    return ApiResponse[CompetitorReportResponse](data=data)
+
+
+@router.post("/competitors/import-excel", response_model=ApiResponse[CompetitorReportResponse])
+@idempotent(api_code="API-006-IMPORT", required=False)
+async def api_006_import_competitor_excel(
+    request: Request,
+    file: UploadFile = File(...),
+    period_type: CompetitorPeriodType = Form(default="WEEKLY"),
+    period_code: str = Form(..., min_length=4, max_length=20),
+    publish: bool = Form(default=False),
+    user_ctx: UserContext = Depends(require_perms("reports:competitor:generate")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[CompetitorReportResponse]:
+    """Import `.xlsx`/`.csv` competitor monitoring sheet (`422/42202` `ExcelRowError[]`) & generate report."""
+    file_bytes = await file.read(MAX_COMPETITOR_EXCEL_BYTES + 1)
+    client_ip = request.client.host if request.client else ""
+    data = await import_competitor_excel(
+        session,
+        user_ctx,
+        file_bytes=file_bytes,
+        filename=file.filename or "competitors.xlsx",
+        period_type=period_type,
+        period_code=period_code,
+        publish=publish,
+        client_ip=client_ip,
+    )
+    return ApiResponse[CompetitorReportResponse](data=data)

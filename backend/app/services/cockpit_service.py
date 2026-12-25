@@ -25,6 +25,7 @@ from app.models.channel import (
     OpsChannelInventorySnap,
     OpsPendingOrderAging,
     OpsReportAndKnowledge,
+    OpsReviewCompetitorInsight,
 )
 from app.models.governance import CfgCheckRuleDict, GovAlertTicket
 from app.models.procurement import ProcPurchaseOrder
@@ -310,6 +311,31 @@ async def get_cockpit_dept_overview(
         sales_status_label = f"最新周期 {latest_sales_doc.period_code} · 净销 ¥{net_str}"
         sales_badge_text = f"达成 {rate_str}%" if rate_str is not None else "无目标基准"
 
+    latest_comp_doc = (
+        await session.execute(
+            select(OpsReviewCompetitorInsight)
+            .where(
+                OpsReviewCompetitorInsight.is_deleted.is_(False),
+                OpsReviewCompetitorInsight.insight_type == "COMPETITOR_PERIOD_REPORT",
+            )
+            .order_by(
+                OpsReviewCompetitorInsight.updated_at.desc(),
+                OpsReviewCompetitorInsight.id.desc(),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    comp_status_label = "JNBY / AP / 致知 / 麦檬 / moco"
+    comp_badge_text = f"活跃红灯 {tot_red}单"
+    if latest_comp_doc and isinstance(latest_comp_doc.benchmark_diff_json, dict):
+        cov = latest_comp_doc.benchmark_diff_json.get("covered_shops") or []
+        miss = latest_comp_doc.benchmark_diff_json.get("missing_shops") or []
+        tot_wl = len(latest_comp_doc.benchmark_diff_json.get("whitelist_shops") or []) or 5
+        comp_status_label = f"最新 {latest_comp_doc.period_code} · 已采集 {len(cov)}/{tot_wl} 家"
+        comp_badge_text = (
+            f"缺 {len(miss)} 家未采集" if len(miss) > 0 else "5家白名单已齐备"
+        )
+
     gm_cards = [
         CockpitSummaryCard(
             card_key="sales_summary",
@@ -323,8 +349,8 @@ async def get_cockpit_dept_overview(
             card_key="competitor_monitor",
             rule_code="SUM-015",
             title="五大竞品旗舰店动态周/月报",
-            status_label="JNBY / AP / 致知 / 麦檬 / moco",
-            badge_text=f"活跃红灯 {tot_red}单",
+            status_label=comp_status_label,
+            badge_text=comp_badge_text,
             target_route="/reports?tab=competitor",
         ),
         CockpitSummaryCard(

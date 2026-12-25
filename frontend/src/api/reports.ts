@@ -7,7 +7,21 @@ import http, {
 import { extractExcelErrorsFromError, type ExcelRowError } from './products'
 
 export type ReportPeriodType = 'DAILY' | 'WEEKLY' | 'MONTHLY'
+export type CompetitorPeriodType = 'WEEKLY' | 'MONTHLY'
+export type CompetitorCollectionStatus = 'COLLECTED' | 'NOT_COLLECTED'
+export type CompetitorBrandCode = 'JNBY' | 'AP' | '致知' | '麦檬' | 'moco'
 export type SalesChannelCode = 'DOUYIN' | 'TMALL' | 'WECHAT_VIDEO' | 'XIAOHONGSHU'
+
+export const COMPETITOR_WHITELIST: readonly {
+  brand_code: CompetitorBrandCode
+  shop_name: string
+}[] = [
+  { brand_code: 'JNBY', shop_name: 'JNBY官方旗舰店' },
+  { brand_code: 'AP', shop_name: 'AP官方旗舰店' },
+  { brand_code: '致知', shop_name: '致知服饰旗舰店' },
+  { brand_code: '麦檬', shop_name: '麦檬官方旗舰店' },
+  { brand_code: 'moco', shop_name: 'moco官方旗舰店' },
+] as const
 export type SalesStatusTag = 'EXCEEDED' | 'NORMAL' | 'WARNING' | 'CRITICAL' | 'NO_TARGET'
 export type ReportDocStatus = 'DRAFT' | 'SUBMITTED' | 'PUBLISHED'
 
@@ -424,6 +438,182 @@ export async function importAdRoiExcel(
   formData.append('period_code', periodCode.trim())
   const response = await http.post<ApiResponse<AdRoiReportResponse>>(
     '/v1/reports/ad-roi/import-excel',
+    formData,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000,
+    },
+  )
+  return response.data.data
+}
+
+// =========================================================================
+// DEV-032 API-006: 五大竞品防幻觉周/月报 (REQ-007 / TC-006)
+// =========================================================================
+
+export interface CompetitorRecordInput {
+  record_id?: string | null
+  shop_name: string
+  new_spu_cnt?: number | null
+  avg_price?: string | number | null
+  price_band?: string
+  top_hot_sales_qty?: number | null
+  promo_mechanism?: string
+  negative_keywords?: string[]
+  observation_note?: string
+  collected_at?: string | null
+}
+
+export interface CompetitorReportGenerateRequest {
+  period_type: CompetitorPeriodType
+  period_code: string
+  competitor_records: CompetitorRecordInput[]
+  publish?: boolean
+  version?: number | null
+}
+
+export interface CompetitorInsightItem {
+  title: string
+  detail: string
+  source_record_ids: string[]
+  collected_at: string | null
+}
+
+export interface CompetitorMatrixItem {
+  brand_code: CompetitorBrandCode | string
+  shop_name: string
+  collection_status: CompetitorCollectionStatus
+  status_label: string
+  new_spu_cnt: number | null
+  avg_price: string | null
+  price_band: string
+  top_hot_sales_qty: number | null
+  promo_mechanism: string
+  negative_keywords: string[]
+  insights: CompetitorInsightItem[]
+  source_record_ids: string[]
+  collected_at: string | null
+}
+
+export interface CompetitorAiSuggestionItem {
+  suggestion_id: string
+  title: string
+  action_detail: string
+  priority: 'HIGH' | 'MEDIUM' | 'LOW' | string
+  target_shop_names: string[]
+  source_record_ids: string[]
+}
+
+export interface CompetitorDataSourceRef {
+  record_id: string
+  brand_code: string
+  shop_name: string
+  collected_at: string | null
+  summary: string
+}
+
+export interface CompetitorReportResponse {
+  api_id: string
+  report_id: number | null
+  period_type: CompetitorPeriodType
+  period_code: string
+  publish_status: 'DRAFT' | 'PUBLISHED' | string
+  version: number
+  whitelist_shops: string[]
+  covered_shops: string[]
+  missing_shops: string[]
+  competitor_matrix: CompetitorMatrixItem[]
+  ai_response_suggestions: CompetitorAiSuggestionItem[]
+  data_source_refs: CompetitorDataSourceRef[]
+  ai_action_advice: string
+  degraded_to_manual: boolean
+  history_periods: string[]
+  audit_log_id: number | null
+  operated_at: string
+}
+
+export interface GetCompetitorSummaryQuery {
+  period_type?: CompetitorPeriodType
+  period_code?: string
+}
+
+export async function getCompetitorReportSummary(
+  query: GetCompetitorSummaryQuery = {},
+): Promise<CompetitorReportResponse> {
+  const params: Record<string, unknown> = {
+    period_type: query.period_type ?? 'WEEKLY',
+  }
+  if (query.period_code && query.period_code.trim()) {
+    params.period_code = query.period_code.trim()
+  }
+  const response = await http.get<ApiResponse<CompetitorReportResponse>>(
+    '/v1/reports/competitors/summary',
+    { params },
+  )
+  return response.data.data
+}
+
+export async function downloadCompetitorReportTemplate(): Promise<Blob> {
+  const response = await http.get<Blob>('/v1/reports/competitors/template', {
+    responseType: 'blob',
+    timeout: 30000,
+  })
+  return response.data
+}
+
+export async function generateCompetitorReport(
+  payload: CompetitorReportGenerateRequest,
+  options?: ReportMutationOptions<CompetitorReportResponse>,
+): Promise<CompetitorReportResponse> {
+  const response = await http.post<ApiResponse<CompetitorReportResponse>>(
+    '/v1/reports/competitors/generate',
+    payload,
+    {
+      timeout: 30000,
+      meta: {
+        draftKey:
+          options?.draftKey ?? `page002:competitor:${payload.period_type}:${payload.period_code}`,
+        draftLabel: `五大竞品周月报 ${payload.period_code}`,
+        draftPayload: payload as unknown as Record<string, unknown>,
+        conflictEntityLabel: `五大竞品周月报 ${payload.period_code}`,
+        fetchLatest: async () => {
+          const latest = await getCompetitorReportSummary({
+            period_type: payload.period_type,
+            period_code: payload.period_code,
+          })
+          return {
+            version: latest.version,
+            record: latest as unknown as Record<string, unknown>,
+          }
+        },
+        onConflictResolved: options?.onConflictResolved
+          ? (res: AxiosResponse) => {
+              const envelope = res.data as ApiResponse<CompetitorReportResponse>
+              if (envelope?.data) {
+                options.onConflictResolved?.(envelope.data)
+              }
+            }
+          : undefined,
+        onConflictAdopted: options?.onConflictAdopted,
+      },
+    },
+  )
+  return response.data.data
+}
+
+export async function importCompetitorReportExcel(
+  file: File,
+  periodType: CompetitorPeriodType,
+  periodCode: string,
+  publish = false,
+): Promise<CompetitorReportResponse> {
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('period_type', periodType)
+  formData.append('period_code', periodCode.trim())
+  formData.append('publish', String(publish))
+  const response = await http.post<ApiResponse<CompetitorReportResponse>>(
+    '/v1/reports/competitors/import-excel',
     formData,
     {
       headers: { 'Content-Type': 'multipart/form-data' },

@@ -76,6 +76,11 @@ from app.schemas.ops_insight_progress import (
 )
 from app.schemas.product import ExcelRowError
 from app.services.inventory_service import _read_tabular_rows
+from app.services.ops_knowledge_benchmark_service import (
+    build_benchmark_response_from_row,
+    execute_knowledge_base_action,
+    run_competitor_review_benchmark,
+)
 
 _REVIEW_EXCEL_HEADER_ALIASES: dict[str, str] = {
     "spu_code": "spu_code",
@@ -228,11 +233,14 @@ async def run_review_cluster_and_benchmark(
     now: datetime | None = None,
     llm_callable: LlmReviewCallable | None = None,
 ) -> ReviewClusterResponse:
-    """API-028 (`SELF_CLUSTER`): 100% pre-persistence PII masking, 3-channel clustering & 10s AI."""
-    if req.mode != "SELF_CLUSTER":
-        raise BizError(
-            ErrorCode.INVALID_PARAM_OR_ENUM,
-            "COMPETITOR_BENCHMARK 竞品评价对标将在 V1.2 (DEV-032) 启用，当前仅支持 SELF_CLUSTER",
+    """API-028: 3-channel masked SELF_CLUSTER (REQ-032) & COMPETITOR_BENCHMARK (REQ-033 / CHK-005)."""
+    if req.mode == "COMPETITOR_BENCHMARK":
+        return await run_competitor_review_benchmark(
+            session,
+            user_ctx,
+            req,
+            client_ip=client_ip,
+            now=now,
         )
 
     if not req.reviews_payload:
@@ -541,6 +549,7 @@ async def run_review_cluster_and_benchmark(
 async def list_review_insights(
     session: AsyncSession,
     *,
+    insight_type: str = "SELF_REVIEW_LOOK",
     spu_code: str | None = None,
     channel_code: str | None = None,
     period_code: str | None = None,
@@ -549,7 +558,11 @@ async def list_review_insights(
     page: int = 1,
     page_size: int = 20,
 ) -> PaginatedData[ReviewClusterResponse]:
-    """List persisted 3-channel masked review insights (`GET /api/v1/ops/reviews/insights`)."""
+    """List persisted masked review insights or competitor benchmarks (`GET /api/v1/ops/reviews/insights`)."""
+    eff_type = insight_type.strip().upper() if insight_type else "SELF_REVIEW_LOOK"
+    if eff_type not in ("SELF_REVIEW_LOOK", "COMPETITOR_EVAL_BENCH"):
+        raise BizError(ErrorCode.INVALID_PARAM_OR_ENUM, f"非法评价洞察类型: {insight_type}")
+
     stmt = (
         select(OpsReviewCompetitorInsight, ProdSpuMaster.spu_name)
         .outerjoin(
@@ -559,11 +572,15 @@ async def list_review_insights(
         )
         .where(
             OpsReviewCompetitorInsight.is_deleted.is_(False),
-            OpsReviewCompetitorInsight.insight_type == "SELF_REVIEW_LOOK",
+            OpsReviewCompetitorInsight.insight_type == eff_type,
         )
     )
     if spu_code and spu_code.strip():
-        stmt = stmt.where(OpsReviewCompetitorInsight.target_key == spu_code.strip().upper())
+        norm_spu = spu_code.strip().upper()
+        if eff_type == "COMPETITOR_EVAL_BENCH":
+            stmt = stmt.where(OpsReviewCompetitorInsight.target_key.like(f"{norm_spu}:%"))
+        else:
+            stmt = stmt.where(OpsReviewCompetitorInsight.target_key == norm_spu)
     if period_code and period_code.strip():
         stmt = stmt.where(OpsReviewCompetitorInsight.period_code == period_code.strip())
     if publish_status and publish_status in ("DRAFT", "PUBLISHED"):
@@ -575,14 +592,34 @@ async def list_review_insights(
         )
     ).all()
 
+    # For COMPETITOR_EVAL_BENCH, resolve SPU display names by spu_code prefix in target_key
+    spu_name_map: dict[str, str] = {}
+    if eff_type == "COMPETITOR_EVAL_BENCH" and rows:
+        bench_codes = sorted({r.target_key.split(":", 1)[0] for r, _ in rows})
+        spu_res = (
+            await session.execute(
+                select(ProdSpuMaster.spu_code, ProdSpuMaster.spu_name).where(
+                    ProdSpuMaster.spu_code.in_(bench_codes),
+                    ProdSpuMaster.is_deleted.is_(False),
+                )
+            )
+        ).all()
+        spu_name_map = {str(c): str(n) for c, n in spu_res}
+
     kw_lower = keyword.strip().lower() if keyword and keyword.strip() else ""
     items: list[ReviewClusterResponse] = []
     for row, spu_name_raw in rows:
-        spu_name = str(spu_name_raw or row.target_key)
-        dto = _build_review_response_from_row(row, spu_name=spu_name)
+        if eff_type == "COMPETITOR_EVAL_BENCH":
+            code_prefix = row.target_key.split(":", 1)[0]
+            spu_name = spu_name_map.get(code_prefix, code_prefix)
+            dto = build_benchmark_response_from_row(row, spu_name=spu_name)
+        else:
+            spu_name = str(spu_name_raw or row.target_key)
+            dto = _build_review_response_from_row(row, spu_name=spu_name)
         if channel_code and channel_code not in dto.channels_covered:
             continue
-        if kw_lower and kw_lower not in f"{dto.spu_code} {dto.spu_name} {dto.period_code}".lower():
+        haystack = f"{dto.spu_code} {dto.spu_name} {dto.period_code} {dto.competitor_brand or ''}".lower()
+        if kw_lower and kw_lower not in haystack:
             continue
         items.append(dto)
 
@@ -935,11 +972,14 @@ async def run_team_progress_and_knowledge(
     client_ip: str = "",
     now: datetime | None = None,
 ) -> TeamProgressAndKnowledgeResponse:
-    """API-029 (`WORK_PROGRESS`): Save/Submit/Publish weekly/monthly reports & patrol `CHK-013`."""
-    if req.domain != "WORK_PROGRESS":
-        raise BizError(
-            ErrorCode.INVALID_PARAM_OR_ENUM,
-            "KNOWLEDGE_BASE 组内知识中台将在 V1.2 (DEV-032) 启用，当前仅支持 WORK_PROGRESS",
+    """API-029: WORK_PROGRESS (`CHK-013`) & KNOWLEDGE_BASE (`REQ-044` / `CHK-014`)."""
+    if req.domain == "KNOWLEDGE_BASE":
+        return await execute_knowledge_base_action(
+            session,
+            user_ctx,
+            req,
+            client_ip=client_ip,
+            now=now,
         )
 
     current = _to_shanghai(now)

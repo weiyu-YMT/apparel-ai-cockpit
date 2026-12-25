@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -15,10 +15,25 @@ ReviewClusterMode = Literal["SELF_CLUSTER", "COMPETITOR_BENCHMARK"]
 InsightPublishStatus = Literal["DRAFT", "PUBLISHED"]
 
 ProgressDomain = Literal["WORK_PROGRESS", "KNOWLEDGE_BASE"]
-ProgressAction = Literal["SAVE_DRAFT", "SUBMIT", "PATROL_CHECK", "PUBLISH"]
-ProgressPeriodType = Literal["WEEKLY", "MONTHLY"]
+ProgressAction = Literal[
+    "SAVE_DRAFT",
+    "SUBMIT",
+    "PATROL_CHECK",
+    "PUBLISH",
+    "REUSE",
+    "PATROL_SOP_GAP",
+]
+ProgressPeriodType = Literal["WEEKLY", "MONTHLY", "EVERGREEN"]
 ProgressChannelCode = Literal["DOUYIN", "TMALL", "WECHAT_VIDEO", "XIAOHONGSHU", "ALL_CHANNELS"]
 ProgressRecordStatus = Literal["DRAFT", "SUBMITTED", "ABNORMAL_UNEXPLAINED", "PUBLISHED"]
+KnowledgeCategoryInput = Literal[
+    "SOP_REVIEW",
+    "KNOWLEDGE_SOP",
+    "WEEKLY_SELLING_POINT",
+    "WEEKLY_NEW_SELLING_PT",
+    "AI_PROMPT_TEMPLATE",
+]
+KnowledgeCategoryCode = Literal["SOP_REVIEW", "WEEKLY_SELLING_POINT", "AI_PROMPT_TEMPLATE"]
 
 
 # =====================================================================
@@ -63,8 +78,31 @@ class ReviewClusterRequest(BaseModel):
     period_code: str | None = Field(default=None, max_length=20)
     channel_codes: list[ReviewChannelCode] = Field(default_factory=_default_review_channels)
     reviews_payload: list[RawReviewInput] = Field(default_factory=list)
+    # DEV-032 COMPETITOR_BENCHMARK fields (REQ-033 / CHK-005)
+    competitor_brand: str | None = Field(default=None, max_length=64)
+    self_reviews_payload: list[RawReviewInput] = Field(default_factory=list)
+    competitor_reviews_payload: list[RawReviewInput] = Field(default_factory=list)
     publish_now: bool = False
     version: int | None = Field(default=None, ge=1)
+
+
+class ReviewBenchmarkDiffItem(DesensitizedBaseModel):
+    """Per-dimension self vs competitor negative-rate comparison row (`REQ-033` / `CHK-005`)."""
+
+    theme_code: str
+    theme_label: str
+    self_neg_cnt: int = 0
+    self_neg_rate_pct: str = "0.00"
+    comp_neg_cnt: int = 0
+    comp_neg_rate_pct: str = "0.00"
+    diff_pp: str = "0.00"
+    ratio_vs_competitor: str = "0.00"
+    self_pos_rate_pct: str = "0.00"
+    comp_pos_rate_pct: str = "0.00"
+    is_self_only_pain_point: bool = False
+    is_differentiated_advantage: bool = False
+    self_evidence_quotes: list[str] = Field(default_factory=list)
+    competitor_evidence_quotes: list[str] = Field(default_factory=list)
 
 
 class ReviewThemeClusterItem(DesensitizedBaseModel):
@@ -153,7 +191,16 @@ class ReviewClusterResponse(DesensitizedBaseModel):
     pii_redaction_summary: PiiRedactionSummary = Field(default_factory=PiiRedactionSummary)
     ai_action_advice: str = ""
     degraded_to_manual: bool = False
-    benchmark_diffs: list[dict[str, Any]] = Field(default_factory=list)
+    # DEV-032 COMPETITOR_BENCHMARK fields (REQ-033 / CHK-005)
+    competitor_brand: str | None = None
+    competitor_shop_name: str | None = None
+    competitor_reviews_cnt: int = 0
+    sample_size_insufficient: bool = False
+    min_sample_size: int = 20
+    benchmark_diffs: list[ReviewBenchmarkDiffItem] = Field(default_factory=list)
+    self_only_pain_points: list[ReviewBenchmarkDiffItem] = Field(default_factory=list)
+    differentiated_advantages: list[ReviewBenchmarkDiffItem] = Field(default_factory=list)
+    chk005_ticket_no: str | None = None
     audit_log_id: int | None = None
     operated_at: str
 
@@ -193,7 +240,79 @@ class TeamProgressAndKnowledgeRequest(BaseModel):
         default=False,
         description="为 True 时未完成原因不足最小字数直接返回 422/42219；默认落库 ABNORMAL_UNEXPLAINED 并触发 CHK-013",
     )
+    # DEV-032 KNOWLEDGE_BASE fields (REQ-044 / CHK-014)
+    knowledge_category: KnowledgeCategoryInput | None = None
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    linked_rule_codes: list[str] = Field(default_factory=list, max_length=20)
+    applicable_channels: list[ProgressChannelCode] = Field(default_factory=list)
+    spu_code: str | None = Field(default=None, max_length=32)
+    window_days: int | None = Field(default=None, ge=1, le=365)
+    min_repeat_cnt: int | None = Field(default=None, ge=1, le=100)
     version: int | None = Field(default=None, ge=1)
+
+
+class KnowledgeEntryItem(DesensitizedBaseModel):
+    """Single Ops Knowledge Base entry (`SOP_REVIEW` / `WEEKLY_SELLING_POINT` / `AI_PROMPT_TEMPLATE`)."""
+
+    record_id: int
+    record_code: str
+    knowledge_category: KnowledgeCategoryCode
+    record_category: str
+    period_type: ProgressPeriodType = "EVERGREEN"
+    period_code: str = ""
+    title: str
+    content_markdown: str = ""
+    tags: list[str] = Field(default_factory=list)
+    linked_rule_codes: list[str] = Field(default_factory=list)
+    applicable_channels: list[str] = Field(default_factory=list)
+    spu_code: str | None = None
+    owner_user_id: int = 0
+    owner_name: str = ""
+    reuse_count: int = 0
+    status: ProgressRecordStatus = "PUBLISHED"
+    version: int = 1
+    updated_at: str
+
+
+class KnowledgeBaseSummary(DesensitizedBaseModel):
+    """Category KPI counts for PAGE-012 Tab 3B."""
+
+    total_cnt: int = 0
+    sop_review_cnt: int = 0
+    weekly_selling_point_cnt: int = 0
+    ai_prompt_cnt: int = 0
+    total_reuse_cnt: int = 0
+
+
+class KnowledgeBaseListResponse(DesensitizedBaseModel):
+    """Paginated response for `GET /api/v1/ops/knowledge-base`."""
+
+    total: int
+    page: int
+    page_size: int
+    summary: KnowledgeBaseSummary
+    records: list[KnowledgeEntryItem] = Field(default_factory=list)
+
+
+class SopGapItem(DesensitizedBaseModel):
+    """One recurring alert rule lacking a published SOP over rolling window (`CHK-014`)."""
+
+    rule_code: str
+    rule_desc: str = ""
+    dept_name: str = ""
+    severity_level: str = "LOW"
+    repeat_cnt: int = 0
+    window_days: int = 30
+    covered_by_sop: bool = False
+    chk014_ticket_no: str | None = None
+    sample_ticket_nos: list[str] = Field(default_factory=list)
+
+
+class KnowledgeSopPatrolRequest(BaseModel):
+    """Optional override params for `POST /api/v1/ops/knowledge-base/patrol-sop-gap`."""
+
+    window_days: int | None = Field(default=None, ge=1, le=365)
+    min_repeat_cnt: int | None = Field(default=None, ge=1, le=100)
 
 
 class WorkProgressTaskOutput(DesensitizedBaseModel):
@@ -283,6 +402,8 @@ class TeamProgressAndKnowledgeResponse(DesensitizedBaseModel):
     content_markdown: str = ""
     generated_tickets: list[str] = Field(default_factory=list)
     patrolled_records: list[WorkProgressRecordItem] = Field(default_factory=list)
-    knowledge_items: list[dict[str, Any]] = Field(default_factory=list)
+    knowledge_item: KnowledgeEntryItem | None = None
+    knowledge_items: list[KnowledgeEntryItem] = Field(default_factory=list)
+    sop_gaps: list[SopGapItem] = Field(default_factory=list)
     audit_log_id: int | None = None
     operated_at: str

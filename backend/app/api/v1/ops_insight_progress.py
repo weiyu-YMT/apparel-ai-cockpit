@@ -11,6 +11,9 @@ from app.core.idempotency import idempotent
 from app.core.security import UserContext, get_current_user, record_security_audit, require_perms
 from app.schemas.common import ApiResponse, PaginatedData
 from app.schemas.ops_insight_progress import (
+    KnowledgeBaseListResponse,
+    KnowledgeEntryItem,
+    KnowledgeSopPatrolRequest,
     ReviewClusterRequest,
     ReviewClusterResponse,
     TeamProgressAndKnowledgeRequest,
@@ -24,6 +27,10 @@ from app.services.ops_insight_progress_service import (
     list_work_progress_reports,
     run_review_cluster_and_benchmark,
     run_team_progress_and_knowledge,
+)
+from app.services.ops_knowledge_benchmark_service import (
+    list_knowledge_base,
+    reuse_knowledge_entry,
 )
 
 router = APIRouter(tags=["ops-insight-progress"])
@@ -66,19 +73,23 @@ async def _require_any_perm(
 )
 async def api_list_review_insights(
     request: Request,
+    insight_type: str = Query(
+        default="SELF_REVIEW_LOOK",
+        description="SELF_REVIEW_LOOK / COMPETITOR_EVAL_BENCH",
+    ),
     spu_code: str | None = Query(default=None, description="按 SPU 货号过滤"),
     channel_code: str | None = Query(
         default=None, description="DOUYIN / TMALL / WECHAT_VIDEO / XIAOHONGSHU"
     ),
     period_code: str | None = Query(default=None, description="周期编码如 2026-W52"),
     publish_status: str | None = Query(default=None, description="DRAFT / PUBLISHED"),
-    keyword: str | None = Query(default=None, description="按款号 / 商品名检索"),
+    keyword: str | None = Query(default=None, description="按款号 / 商品名 / 竞品品牌检索"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     user_ctx: UserContext = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> ApiResponse[PaginatedData[ReviewClusterResponse]]:
-    """List persisted 3-channel masked review clustering & buyer-show insights (PAGE-012 Tab 1)."""
+    """List persisted 3-channel masked review insights or competitor benchmarks (PAGE-012)."""
     await _require_any_perm(
         session,
         request,
@@ -89,6 +100,7 @@ async def api_list_review_insights(
     )
     data = await list_review_insights(
         session,
+        insight_type=insight_type,
         spu_code=spu_code,
         channel_code=channel_code,
         period_code=period_code,
@@ -217,7 +229,100 @@ async def api_029_team_progress_and_knowledge(
     user_ctx: UserContext = Depends(require_perms("ops:knowledge:write")),
     session: AsyncSession = Depends(get_db_session),
 ) -> ApiResponse[TeamProgressAndKnowledgeResponse]:
-    """API-029: Weekly/Monthly channel work progress report submission & `CHK-013` patrol."""
+    """API-029: Weekly/Monthly channel work progress (`CHK-013`) & Knowledge Base (`CHK-014`)."""
     client_ip = request.client.host if request.client else ""
     res = await run_team_progress_and_knowledge(session, user_ctx, body, client_ip=client_ip)
     return ApiResponse[TeamProgressAndKnowledgeResponse](data=res)
+
+
+# =====================================================================
+# DEV-032: Ops Knowledge Base & 30d Uncaptured SOP Patrol (PAGE-012 Tab 3B)
+# =====================================================================
+
+
+@router.get(
+    "/ops/knowledge-base",
+    response_model=ApiResponse[KnowledgeBaseListResponse],
+)
+async def api_list_ops_knowledge_base(
+    request: Request,
+    category: str | None = Query(
+        default=None,
+        description="SOP_REVIEW / WEEKLY_SELLING_POINT / AI_PROMPT_TEMPLATE",
+    ),
+    keyword: str | None = Query(default=None, description="按标题/正文/标签/关联规则检索"),
+    tag: str | None = Query(default=None, description="按标签过滤"),
+    linked_rule_code: str | None = Query(default=None, description="按关联规则编码如 CHK-009 过滤"),
+    status: str | None = Query(default=None, description="DRAFT / PUBLISHED"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[KnowledgeBaseListResponse]:
+    """Search & list Ops Knowledge Base entries (`REQ-044` / PAGE-012 Tab 3B)."""
+    await _require_any_perm(
+        session,
+        request,
+        user_ctx,
+        {"ops:knowledge:write", "ops:reviews:read", "ops:reviews:analyze"},
+        action_label="KNOWLEDGE_BASE_LIST",
+        denied_msg="缺少运营组内知识中台查看权限，操作已拦截",
+    )
+    data = await list_knowledge_base(
+        session,
+        category=category,
+        keyword=keyword,
+        tag=tag,
+        linked_rule_code=linked_rule_code,
+        status_filter=status,
+        page=page,
+        page_size=page_size,
+    )
+    return ApiResponse[KnowledgeBaseListResponse](data=data)
+
+
+@router.post(
+    "/ops/knowledge-base/patrol-sop-gap",
+    response_model=ApiResponse[TeamProgressAndKnowledgeResponse],
+)
+@idempotent(api_code="API-029-SOP-PATROL", required=False)
+async def api_patrol_knowledge_sop_gap(
+    request: Request,
+    body: KnowledgeSopPatrolRequest | None = None,
+    user_ctx: UserContext = Depends(require_perms("ops:knowledge:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[TeamProgressAndKnowledgeResponse]:
+    """Scan 30-day recurring alerts (>=3 hits) lacking published SOPs & trigger `CHK-014`."""
+    client_ip = request.client.host if request.client else ""
+    req_obj = TeamProgressAndKnowledgeRequest(
+        domain="KNOWLEDGE_BASE",
+        action="PATROL_SOP_GAP",
+        window_days=body.window_days if body else None,
+        min_repeat_cnt=body.min_repeat_cnt if body else None,
+    )
+    res = await run_team_progress_and_knowledge(session, user_ctx, req_obj, client_ip=client_ip)
+    return ApiResponse[TeamProgressAndKnowledgeResponse](data=res)
+
+
+@router.post(
+    "/ops/knowledge-base/{record_id}/reuse",
+    response_model=ApiResponse[KnowledgeEntryItem],
+)
+async def api_reuse_knowledge_entry(
+    record_id: int,
+    request: Request,
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[KnowledgeEntryItem]:
+    """Increment `reuse_count` when an operator one-click copies/reuses a knowledge entry."""
+    await _require_any_perm(
+        session,
+        request,
+        user_ctx,
+        {"ops:knowledge:write", "ops:reviews:read", "ops:reviews:analyze"},
+        action_label="KNOWLEDGE_BASE_REUSE",
+        denied_msg="缺少运营组内知识中台复用权限，操作已拦截",
+    )
+    client_ip = request.client.host if request.client else ""
+    item = await reuse_knowledge_entry(session, user_ctx, record_id, client_ip=client_ip)
+    return ApiResponse[KnowledgeEntryItem](data=item)

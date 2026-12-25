@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, getCurrentInstance, ref } from 'vue'
+import OpsKnowledgeAndBenchmarkPanel from '@/components/OpsKnowledgeAndBenchmarkPanel.vue'
 import OpsReviewClusterPanel from '@/components/OpsReviewClusterPanel.vue'
 import OpsWorkProgressPanel from '@/components/OpsWorkProgressPanel.vue'
 import { useAuthStore } from '@/stores/authStore'
@@ -11,9 +12,22 @@ const canReadReviews = computed<boolean>(() =>
 )
 const canWriteProgress = computed<boolean>(() => authStore.hasPerm('ops:knowledge:write'))
 
-const activeTab = ref<'reviews' | 'progress' | 'knowledge'>(
-  canReadReviews.value ? 'reviews' : 'progress',
-)
+function resolveInitialTab(): 'reviews' | 'progress' | 'knowledge' {
+  const inst = getCurrentInstance()
+  const rawTab = inst?.appContext.config.globalProperties?.$route?.query?.tab
+  if (rawTab === 'knowledge') {
+    return 'knowledge'
+  }
+  if (rawTab === 'progress' && canWriteProgress.value) {
+    return 'progress'
+  }
+  if (rawTab === 'reviews' && canReadReviews.value) {
+    return 'reviews'
+  }
+  return canReadReviews.value ? 'reviews' : 'progress'
+}
+
+const activeTab = ref<'reviews' | 'progress' | 'knowledge'>(resolveInitialTab())
 
 defineExpose({
   activeTab,
@@ -56,17 +70,11 @@ defineExpose({
       </el-tab-pane>
 
       <el-tab-pane
-        label="3. 运营知识中台与竞品评价对标 (DEV-032 扩展位)"
+        label="3. 竞品评价对标与运营知识中台 (API-028/029 · CHK-005/014)"
         name="knowledge"
         lazy
       >
-        <div class="extensible-slot" data-testid="dev032-extensible-slot">
-          <h3>运营组内知识中台（复盘 SOP / 每周卖点 / AI 提示词库）与竞品对标</h3>
-          <p>
-            本分区已按 <code>API-028 (COMPETITOR_BENCHMARK · CHK-005)</code> 与
-            <code>API-029 (KNOWLEDGE_BASE · CHK-014)</code> 协议预留标准插槽，将于 Sprint 5（DEV-032）上线全量竞品评价差评对标与组内知识沉淀检索能力。
-          </p>
-        </div>
+        <OpsKnowledgeAndBenchmarkPanel />
       </el-tab-pane>
     </el-tabs>
   </div>

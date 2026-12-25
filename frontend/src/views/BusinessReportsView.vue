@@ -39,6 +39,7 @@ import {
   type SalesReportResponse,
   type SalesRowInput,
 } from '@/api/reports'
+import CompetitorReportPanel from '@/components/CompetitorReportPanel.vue'
 import EChartPanel from '@/components/EChartPanel.vue'
 import ExcelImportDrawer, { type ExcelImportOutcome } from '@/components/ExcelImportDrawer.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
@@ -954,21 +955,10 @@ onMounted(() => {
         </div>
       </el-tab-pane>
 
-      <!-- ==================== Tab 2: 五大竞品分析周/月报 (DEV-032 扩展槽位) ==================== -->
-      <el-tab-pane label="2. 五大竞品分析周/月报 (API-006)" name="competitor">
+      <!-- ==================== Tab 2: 五大竞品分析周/月报 (DEV-032 API-006) ==================== -->
+      <el-tab-pane label="2. 五大竞品分析周/月报 (API-006)" name="competitor" lazy>
         <div class="tab-body" data-testid="tab-competitor-slot">
-          <el-alert
-            type="info"
-            show-icon
-            :closable="false"
-            title="五大核心女装旗舰店监测对标（JNBY / AP / 致知 / 麦檬 / moco）"
-            description="本页签已预留标准化竞品白名单与周/月报分析插槽，将在 DEV-032（API-006）中接入价格/销量/活动/评价多维对标与 AI 应对方案。"
-          />
-          <div class="competitor-chips">
-            <el-tag v-for="brand in ['JNBY', 'AP', '致知', '麦檬', 'moco']" :key="brand" size="large">
-              {{ brand }} 旗舰店
-            </el-tag>
-          </div>
+          <CompetitorReportPanel />
         </div>
       </el-tab-pane>
 
