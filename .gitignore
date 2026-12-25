@@ -6,16 +6,21 @@ venv/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
 
 # Node / Frontend
 node_modules/
 frontend/dist/
+frontend/.vite/
 *.local
 
 # Environment & Secrets
 .env
 .env.*
 !.env.example
+!frontend/.env.development
 
 # OS & Logs
 .DS_Store

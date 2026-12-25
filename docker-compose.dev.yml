@@ -11,7 +11,8 @@ services:
       - "5432:5432"
     volumes:
       - pg16_data:/var/lib/postgresql/data
-      - ./migrations/sql/01_schema_ddl_init.sql:/docker-entrypoint-initdb.d/01_schema_ddl_init.sql:ro
+      - ./migrations/sql/00_extensions.sql:/docker-entrypoint-initdb.d/00_extensions.sql:ro
+      - ./migrations/sql/05_schema_ddl_init.sql:/docker-entrypoint-initdb.d/01_schema_ddl_init.sql:ro
       - ./migrations/sql/02_app_role_privileges.sql:/docker-entrypoint-initdb.d/02_app_role_privileges.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d apparel_cockpit"]
@@ -34,32 +35,270 @@ services:
       retries: 10
 
   minio:
-    image: minio/minio:latest
+    image: cgr.dev/chainguard/minio:latest
     container_name: apparel_cockpit_minio
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minio_dev_password
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio_dev_password}
     ports:
       - "9000:9000"
       - "9001:9001"
     volumes:
       - minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1 || bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf \"GET /minio/health/live HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && read -r line <&3 && [[ \"$$line\" == *200* ]]'"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 
   minio_init:
-    image: minio/mc:latest
+    image: cgr.dev/chainguard/minio:latest
     container_name: apparel_cockpit_minio_init
     depends_on:
-      - minio
-    entrypoint: >
-      /bin/sh -c "
-      sleep 3;
-      mc alias set local http://minio:9000 minioadmin minio_dev_password;
-      mc mb --ignore-existing local/raw-vault;
-      mc version enable local/raw-vault;
-      mc mb --ignore-existing local/biz-assets;
-      exit 0;
-      "
+      minio:
+        condition: service_healthy
+    environment:
+      MC_CONFIG_DIR: /tmp/.mc
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio_dev_password}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-app_s3_user}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-app_s3_dev_password}
+      S3_RAW_WRITER_ACCESS_KEY: ${S3_RAW_WRITER_ACCESS_KEY:-raw_vault_writer}
+      S3_RAW_WRITER_SECRET_KEY: ${S3_RAW_WRITER_SECRET_KEY:-raw_vault_writer_dev_password}
+      S3_BUCKET_RAW_VAULT: ${S3_BUCKET_RAW_VAULT:-raw-vault}
+      S3_BUCKET_BIZ_ASSETS: ${S3_BUCKET_BIZ_ASSETS:-biz-assets}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null 2>&1 && mc ready local >/dev/null 2>&1; do
+          echo "Waiting for MinIO..."
+          sleep 1
+        done
+
+        # 1. Create dual buckets: raw-vault with WORM Object Lock (implicitly enables versioning) + biz-assets
+        mc mb --with-lock --ignore-existing "local/$$S3_BUCKET_RAW_VAULT"
+        mc retention set --default COMPLIANCE 3650d "local/$$S3_BUCKET_RAW_VAULT"
+        mc mb --ignore-existing "local/$$S3_BUCKET_BIZ_ASSETS"
+
+        # 2. Policy for app_s3_user: full RW/Delete on biz-assets, STRICT READ-ONLY on raw-vault
+        cat <<EOF > /tmp/app-s3-policy.json
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "BizAssetsBucketAccess",
+              "Effect": "Allow",
+              "Action": [
+                "s3:ListBucket",
+                "s3:GetBucketLocation"
+              ],
+              "Resource": [
+                "arn:aws:s3:::$$S3_BUCKET_BIZ_ASSETS"
+              ]
+            },
+            {
+              "Sid": "BizAssetsObjectRW",
+              "Effect": "Allow",
+              "Action": [
+                "s3:GetObject",
+                "s3:PutObject",
+                "s3:DeleteObject"
+              ],
+              "Resource": [
+                "arn:aws:s3:::$$S3_BUCKET_BIZ_ASSETS/*"
+              ]
+            },
+            {
+              "Sid": "RawVaultBucketReadOnly",
+              "Effect": "Allow",
+              "Action": [
+                "s3:ListBucket",
+                "s3:ListBucketVersions",
+                "s3:GetBucketLocation",
+                "s3:GetBucketVersioning",
+                "s3:GetBucketObjectLockConfiguration"
+              ],
+              "Resource": [
+                "arn:aws:s3:::$$S3_BUCKET_RAW_VAULT"
+              ]
+            },
+            {
+              "Sid": "RawVaultObjectReadOnly",
+              "Effect": "Allow",
+              "Action": [
+                "s3:GetObject",
+                "s3:GetObjectVersion",
+                "s3:GetObjectRetention"
+              ],
+              "Resource": [
+                "arn:aws:s3:::$$S3_BUCKET_RAW_VAULT/*"
+              ]
+            },
+            {
+              "Sid": "RawVaultExplicitDenyMutations",
+              "Effect": "Deny",
+              "Action": [
+                "s3:PutObject",
+                "s3:DeleteObject",
+                "s3:DeleteObjectVersion",
+                "s3:BypassGovernanceRetention",
+                "s3:PutObjectRetention",
+                "s3:PutBucketPolicy",
+                "s3:DeleteBucket"
+              ],
+              "Resource": [
+                "arn:aws:s3:::$$S3_BUCKET_RAW_VAULT",
+                "arn:aws:s3:::$$S3_BUCKET_RAW_VAULT/*"
+              ]
+            }
+          ]
+        }
+        EOF
+
+        # 3. Policy for raw_vault_writer: write-once archiver for REQ-021, explicit DENY on all deletes/retention tampering
+        cat <<EOF > /tmp/raw-vault-writer-policy.json
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "RawVaultWriterBucketAccess",
+              "Effect": "Allow",
+              "Action": [
+                "s3:ListBucket",
+                "s3:ListBucketVersions",
+                "s3:GetBucketLocation",
+                "s3:GetBucketVersioning",
+                "s3:GetBucketObjectLockConfiguration"
+              ],
+              "Resource": [
+                "arn:aws:s3:::$$S3_BUCKET_RAW_VAULT"
+              ]
+            },
+            {
+              "Sid": "RawVaultWriterObjectArchive",
+              "Effect": "Allow",
+              "Action": [
+                "s3:GetObject",
+                "s3:GetObjectVersion",
+                "s3:GetObjectRetention",
+                "s3:PutObject"
+              ],
+              "Resource": [
+                "arn:aws:s3:::$$S3_BUCKET_RAW_VAULT/*"
+              ]
+            },
+            {
+              "Sid": "RawVaultWriterExplicitDenyDelete",
+              "Effect": "Deny",
+              "Action": [
+                "s3:DeleteObject",
+                "s3:DeleteObjectVersion",
+                "s3:BypassGovernanceRetention",
+                "s3:PutObjectRetention",
+                "s3:PutBucketPolicy",
+                "s3:DeleteBucket"
+              ],
+              "Resource": [
+                "arn:aws:s3:::$$S3_BUCKET_RAW_VAULT",
+                "arn:aws:s3:::$$S3_BUCKET_RAW_VAULT/*"
+              ]
+            }
+          ]
+        }
+        EOF
+
+        mc admin policy create local app-s3-policy /tmp/app-s3-policy.json
+        mc admin user add local "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY"
+        if ! mc admin policy attach local app-s3-policy --user "$$S3_ACCESS_KEY"; then
+          info="$$(mc admin user info local "$$S3_ACCESS_KEY")"
+          case "$$info" in *app-s3-policy*) ;; *) echo "Failed to attach app-s3-policy" >&2; exit 1 ;; esac
+        fi
+
+        mc admin policy create local raw-vault-writer-policy /tmp/raw-vault-writer-policy.json
+        mc admin user add local "$$S3_RAW_WRITER_ACCESS_KEY" "$$S3_RAW_WRITER_SECRET_KEY"
+        if ! mc admin policy attach local raw-vault-writer-policy --user "$$S3_RAW_WRITER_ACCESS_KEY"; then
+          info="$$(mc admin user info local "$$S3_RAW_WRITER_ACCESS_KEY")"
+          case "$$info" in *raw-vault-writer-policy*) ;; *) echo "Failed to attach raw-vault-writer-policy" >&2; exit 1 ;; esac
+        fi
+
+        echo "MinIO dual-bucket & least-privilege IAM initialization complete."
+
+  backend_api:
+    image: apparel-ai-cockpit-backend:dev
+    build: ./backend
+    container_name: apparel_cockpit_backend
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    env_file:
+      - .env
+    environment:
+      DATABASE_ADMIN_URL: ""
+      DATABASE_APP_URL: postgresql+asyncpg://app_rw_user:app_dev_rw_password@postgres:5432/apparel_cockpit
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      S3_ENDPOINT_URL: http://minio:9000
+      MINIO_ROOT_USER: ""
+      MINIO_ROOT_PASSWORD: ""
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio_init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/healthz', timeout=5)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  celery_worker:
+    image: apparel-ai-cockpit-backend:dev
+    build: ./backend
+    container_name: apparel_cockpit_celery_worker
+    command: celery -A app.tasks.celery_app worker -Q queue_patrol,queue_ai_patrol,queue_inventory,queue_integration -c 4 -l info
+    env_file:
+      - .env
+    environment:
+      DATABASE_ADMIN_URL: ""
+      DATABASE_APP_URL: postgresql+asyncpg://app_rw_user:app_dev_rw_password@postgres:5432/apparel_cockpit
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      S3_ENDPOINT_URL: http://minio:9000
+      MINIO_ROOT_USER: ""
+      MINIO_ROOT_PASSWORD: ""
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio_init:
+        condition: service_completed_successfully
+
+  celery_beat:
+    image: apparel-ai-cockpit-backend:dev
+    build: ./backend
+    container_name: apparel_cockpit_celery_beat
+    command: celery -A app.tasks.celery_app beat -l info
+    env_file:
+      - .env
+    environment:
+      DATABASE_ADMIN_URL: ""
+      DATABASE_APP_URL: postgresql+asyncpg://app_rw_user:app_dev_rw_password@postgres:5432/apparel_cockpit
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      S3_ENDPOINT_URL: http://minio:9000
+      MINIO_ROOT_USER: ""
+      MINIO_ROOT_PASSWORD: ""
+    depends_on:
+      redis:
+        condition: service_healthy
 
 volumes:
   pg16_data:

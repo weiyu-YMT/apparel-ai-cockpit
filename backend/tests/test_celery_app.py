@@ -1,0 +1,36 @@
+"""Unit tests for Celery 5 app configuration and Spec 07 Ch6.1 isolated queues."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.tasks.celery_app import ISOLATED_QUEUES, celery_app, health_ping
+
+
+@pytest.mark.unit
+def test_celery_configuration_matches_spec_07() -> None:
+    """Verify broker/result Redis DB separation, Asia/Shanghai TZ, and 4 isolated queues."""
+    assert celery_app.conf.timezone == "Asia/Shanghai"
+    assert celery_app.conf.enable_utc is False
+    assert celery_app.conf.task_serializer == "json"
+    assert celery_app.conf.result_serializer == "json"
+    assert str(celery_app.conf.broker_url).endswith("/1")
+    assert str(celery_app.conf.result_backend).endswith("/2")
+
+    configured_queues = {q.name for q in celery_app.conf.task_queues}
+    assert configured_queues == {
+        "queue_patrol",
+        "queue_ai_patrol",
+        "queue_inventory",
+        "queue_integration",
+    }
+    assert set(ISOLATED_QUEUES) == configured_queues
+
+
+@pytest.mark.unit
+def test_celery_health_ping_task() -> None:
+    """Verify baseline Celery task executes synchronously with +08:00 timestamp."""
+    result = health_ping()
+    assert result["status"] == "pong"
+    assert result["timezone"] == "Asia/Shanghai"
+    assert result["timestamp"].endswith("+08:00")
