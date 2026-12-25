@@ -1,0 +1,207 @@
+import type { WorkbenchTier } from '@/api/auth'
+
+export interface TierVisualProfile {
+  tier: WorkbenchTier
+  label: string
+  shortLabel: string
+  badgeText: string
+  accentColor: string
+  softBg: string
+  borderColor: string
+  defaultPath: string
+  guidanceText: string
+}
+
+export interface NavMenuItem {
+  key: string
+  title: string
+  path: string
+  pageId: string
+  group: string
+  tiers: WorkbenchTier[]
+  permCode?: string | string[]
+  description: string
+  badge?: string
+  status?: 'live' | 'upcoming'
+}
+
+export const TIER_PROFILES: Record<WorkbenchTier, TierVisualProfile> = {
+  GM: {
+    tier: 'GM',
+    label: '总经理驾驶舱',
+    shortLabel: '总经理层',
+    badgeText: 'GM · 总经理驾驶舱',
+    accentColor: '#1d4ed8',
+    softBg: '#eff6ff',
+    borderColor: '#bfdbfe',
+    defaultPath: '/cockpit',
+    guidanceText:
+      '10 秒掌握五部门 60 项职责盘点与当日红/黄/蓝未闭环风险，支持红色高风险项一键当日督办与四渠道 ROI 目标锁定。',
+  },
+  MGMT: {
+    tier: 'MGMT',
+    label: '部门管理检查台',
+    shortLabel: '管理检查层',
+    badgeText: 'MGMT · 管理检查台',
+    accentColor: '#7c3aed',
+    softBg: '#f5f3ff',
+    borderColor: '#ddd6fe',
+    defaultPath: '/workbench/mgmt',
+    guidanceText:
+      '聚焦本部门 30 项管理检查标准、跨组协办复核与重大异常双签闭环，严格执行防自审与当日红灯 SLA 追踪。',
+  },
+  EMP: {
+    tier: 'EMP',
+    label: '员工协同执行台',
+    shortLabel: '员工执行层',
+    badgeText: 'EMP · 员工执行台',
+    accentColor: '#0f766e',
+    softBg: '#f0fdfa',
+    borderColor: '#99f6e4',
+    defaultPath: '/workbench/emp',
+    guidanceText:
+      '按岗位标准完成基础执行动作、勾选前置自检要点后自动提交主管复核；表单支持断网暂存与 40901 并发冲突无损合并。',
+  },
+  ADMIN: {
+    tier: 'ADMIN',
+    label: '系统管理与健康诊断',
+    shortLabel: '系统运维层',
+    badgeText: 'ADMIN · 系统诊断台',
+    accentColor: '#334155',
+    softBg: '#f1f5f9',
+    borderColor: '#cbd5e1',
+    defaultPath: '/system-health',
+    guidanceText:
+      '实时监控 PostgreSQL 16 (app_rw_user)、Redis 7 与 MinIO 双桶隔离状态，保障 RBAC 授权与审计防篡改运行。',
+  },
+}
+
+/**
+ * 三层工作台动态导航菜单清单（按 tierLevels 与 permCode 实时裁剪）
+ */
+export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
+  {
+    key: 'cockpit',
+    title: '总经理驾驶舱总览',
+    path: '/cockpit',
+    pageId: 'PAGE-001',
+    group: '经营与督办中枢',
+    tiers: ['GM', 'MGMT'],
+    permCode: 'cockpit:overview:read',
+    description: '五部门 27/30/3=60 项职责盘点与红黄蓝错误提示看板',
+    status: 'live',
+  },
+  {
+    key: 'mgmt-workbench',
+    title: '部门管理检查台',
+    path: '/workbench/mgmt',
+    pageId: 'PAGE-001-MGMT',
+    group: '经营与督办中枢',
+    tiers: ['MGMT', 'GM'],
+    permCode: 'cockpit:alerts:read',
+    description: '本部门异常工单复核、主管督办与跨部门双签审批',
+    status: 'live',
+  },
+  {
+    key: 'emp-workbench',
+    title: '员工协同执行台',
+    path: '/workbench/emp',
+    pageId: 'PAGE-001-EMP',
+    group: '一线协同执行',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: 'cockpit:alerts:read',
+    description: '岗位日常待办、我的待整改异常工单与标准自检入口',
+    status: 'live',
+  },
+  {
+    key: 'reports',
+    title: '经营汇总报表中心',
+    path: '/reports',
+    pageId: 'PAGE-002',
+    group: '经营与督办中枢',
+    tiers: ['GM', 'MGMT', 'EMP'],
+    permCode: ['reports:sales:read', 'reports:sales:upload', 'reports:ad_roi:analyze'],
+    description: '渠道销售日周月报缺口、五大竞品动态与四渠道投放 ROI 漏斗',
+    status: 'upcoming',
+  },
+  {
+    key: 'products',
+    title: '商品主数据与标准中心',
+    path: '/products',
+    pageId: 'PAGE-004',
+    group: '商品与供应链',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: 'product:spu:read',
+    description: 'SPU/SKU 建档、吊牌 OCR 成分 100% 校验与 ERP 双通道同步',
+    status: 'upcoming',
+  },
+  {
+    key: 'visual',
+    title: '视觉素材与白底图质检',
+    path: '/visual',
+    pageId: 'PAGE-008',
+    group: '视觉与多渠道运营',
+    tiers: ['EMP', 'MGMT'],
+    permCode: 'visual:package:read',
+    description: '五槽位素材齐套库、原图 SHA-256 保险库与 ΔE 色差审核',
+    status: 'upcoming',
+  },
+  {
+    key: 'procurement',
+    title: '采购追单与出入库协同',
+    path: '/procurement',
+    pageId: 'PAGE-013',
+    group: '商品与供应链',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: ['proc:po:read', 'proc:inbound:reconcile'],
+    description: '三要素下单测算、虚高拦截复核与净入库 ±3% 容差对账',
+    status: 'upcoming',
+  },
+  {
+    key: 'cs-assistant',
+    title: '客服 AI 助手与品控复盘',
+    path: '/cs-assistant',
+    pageId: 'PAGE-014',
+    group: '客服与品控',
+    tiers: ['EMP', 'MGMT'],
+    permCode: ['cs:assistant:use', 'cs:qc_defect:warehouse_sign', 'cs:qc_defect:import'],
+    description: '款号参数秒查、以图搜款、客诉话术库与次品双闭环',
+    status: 'upcoming',
+  },
+  {
+    key: 'admin-workbench',
+    title: '系统管理与权限审计台',
+    path: '/workbench/admin',
+    pageId: 'PAGE-000-ADMIN',
+    group: '系统运维与诊断',
+    tiers: ['ADMIN'],
+    permCode: ['sys:user:manage', 'sys:audit:read', 'sys:health:read'],
+    description: '13 类岗位 RBAC 矩阵核查、RULE-036 脱敏审计与防篡改日志',
+    status: 'live',
+  },
+  {
+    key: 'system-health',
+    title: '基础设施实时连通检查',
+    path: '/system-health',
+    pageId: 'SYS-HEALTH',
+    group: '系统运维与诊断',
+    tiers: ['ADMIN', 'GM', 'MGMT', 'EMP'],
+    description: 'PG16 (app_rw_user)、Redis 7.2 与 MinIO 双桶实时健康检查',
+    status: 'live',
+  },
+]
+
+export function getTierNavItems(
+  tier: WorkbenchTier,
+  hasPerm: (code: string | string[]) => boolean,
+): NavMenuItem[] {
+  return WORKBENCH_NAV_ITEMS.filter((item) => {
+    if (!item.tiers.includes(tier)) {
+      return false
+    }
+    if (item.permCode && !hasPerm(item.permCode)) {
+      return false
+    }
+    return true
+  })
+}

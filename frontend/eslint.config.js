@@ -41,7 +41,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ['vite.config.ts', 'eslint.config.js'],
+    files: ['src/__tests__/**/*.ts'],
+    rules: {
+      'vue/one-component-per-file': 'off',
+    },
+  },
+  {
+    files: ['vite.config.ts', 'vitest.config.ts', 'eslint.config.js'],
     languageOptions: {
       globals: {
         ...globals.node,
