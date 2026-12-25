@@ -93,6 +93,11 @@ def test_celery_configuration_matches_spec_07() -> None:
     assert job_inc["task"] == "app.tasks.patrol.scan_supplier_incident_overdue"
     assert job_inc["options"]["queue"] == "queue_patrol"
 
+    assert "job-014-abnormal-stock-1800-patrol" in celery_app.conf.beat_schedule
+    job_1800 = celery_app.conf.beat_schedule["job-014-abnormal-stock-1800-patrol"]
+    assert job_1800["task"] == "app.tasks.inventory.run_abnormal_stock_1800_patrol"
+    assert job_1800["options"]["queue"] == "queue_inventory"
+
 
 @pytest.mark.unit
 def test_celery_health_ping_task() -> None:

@@ -1,4 +1,4 @@
-"""Celery scheduled patrol tasks for DEV-018 (JOB-005 inventory recalc & JOB-006 order aging)."""
+"""Celery scheduled patrol tasks for DEV-018 & DEV-027 (JOB-005, JOB-006 & JOB-014 18:00 CHK-048)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from app.tasks.celery_app import celery_app
 
 INVENTORY_RECALC_LOCK_NAME = "inv_recalc"
 ORDER_AGING_LOCK_NAME = "order_aging"
+ABNORMAL_STOCK_1800_LOCK_NAME = "abnormal_stock_1800"
 
 _LUA_RELEASE_JOB_LOCK = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
@@ -37,7 +38,7 @@ async def run_inventory_recalc_job(
     redis_client: Redis | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """JOB-005: 6x daily sellable inventory recalc & CHK-006 guard under `lock:job:inv_recalc`."""
+    """JOB-005: 6x daily sellable inventory recalc & CHK-006 guard (+ post-18:00 CHK-048 safety check)."""
     client = redis_client if redis_client is not None else get_redis()
     lock_key = RedisKeys.job_lock_key(INVENTORY_RECALC_LOCK_NAME)
     lock_token = uuid.uuid4().hex
@@ -64,6 +65,16 @@ async def run_inventory_recalc_job(
             redis_client=client,
             now=now,
         )
+        patrol_res = await recalculate_and_report_inventory(
+            session,
+            None,
+            InventoryRecalcAndReportRequest(
+                action="PATROL_UNREPORTED_1800",
+                patrol_at=now,
+            ),
+            redis_client=client,
+            now=now,
+        )
         return {
             "status": "COMPLETED",
             "calc_batch_no": res.calc_batch_no,
@@ -71,6 +82,59 @@ async def run_inventory_recalc_job(
             "low_stock_alert_cnt": res.low_stock_alert_cnt,
             "negative_pool_cnt": res.negative_pool_cnt,
             "chk006_tickets": res.chk006_tickets,
+            "unreported_alert_cnt": patrol_res.unreported_alert_cnt,
+            "chk048_tickets": patrol_res.chk048_tickets,
+        }
+    finally:
+        await cast(
+            Awaitable[Any],
+            client.eval(_LUA_RELEASE_JOB_LOCK, 1, lock_key, lock_token),
+        )
+
+
+async def run_abnormal_stock_1800_patrol_job(
+    session: AsyncSession,
+    *,
+    redis_client: Redis | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """JOB-014: Daily 18:05 Asia/Shanghai patrol escalating un-reported abnormal stock -> CHK-048 GM."""
+    client = redis_client if redis_client is not None else get_redis()
+    lock_key = RedisKeys.job_lock_key(ABNORMAL_STOCK_1800_LOCK_NAME)
+    lock_token = uuid.uuid4().hex
+
+    acquired = await client.set(
+        lock_key,
+        lock_token,
+        nx=True,
+        ex=RedisKeys.JOB_LOCK_DEFAULT_TTL_SEC,
+    )
+    if not acquired:
+        return {
+            "status": "SKIPPED_LOCKED",
+            "lock_key": lock_key,
+            "unreported_alert_cnt": 0,
+            "chk048_tickets": [],
+        }
+
+    try:
+        res = await recalculate_and_report_inventory(
+            session,
+            None,
+            InventoryRecalcAndReportRequest(
+                action="PATROL_UNREPORTED_1800",
+                patrol_at=now,
+            ),
+            redis_client=client,
+            now=now,
+        )
+        return {
+            "status": "COMPLETED",
+            "calc_batch_no": res.calc_batch_no,
+            "cutoff_hhmm": res.cutoff_hhmm,
+            "cutoff_reached": res.cutoff_reached,
+            "unreported_alert_cnt": res.unreported_alert_cnt,
+            "chk048_tickets": res.chk048_tickets,
         }
     finally:
         await cast(
@@ -147,6 +211,38 @@ def run_sellable_inventory_recalc() -> dict[str, Any]:
         try:
             async with session_factory() as session:
                 return await run_inventory_recalc_job(session, redis_client=redis_client)
+        finally:
+            await redis_client.aclose()
+            await engine.dispose()
+
+    return asyncio.run(_run())
+
+
+@celery_app.task(name="app.tasks.inventory.run_abnormal_stock_1800_patrol")
+def run_abnormal_stock_1800_patrol() -> dict[str, Any]:
+    """JOB-014 Celery task on `queue_inventory` (daily 18:05 Asia/Shanghai CHK-048 patrol)."""
+
+    async def _run() -> dict[str, Any]:
+        cfg = get_settings()
+        engine = create_app_engine(cfg)
+        redis_client = aioredis.from_url(
+            cfg.REDIS_URL,
+            encoding="utf-8",
+            decode_responses=True,
+            socket_connect_timeout=cfg.HEALTH_PROBE_TIMEOUT_SEC,
+            socket_timeout=cfg.HEALTH_PROBE_TIMEOUT_SEC,
+        )
+        session_factory = async_sessionmaker(
+            bind=engine,
+            class_=AsyncSession,
+            expire_on_commit=False,
+            autoflush=False,
+        )
+        try:
+            async with session_factory() as session:
+                return await run_abnormal_stock_1800_patrol_job(
+                    session, redis_client=redis_client
+                )
         finally:
             await redis_client.aclose()
             await engine.dispose()

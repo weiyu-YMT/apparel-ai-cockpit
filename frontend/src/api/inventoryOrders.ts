@@ -12,7 +12,11 @@ export type InventoryChannelCode = 'DOUYIN' | 'TMALL' | 'WECHAT_VIDEO' | 'XIAOHO
 export type StockStageType = 'PURCHASE_UNARRIVED' | 'NEW_INBOUND' | 'OLD_RETURN_STOCK'
 export type AllocMode = 'QUOTA_SPLIT' | 'SHARED_POOL'
 export type AbnormalReportStatus = 'NORMAL' | 'NEED_REPORT' | 'REPORTED' | 'UNREPORTED_ALERT'
-export type InventoryAction = 'RECALC_ALL' | 'FORMULA_INSPECT' | 'SUBMIT_ABNORMAL_REPORT'
+export type InventoryAction =
+  | 'RECALC_ALL'
+  | 'FORMULA_INSPECT'
+  | 'SUBMIT_ABNORMAL_REPORT'
+  | 'PATROL_UNREPORTED_1800'
 export type SlaBucketCode = '24H' | '48H' | '3D' | '7D'
 export type OrderUrgeStatus =
   | 'NORMAL'
@@ -20,7 +24,17 @@ export type OrderUrgeStatus =
   | 'OVERDUE'
   | 'URGED_SHIPPED'
   | 'REPORTED_DELAY'
-export type ShopHealthMonitorType = 'ORDER_OVERDUE' | 'URGE_FEEDBACK'
+export type ShopHealthMonitorType =
+  | 'ORDER_OVERDUE'
+  | 'URGE_FEEDBACK'
+  | 'TRAFFIC_ATTRIBUTION'
+  | 'RETURN_BATCH_TRACE'
+export type TrafficClueType =
+  | 'PRICE_CHANGE'
+  | 'STOCK_SIZE_BREAK'
+  | 'NEGATIVE_REVIEW'
+  | 'COMPLIANCE_ALERT'
+  | 'AD_SPEND_DROP'
 
 // =====================================================================
 // API-026: Four-Channel Sellable Inventory & Abnormal Report
@@ -49,6 +63,8 @@ export interface InventoryRecalcAndReportRequest {
   abnormal_reason?: string | null
   disposal_plan?: string | null
   version?: number | null
+  patrol_at?: string | null
+  force_after_cutoff?: boolean
 }
 
 export interface InventorySnapshotItem {
@@ -81,6 +97,16 @@ export interface InventorySnapshotItem {
   abnormal_stock_report_status: AbnormalReportStatus
   chk006_ticket_no: string | null
   overdue_order_buckets_json: Record<string, number>
+  /** DEV-027 REQ-053/040/041 optional snapshot fields */
+  uv_7d_change_pct?: string | null
+  cvr_7d_change_pct?: string | null
+  refund_rate_7d?: string | null
+  return_rate_7d?: string | null
+  abnormal_report_reason?: string | null
+  abnormal_disposal_plan?: string | null
+  reported_to_gm_at?: string | null
+  reported_by_name?: string | null
+  chk048_ticket_no?: string | null
   version: number
   last_calc_at: string
 }
@@ -108,6 +134,8 @@ export interface InventoryFormulaInspectCard {
   is_low_stock: boolean
   low_stock_channels: string[]
   abnormal_stock_report_status: AbnormalReportStatus
+  reported_to_gm_at?: string | null
+  chk048_ticket_no?: string | null
   last_calc_at: string
 }
 
@@ -122,8 +150,19 @@ export interface InventoryRecalcAndReportResponse {
   negative_pool_cnt: number
   chk006_tickets: string[]
   sku_snapshots: InventorySnapshotItem[]
+  /** DEV-027 REQ-053 CHK-048 18:00 patrol fields */
+  unreported_alert_cnt?: number
+  chk048_tickets?: string[]
+  cutoff_hhmm?: string
+  cutoff_reached?: boolean
   audit_log_id: number | null
   operated_at: string
+}
+
+export interface InventoryMutationOptions {
+  draftKey?: string
+  onConflictResolved?: (data: InventoryRecalcAndReportResponse) => void
+  onConflictAdopted?: (serverSnapshot: Record<string, unknown> | null, newVersion: number) => void
 }
 
 export interface InventoryExcelImportResponse {
@@ -167,11 +206,139 @@ export interface OrderUrgeFeedbackItem {
   version: number
 }
 
+export interface TrafficMetricInput {
+  spu_code: string
+  sku_code?: string | null
+  channel_code: InventoryChannelCode
+  stat_date?: string | null
+  current_uv: number
+  baseline_7d_uv: number
+  prev_day_uv?: number | null
+  current_pv?: number | null
+  current_paid_buyers?: number | null
+  current_cvr_pct?: string | number | null
+  baseline_7d_cvr_pct?: string | number | null
+  ad_spend_change_pct?: string | number | null
+  is_promo_calendar_day?: boolean
+}
+
+export interface ReturnReasonInput {
+  reason_label: string
+  count: number
+  ratio_pct?: string | number | null
+}
+
+export interface ReturnMetricInput {
+  spu_code: string
+  sku_code?: string | null
+  channel_code: InventoryChannelCode
+  stat_window_days?: number
+  paid_orders_7d: number
+  refund_orders_7d: number
+  shipped_orders_7d: number
+  return_orders_7d: number
+  quality_return_orders_7d?: number
+  top_return_reasons?: ReturnReasonInput[]
+}
+
+export interface TrafficClueItem {
+  clue_type: TrafficClueType
+  occurred_at: string
+  summary: string
+  ref_key?: string | null
+}
+
+export interface TrafficAttributionItem {
+  spu_code: string
+  spu_name: string
+  sku_code?: string | null
+  channel_code: InventoryChannelCode
+  stat_date: string
+  current_uv: number
+  baseline_7d_uv: number
+  uv_7d_change_pct: string
+  current_cvr_pct: string
+  baseline_7d_cvr_pct: string
+  cvr_7d_change_pct: string
+  is_promo_calendar_day: boolean
+  sample_skipped: boolean
+  is_anomalous: boolean
+  anomaly_reasons: string[]
+  clues_48h: TrafficClueItem[]
+  ai_attribution_summary: string
+  degraded_to_manual: boolean
+  chk009_ticket_no?: string | null
+}
+
+/** RULE-036 strict zero-cost PO batch trace item (no unit_cost_price/total_order_amount/settlement) */
+export interface RelatedPoBatchItem {
+  po_id: number
+  po_no: string
+  order_type: string
+  po_status: string
+  supplier_id: number
+  supplier_code: string
+  supplier_name: string
+  ordered_qty: number
+  net_inbound_qty: number
+  promised_delivery_date: string | null
+  latest_eta_date: string | null
+  first_inbound_at?: string | null
+}
+
+export interface ReturnReasonDisplayItem {
+  reason_label: string
+  count: number
+  ratio_pct: string
+}
+
+export interface ReturnBatchTraceItem {
+  spu_code: string
+  spu_name: string
+  sku_code?: string | null
+  channel_code: InventoryChannelCode
+  stat_window_days: number
+  paid_orders_7d: number
+  refund_orders_7d: number
+  shipped_orders_7d: number
+  return_orders_7d: number
+  quality_return_orders_7d: number
+  refund_rate_7d: string
+  return_rate_7d: string
+  quality_return_rate_7d: string
+  top_return_reasons: ReturnReasonDisplayItem[]
+  sample_skipped: boolean
+  is_anomalous: boolean
+  anomaly_reasons: string[]
+  related_po_batches: RelatedPoBatchItem[]
+  ai_joint_review_advice: string
+  degraded_to_manual: boolean
+  chk010_ticket_no?: string | null
+}
+
+export interface ShopHealthSummaryResponse {
+  thresholds: {
+    chk009: Record<string, unknown>
+    chk010: Record<string, unknown>
+    chk048: Record<string, unknown>
+  }
+  traffic_snapshots: TrafficAttributionItem[]
+  return_snapshots: ReturnBatchTraceItem[]
+  abnormal_stock_summary: {
+    need_report_cnt: number
+    reported_cnt: number
+    unreported_alert_cnt: number
+  }
+  generated_at: string
+}
+
 export interface ShopHealthMonitorRequest {
   monitor_type: ShopHealthMonitorType
   channel_code?: InventoryChannelCode | null
   orders?: PendingOrderInput[]
   feedback_items?: OrderUrgeFeedbackItem[]
+  traffic_items?: TrafficMetricInput[]
+  return_items?: ReturnMetricInput[]
 }
 
 export interface OrderBucketSummary {
@@ -226,9 +393,17 @@ export interface ShopHealthMonitorResponse {
   monitor_type: ShopHealthMonitorType
   processed_cnt: number
   alert_triggered_cnt: number
-  overdue_buckets: OverdueBucketsGroup
+  overdue_buckets: OverdueBucketsGroup | null
   chk007_tickets: string[]
   orders: PendingOrderItem[]
+  /** DEV-027 CHK-009 / CHK-010 extensions (optional for DEV-018 test compat) */
+  chk009_tickets?: string[]
+  chk010_tickets?: string[]
+  skipped_small_sample_cnt?: number
+  degraded_to_manual?: boolean
+  ai_summary?: string
+  traffic_alerts?: TrafficAttributionItem[]
+  return_alerts?: ReturnBatchTraceItem[]
   audit_log_id: number | null
   operated_at: string
 }
@@ -307,24 +482,44 @@ export async function getSkuFormulaCard(skuCode: string): Promise<InventoryFormu
 
 export async function recalculateOrReportInventory(
   payload: InventoryRecalcAndReportRequest,
+  options?: InventoryMutationOptions,
 ): Promise<InventoryRecalcAndReportResponse> {
   const skuKey = payload.sku_codes?.[0] || 'batch'
+  const isAbnormalReport = payload.action === 'SUBMIT_ABNORMAL_REPORT'
   const response = await http.post<ApiResponse<InventoryRecalcAndReportResponse>>(
     '/v1/inventory/recalculate-and-report',
     payload,
     {
       timeout: 30000,
       meta: {
-        draftKey:
-          payload.action === 'SUBMIT_ABNORMAL_REPORT'
-            ? `page011:abnormal-report:${skuKey}`
+        draftKey: isAbnormalReport
+          ? options?.draftKey ?? `page011:abnormal-report:${skuKey}`
+          : undefined,
+        draftLabel: isAbnormalReport ? `异常库存报备单 ${skuKey}` : undefined,
+        draftPayload: isAbnormalReport
+          ? (payload as unknown as Record<string, unknown>)
+          : undefined,
+        conflictEntityLabel: isAbnormalReport ? `异常库存报备 ${skuKey}` : undefined,
+        fetchLatest:
+          isAbnormalReport && skuKey !== 'batch'
+            ? async () => {
+                const res = await listInventorySnapshots({ keyword: skuKey, page: 1, page_size: 5 })
+                const matched = res.records.find((r) => r.sku_code === skuKey) ?? res.records[0]
+                return {
+                  version: matched?.version ?? 1,
+                  record: (matched ?? {}) as unknown as Record<string, unknown>,
+                }
+              }
             : undefined,
-        draftLabel:
-          payload.action === 'SUBMIT_ABNORMAL_REPORT' ? `异常库存报备单 ${skuKey}` : undefined,
-        draftPayload:
-          payload.action === 'SUBMIT_ABNORMAL_REPORT'
-            ? (payload as unknown as Record<string, unknown>)
-            : undefined,
+        onConflictResolved: options?.onConflictResolved
+          ? (res: AxiosResponse) => {
+              const envelope = res.data as ApiResponse<InventoryRecalcAndReportResponse>
+              if (envelope?.data) {
+                options.onConflictResolved?.(envelope.data)
+              }
+            }
+          : undefined,
+        onConflictAdopted: options?.onConflictAdopted,
       },
     },
   )
@@ -445,4 +640,67 @@ export async function runOrderOverdueMonitor(
     },
   )
   return response.data.data
+}
+
+// =====================================================================
+// DEV-027: Shop Health Summary, Traffic/Return Excel Import & Templates
+// =====================================================================
+
+export async function getShopHealthSummary(
+  query: { channel_code?: string; keyword?: string } = {},
+): Promise<ShopHealthSummaryResponse> {
+  const params: Record<string, unknown> = {}
+  if (query.channel_code) {
+    params.channel_code = query.channel_code
+  }
+  if (query.keyword && query.keyword.trim()) {
+    params.keyword = query.keyword.trim()
+  }
+  const response = await http.get<ApiResponse<ShopHealthSummaryResponse>>(
+    '/v1/ops/shop-health/summary',
+    { params },
+  )
+  return response.data.data
+}
+
+export async function importTrafficMetricsExcel(file: File): Promise<ShopHealthMonitorResponse> {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await http.post<ApiResponse<ShopHealthMonitorResponse>>(
+    '/v1/ops/shop-health/traffic-import',
+    formData,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000,
+    },
+  )
+  return response.data.data
+}
+
+export async function importReturnMetricsExcel(file: File): Promise<ShopHealthMonitorResponse> {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await http.post<ApiResponse<ShopHealthMonitorResponse>>(
+    '/v1/ops/shop-health/return-import',
+    formData,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000,
+    },
+  )
+  return response.data.data
+}
+
+export async function downloadTrafficTemplate(): Promise<Blob> {
+  const response = await http.get<Blob>('/v1/ops/shop-health/traffic-template', {
+    responseType: 'blob',
+  })
+  return response.data
+}
+
+export async function downloadReturnTemplate(): Promise<Blob> {
+  const response = await http.get<Blob>('/v1/ops/shop-health/return-template', {
+    responseType: 'blob',
+  })
+  return response.data
 }

@@ -1,21 +1,38 @@
-"""Pydantic v2 DTOs for DEV-018: API-026 inventory engine & API-027 ORDER_OVERDUE monitor."""
+"""Pydantic v2 DTOs for DEV-018 & DEV-027: API-026 inventory/abnormal-report & API-027 shop-health."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.desensitize import DesensitizedBaseModel
 from app.rules.inventory_engine import AllocMode, OrderUrgeStatus, SlaBucketCode, StockStageType
 from app.schemas.product import ExcelRowError
 
 InventoryChannelCode = Literal["DOUYIN", "TMALL", "WECHAT_VIDEO", "XIAOHONGSHU"]
-InventoryAction = Literal["RECALC_ALL", "FORMULA_INSPECT", "SUBMIT_ABNORMAL_REPORT"]
+InventoryAction = Literal[
+    "RECALC_ALL",
+    "FORMULA_INSPECT",
+    "SUBMIT_ABNORMAL_REPORT",
+    "PATROL_UNREPORTED_1800",
+]
 AbnormalReportStatus = Literal["NORMAL", "NEED_REPORT", "REPORTED", "UNREPORTED_ALERT"]
-ShopHealthMonitorType = Literal["ORDER_OVERDUE", "URGE_FEEDBACK"]
+ShopHealthMonitorType = Literal[
+    "ORDER_OVERDUE",
+    "URGE_FEEDBACK",
+    "TRAFFIC_ATTRIBUTION",
+    "RETURN_BATCH_TRACE",
+]
+TrafficClueType = Literal[
+    "PRICE_CHANGE",
+    "STOCK_SIZE_BREAK",
+    "NEGATIVE_REVIEW",
+    "COMPLIANCE_ALERT",
+    "AD_SPEND_DROP",
+]
 
 
 # =====================================================================
@@ -57,6 +74,15 @@ class InventoryRecalcAndReportRequest(BaseModel):
     abnormal_reason: str | None = Field(default=None, max_length=500)
     disposal_plan: str | None = Field(default=None, max_length=1000)
     version: int | None = Field(default=None, ge=1)
+    # PATROL_UNREPORTED_1800 fields (DEV-027 REQ-053 / CHK-048)
+    patrol_at: datetime | None = Field(
+        default=None,
+        description="巡检参考时间(ISO-8601 +08:00)，默认当前上海时间",
+    )
+    force_after_cutoff: bool = Field(
+        default=False,
+        description="是否强制视同已过当日 18:00 截止线触发未报备升级巡检",
+    )
 
 
 class InventorySnapshotItem(DesensitizedBaseModel):
@@ -91,6 +117,16 @@ class InventorySnapshotItem(DesensitizedBaseModel):
     abnormal_stock_report_status: AbnormalReportStatus = "NORMAL"
     chk006_ticket_no: str | None = None
     overdue_order_buckets_json: dict[str, int] = Field(default_factory=dict)
+    # DEV-027 enriched shop-health & abnormal GM report metadata
+    uv_7d_change_pct: str | None = None
+    cvr_7d_change_pct: str | None = None
+    refund_rate_7d: str | None = None
+    return_rate_7d: str | None = None
+    abnormal_report_reason: str | None = None
+    abnormal_disposal_plan: str | None = None
+    reported_to_gm_at: str | None = None
+    reported_by_name: str | None = None
+    chk048_ticket_no: str | None = None
     version: int = 1
     last_calc_at: str
 
@@ -120,6 +156,8 @@ class InventoryFormulaInspectCard(DesensitizedBaseModel):
     is_low_stock: bool
     low_stock_channels: list[str] = Field(default_factory=list)
     abnormal_stock_report_status: AbnormalReportStatus = "NORMAL"
+    reported_to_gm_at: str | None = None
+    chk048_ticket_no: str | None = None
     last_calc_at: str
 
 
@@ -134,7 +172,11 @@ class InventoryRecalcAndReportResponse(DesensitizedBaseModel):
     updated_sku_cnt: int = 0
     low_stock_alert_cnt: int = 0
     negative_pool_cnt: int = 0
+    unreported_alert_cnt: int = 0
     chk006_tickets: list[str] = Field(default_factory=list)
+    chk048_tickets: list[str] = Field(default_factory=list)
+    cutoff_hhmm: str = "18:00"
+    cutoff_reached: bool = False
     sku_snapshots: list[InventorySnapshotItem] = Field(default_factory=list)
     audit_log_id: int | None = None
     operated_at: str
@@ -153,7 +195,7 @@ class InventoryExcelImportResponse(DesensitizedBaseModel):
 
 
 # =====================================================================
-# API-027 (ORDER_OVERDUE & URGE_FEEDBACK): 4-Tier Pending Orders (PAGE-011 Tab 2)
+# API-027: Pending Orders (DEV-018) + Traffic Attribution & Return Batch Trace (DEV-027)
 # =====================================================================
 
 
@@ -183,13 +225,68 @@ class OrderUrgeFeedbackItem(BaseModel):
     version: int = Field(..., ge=1)
 
 
+class TrafficMetricInput(BaseModel):
+    """Single SPU/channel daily UV & CVR metric payload for `TRAFFIC_ATTRIBUTION` (`CHK-009`)."""
+
+    spu_code: str = Field(..., min_length=3, max_length=32)
+    sku_code: str | None = Field(default=None, min_length=6, max_length=48)
+    channel_code: InventoryChannelCode = "TMALL"
+    stat_date: date | None = None
+    current_uv: int = Field(..., ge=0)
+    baseline_7d_uv: Decimal = Field(..., ge=Decimal("0"))
+    prev_day_uv: int | None = Field(default=None, ge=0)
+    current_pv: int | None = Field(default=None, ge=0)
+    current_paid_buyers: int | None = Field(default=None, ge=0)
+    current_cvr_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"))
+    baseline_7d_cvr_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"))
+    ad_spend_change_pct: Decimal | None = None
+    is_promo_calendar_day: bool = False
+
+
+class ReturnReasonStat(BaseModel):
+    """One return reason count / optional share entry."""
+
+    reason_label: str = Field(..., min_length=1, max_length=64)
+    count: int = Field(..., ge=0)
+    ratio_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"))
+
+
+class ReturnRateMetricInput(BaseModel):
+    """Single SPU/channel 7-day refund/return metric payload for `RETURN_BATCH_TRACE` (`CHK-010`)."""
+
+    spu_code: str = Field(..., min_length=3, max_length=32)
+    sku_code: str | None = Field(default=None, min_length=6, max_length=48)
+    channel_code: InventoryChannelCode = "TMALL"
+    stat_window_days: int = Field(default=7, ge=1, le=30)
+    paid_orders_7d: int = Field(..., ge=0)
+    refund_orders_7d: int = Field(..., ge=0)
+    shipped_orders_7d: int = Field(..., ge=0)
+    return_orders_7d: int = Field(..., ge=0)
+    quality_return_orders_7d: int = Field(default=0, ge=0)
+    top_return_reasons: list[ReturnReasonStat] = Field(default_factory=list)
+
+
 class ShopHealthMonitorRequest(BaseModel):
-    """API-027 POST /api/v1/ops/shop-health-monitor (DEV-018 ORDER_OVERDUE & URGE_FEEDBACK)."""
+    """API-027 POST /api/v1/ops/shop-health-monitor (ORDER_OVERDUE / TRAFFIC / RETURN)."""
 
     monitor_type: ShopHealthMonitorType = "ORDER_OVERDUE"
     channel_code: InventoryChannelCode | None = None
     orders: list[PendingOrderInput] = Field(default_factory=list)
     feedback_items: list[OrderUrgeFeedbackItem] = Field(default_factory=list)
+    traffic_items: list[TrafficMetricInput] = Field(default_factory=list)
+    return_items: list[ReturnRateMetricInput] = Field(default_factory=list)
+
+    @field_validator("monitor_type", mode="before")
+    @classmethod
+    def _normalize_monitor_type_aliases(cls, value: object) -> object:
+        if isinstance(value, str):
+            upper = value.strip().upper()
+            if upper == "TRAFFIC_FLUCTUATION":
+                return "TRAFFIC_ATTRIBUTION"
+            if upper == "RETURN_RATE":
+                return "RETURN_BATCH_TRACE"
+            return upper
+        return value
 
 
 class OrderBucketSummary(DesensitizedBaseModel):
@@ -247,16 +344,107 @@ class PendingOrderListResponse(DesensitizedBaseModel):
     records: list[PendingOrderItem] = Field(default_factory=list)
 
 
+class TrafficClueItem(DesensitizedBaseModel):
+    """One auto-correlated recent-48h clue for a traffic/CVR anomaly (`CHK-009`)."""
+
+    clue_type: TrafficClueType
+    occurred_at: str
+    summary: str
+    ref_key: str | None = None
+
+
+class TrafficAttributionItem(DesensitizedBaseModel):
+    """Evaluated UV/CVR anomaly card with 48h DB clues & 10s AI attribution summary."""
+
+    spu_code: str
+    spu_name: str
+    sku_code: str | None = None
+    channel_code: InventoryChannelCode
+    stat_date: str
+    current_uv: int
+    baseline_7d_uv: str
+    uv_7d_change_pct: str
+    current_cvr_pct: str
+    baseline_7d_cvr_pct: str
+    cvr_7d_change_pct: str
+    is_promo_calendar_day: bool = False
+    sample_skipped: bool = False
+    is_anomalous: bool = False
+    anomaly_reasons: list[str] = Field(default_factory=list)
+    clues_48h: list[TrafficClueItem] = Field(default_factory=list)
+    ai_attribution_summary: str = ""
+    degraded_to_manual: bool = False
+    chk009_ticket_no: str | None = None
+
+
+class ReturnReasonOutput(DesensitizedBaseModel):
+    """Normalized return reason entry with pure-Decimal percentage string."""
+
+    reason_label: str
+    count: int
+    ratio_pct: str
+
+
+class RelatedPoBatchItem(DesensitizedBaseModel):
+    """15-day purchase order batch traced for `CHK-010` — STRICTLY ZERO RULE-036 cost fields."""
+
+    po_id: int
+    po_no: str
+    order_type: str
+    po_status: str
+    supplier_id: int
+    supplier_code: str
+    supplier_name: str
+    ordered_qty: int
+    net_inbound_qty: int = 0
+    promised_delivery_date: str
+    latest_eta_date: str
+    first_inbound_at: str | None = None
+
+
+class ReturnBatchTraceItem(DesensitizedBaseModel):
+    """Evaluated 7-day return-rate card with 15-day non-cost PO batch locator (`CHK-010`)."""
+
+    spu_code: str
+    spu_name: str
+    sku_code: str | None = None
+    channel_code: InventoryChannelCode
+    stat_window_days: int = 7
+    paid_orders_7d: int
+    refund_orders_7d: int
+    shipped_orders_7d: int
+    return_orders_7d: int
+    quality_return_orders_7d: int = 0
+    refund_rate_7d: str
+    return_rate_7d: str
+    quality_return_rate_7d: str
+    top_return_reasons: list[ReturnReasonOutput] = Field(default_factory=list)
+    sample_skipped: bool = False
+    is_anomalous: bool = False
+    anomaly_reasons: list[str] = Field(default_factory=list)
+    related_po_batches: list[RelatedPoBatchItem] = Field(default_factory=list)
+    ai_joint_review_advice: str = ""
+    degraded_to_manual: bool = False
+    chk010_ticket_no: str | None = None
+
+
 class ShopHealthMonitorResponse(DesensitizedBaseModel):
-    """API-027 response data (DEV-018 ORDER_OVERDUE & URGE_FEEDBACK branch)."""
+    """API-027 unified response data across all 4 monitor modes."""
 
     api_id: str = "API-027"
     monitor_type: ShopHealthMonitorType
     processed_cnt: int = 0
     alert_triggered_cnt: int = 0
-    overdue_buckets: OverdueBucketsGroup
+    skipped_small_sample_cnt: int = 0
+    overdue_buckets: OverdueBucketsGroup | None = None
     chk007_tickets: list[str] = Field(default_factory=list)
+    chk009_tickets: list[str] = Field(default_factory=list)
+    chk010_tickets: list[str] = Field(default_factory=list)
     orders: list[PendingOrderItem] = Field(default_factory=list)
+    traffic_alerts: list[TrafficAttributionItem] = Field(default_factory=list)
+    return_alerts: list[ReturnBatchTraceItem] = Field(default_factory=list)
+    degraded_to_manual: bool = False
+    ai_summary: str = ""
     audit_log_id: int | None = None
     operated_at: str
 
@@ -270,3 +458,29 @@ class PendingOrdersExcelImportResponse(DesensitizedBaseModel):
     chk007_tickets: list[str] = Field(default_factory=list)
     errors: list[ExcelRowError] = Field(default_factory=list)
     operated_at: str
+
+
+class AbnormalStockCountSummary(DesensitizedBaseModel):
+    """Counts of abnormal stock report statuses for PAGE-011 overview KPIs."""
+
+    need_report_cnt: int = 0
+    reported_cnt: int = 0
+    unreported_alert_cnt: int = 0
+
+
+class ShopHealthThresholdsSummary(DesensitizedBaseModel):
+    """Dynamic threshold snapshot read live from `cfg_check_rule_dict`."""
+
+    chk009: dict[str, str | int]
+    chk010: dict[str, str | int]
+    chk048: dict[str, str | int]
+
+
+class ShopHealthSummaryResponse(DesensitizedBaseModel):
+    """Read-only summary payload (`GET /api/v1/ops/shop-health/summary`) for PAGE-011 Tabs 3 & 4."""
+
+    thresholds: ShopHealthThresholdsSummary
+    traffic_snapshots: list[TrafficAttributionItem] = Field(default_factory=list)
+    return_snapshots: list[ReturnBatchTraceItem] = Field(default_factory=list)
+    abnormal_stock_summary: AbnormalStockCountSummary
+    generated_at: str

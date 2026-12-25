@@ -224,13 +224,13 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
   },
   {
     key: 'inventory-orders',
-    title: '四渠道可售库存与订单催发',
+    title: '库存、订单与流量退货预警',
     path: '/ops/inventory-orders',
     pageId: 'PAGE-011',
     group: '视觉与多渠道运营',
     tiers: ['EMP', 'MGMT', 'GM'],
     permCode: ['ops:inventory:read', 'ops:orders:read'],
-    description: '三类货态四渠道同源可售库存公式抽算(CHK-006)、异常报备与 24H/48H/3天/7天四档超时订单催发(CHK-007)',
+    description: '同源可售库存与18:00报备(CHK-006/048)、四档订单催发(CHK-007)、48h流量归因(CHK-009)与7日高退货批次定位(CHK-010)',
     status: 'live',
   },
   {

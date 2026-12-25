@@ -44,6 +44,11 @@ from app.rules.inventory_engine import (
     calc_sku_inventory,
 )
 from app.rules.rule_loader import RuleLoader
+from app.rules.shop_health_engine import (
+    Chk048Thresholds,
+    is_past_report_cutoff,
+    parse_chk048_params,
+)
 from app.schemas.common import PaginatedData, to_shanghai_iso
 from app.schemas.inventory_orders import (
     AbnormalReportStatus,
@@ -282,6 +287,13 @@ def _build_snapshot_dto(
     )
     buckets_raw = snap.overdue_order_buckets_json if snap and isinstance(snap.overdue_order_buckets_json, dict) else {}
     buckets_clean = {str(k): int(v) for k, v in buckets_raw.items() if isinstance(v, (int, str)) and str(v).isdigit()}
+    promo_json = (
+        snap.promo_recalc_snapshot_json
+        if snap and isinstance(snap.promo_recalc_snapshot_json, dict)
+        else {}
+    )
+    ab_meta_raw = promo_json.get("abnormal_report")
+    ab_meta: dict[str, Any] = ab_meta_raw if isinstance(ab_meta_raw, dict) else {}
 
     return InventorySnapshotItem(
         snap_id=snap.id if snap else None,
@@ -321,6 +333,41 @@ def _build_snapshot_dto(
         abnormal_stock_report_status=ab_status,
         chk006_ticket_no=chk006_ticket_no,
         overdue_order_buckets_json=buckets_clean,
+        uv_7d_change_pct=(
+            str(snap.uv_7d_change_pct)
+            if (snap is not None and snap.uv_7d_change_pct is not None)
+            else None
+        ),
+        cvr_7d_change_pct=(
+            str(snap.cvr_7d_change_pct)
+            if (snap is not None and snap.cvr_7d_change_pct is not None)
+            else None
+        ),
+        refund_rate_7d=(
+            str(snap.refund_rate_7d)
+            if (snap is not None and snap.refund_rate_7d is not None)
+            else None
+        ),
+        return_rate_7d=(
+            str(snap.return_rate_7d)
+            if (snap is not None and snap.return_rate_7d is not None)
+            else None
+        ),
+        abnormal_report_reason=(
+            str(ab_meta["abnormal_reason"]) if ab_meta.get("abnormal_reason") else None
+        ),
+        abnormal_disposal_plan=(
+            str(ab_meta["disposal_plan"]) if ab_meta.get("disposal_plan") else None
+        ),
+        reported_to_gm_at=(
+            str(ab_meta["reported_to_gm_at"]) if ab_meta.get("reported_to_gm_at") else None
+        ),
+        reported_by_name=(
+            str(ab_meta["reported_by_name"]) if ab_meta.get("reported_by_name") else None
+        ),
+        chk048_ticket_no=(
+            str(ab_meta["chk048_ticket_no"]) if ab_meta.get("chk048_ticket_no") else None
+        ),
         version=snap.version if snap else 1,
         last_calc_at=to_shanghai_iso(snap.last_calc_at if snap else sku.updated_at),
     )
@@ -466,8 +513,15 @@ async def inspect_sku_formula(
         is_low_stock=dto.is_low_stock,
         low_stock_channels=dto.low_stock_channels,
         abnormal_stock_report_status=dto.abnormal_stock_report_status,
+        reported_to_gm_at=dto.reported_to_gm_at,
+        chk048_ticket_no=dto.chk048_ticket_no,
         last_calc_at=dto.last_calc_at,
     )
+
+
+async def _load_chk048_thresholds(session: AsyncSession) -> Chk048Thresholds:
+    chk048 = await RuleLoader.get_rule(session, "CHK-048")
+    return parse_chk048_params(chk048.threshold_params if chk048 else None)
 
 
 async def recalculate_and_report_inventory(
@@ -479,11 +533,12 @@ async def recalculate_and_report_inventory(
     redis_client: Redis | None = None,
     now: datetime | None = None,
 ) -> InventoryRecalcAndReportResponse:
-    """API-026: RECALC_ALL (3 formulas + CHK-006), FORMULA_INSPECT, or SUBMIT_ABNORMAL_REPORT (42217)."""
+    """API-026: RECALC_ALL, FORMULA_INSPECT, SUBMIT_ABNORMAL_REPORT (42217) & PATROL_UNREPORTED_1800 (CHK-048)."""
     current = _to_shanghai(now)
     actor_id = user_ctx.user_id if user_ctx is not None else 0
     batch_no = f"INV-{current.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
     global_k, alloc_mode, raw_weights, global_safety = await _load_inventory_rule_params(session)
+    chk048_cfg = await _load_chk048_thresholds(session)
 
     # ------------------------------------------------------------------
     # Action 1: FORMULA_INSPECT (read-only verification of selected SKUs)
@@ -569,6 +624,12 @@ async def recalculate_and_report_inventory(
             )
 
         updated_dtos: list[InventorySnapshotItem] = []
+        reported_at_iso = to_shanghai_iso(current)
+        reporter_label = (
+            f"{user_ctx.real_name}({user_ctx.dept_code})"
+            if user_ctx is not None
+            else "SYSTEM"
+        )
         for sku, spu, snap in rows:
             if req.version is not None and len(rows) == 1:
                 assert_version_match(
@@ -578,12 +639,32 @@ async def recalculate_and_report_inventory(
                     entity_id=sku.sku_code,
                 )
             before_snap = serialize_audit_snapshot(snap)
+            merged_promo = dict(snap.promo_recalc_snapshot_json or {})
+            prev_ab_meta = (
+                dict(merged_promo["abnormal_report"])
+                if isinstance(merged_promo.get("abnormal_report"), dict)
+                else {}
+            )
+            prev_ab_meta.update(
+                {
+                    "abnormal_reason": reason_clean,
+                    "disposal_plan": plan_clean,
+                    "reported_to_gm_at": reported_at_iso,
+                    "reported_by_id": actor_id,
+                    "reported_by_name": reporter_label,
+                    "previous_status": snap.abnormal_stock_report_status,
+                }
+            )
+            merged_promo["abnormal_report"] = prev_ab_meta
             updated_snap = await update_with_version(
                 session,
                 OpsChannelInventorySnap,
                 entity_id=snap.id,
                 expected_version=snap.version,
-                values={"abnormal_stock_report_status": "REPORTED"},
+                values={
+                    "abnormal_stock_report_status": "REPORTED",
+                    "promo_recalc_snapshot_json": merged_promo,
+                },
                 updated_by=actor_id,
             )
             assert updated_snap is not None
@@ -599,6 +680,8 @@ async def recalculate_and_report_inventory(
                     "abnormal_stock_report_status": "REPORTED",
                     "abnormal_reason": reason_clean,
                     "disposal_plan": plan_clean,
+                    "reported_to_gm_at": reported_at_iso,
+                    "reported_by_name": reporter_label,
                     "raw_sellable_pool_qty": updated_snap.raw_sellable_pool_qty,
                 },
                 user_ctx=user_ctx,
@@ -629,6 +712,7 @@ async def recalculate_and_report_inventory(
                 "sku_codes": [d.sku_code for d in updated_dtos],
                 "abnormal_reason": reason_clean,
                 "disposal_plan": plan_clean,
+                "reported_to_gm_at": reported_at_iso,
             },
             user_ctx=user_ctx,
             operator_id=actor_id,
@@ -643,9 +727,192 @@ async def recalculate_and_report_inventory(
             updated_sku_cnt=len(updated_dtos),
             low_stock_alert_cnt=sum(1 for d in updated_dtos if d.is_low_stock),
             negative_pool_cnt=sum(1 for d in updated_dtos if d.is_negative_pool),
+            cutoff_hhmm=chk048_cfg.report_deadline_hhmm,
+            cutoff_reached=is_past_report_cutoff(current, chk048_cfg.report_deadline_hhmm),
             sku_snapshots=updated_dtos,
             audit_log_id=audit_row.id,
-            operated_at=to_shanghai_iso(current),
+            operated_at=reported_at_iso,
+        )
+
+    # ------------------------------------------------------------------
+    # Action 2B: PATROL_UNREPORTED_1800 (REQ-053 / RULE-027 / CHK-048 direct to GM)
+    # ------------------------------------------------------------------
+    if req.action == "PATROL_UNREPORTED_1800":
+        patrol_time = _to_shanghai(req.patrol_at) if req.patrol_at is not None else current
+        cutoff_reached = req.force_after_cutoff or is_past_report_cutoff(
+            patrol_time, chk048_cfg.report_deadline_hhmm
+        )
+        if not cutoff_reached:
+            return InventoryRecalcAndReportResponse(
+                action="PATROL_UNREPORTED_1800",
+                calc_batch_no=batch_no,
+                alloc_mode=alloc_mode,
+                updated_sku_cnt=0,
+                unreported_alert_cnt=0,
+                chk048_tickets=[],
+                cutoff_hhmm=chk048_cfg.report_deadline_hhmm,
+                cutoff_reached=False,
+                sku_snapshots=[],
+                operated_at=to_shanghai_iso(patrol_time),
+            )
+
+        norm_filter = sorted({c.strip().upper() for c in req.sku_codes if c and c.strip()})
+        patrol_stmt = (
+            select(ProdSkuMaster, ProdSpuMaster, OpsChannelInventorySnap)
+            .join(ProdSpuMaster, ProdSkuMaster.spu_id == ProdSpuMaster.id)
+            .join(
+                OpsChannelInventorySnap,
+                (OpsChannelInventorySnap.sku_id == ProdSkuMaster.id)
+                & (OpsChannelInventorySnap.is_deleted.is_(False)),
+            )
+            .where(
+                ProdSkuMaster.is_deleted.is_(False),
+                ProdSpuMaster.is_deleted.is_(False),
+                OpsChannelInventorySnap.abnormal_stock_report_status != "REPORTED",
+                or_(
+                    OpsChannelInventorySnap.abnormal_stock_report_status.in_(
+                        ("NEED_REPORT", "UNREPORTED_ALERT")
+                    ),
+                    OpsChannelInventorySnap.raw_sellable_pool_qty < 0,
+                    OpsChannelInventorySnap.defect_frozen_qty
+                    >= chk048_cfg.abnormal_defect_qty_threshold,
+                ),
+            )
+        )
+        if norm_filter:
+            patrol_stmt = patrol_stmt.where(ProdSkuMaster.sku_code.in_(norm_filter))
+
+        overdue_rows = (
+            await session.execute(patrol_stmt.order_by(ProdSkuMaster.sku_code.asc()))
+        ).all()
+
+        escalated_dtos: list[InventorySnapshotItem] = []
+        chk048_tickets: list[str] = []
+        patrol_iso = to_shanghai_iso(patrol_time)
+
+        for sku, spu, snap in overdue_rows:
+            before_snap = serialize_audit_snapshot(snap)
+            reason_tag = (
+                f"账面负库存({snap.raw_sellable_pool_qty}件)"
+                if snap.raw_sellable_pool_qty < 0
+                else (
+                    f"次品冻结积压({snap.defect_frozen_qty}件≥"
+                    f"{chk048_cfg.abnormal_defect_qty_threshold}件)"
+                )
+            )
+            alert = await AlertEngine.trigger_alert(
+                session,
+                rule_code="CHK-048",
+                target_entity_type="SKU_ABNORMAL_STOCK",
+                target_entity_key=sku.sku_code,
+                error_summary=(
+                    f"异常库存逾{chk048_cfg.report_deadline_hhmm}未报备：{sku.sku_code}"
+                    f"({spu.spu_name}) 存在{reason_tag}，请采购/仓库立即向总经理补交《异常库存报备单》"
+                ),
+                assignee_user_id=actor_id,
+                ai_evidence_snapshot={
+                    "calc_batch_no": batch_no,
+                    "sku_code": sku.sku_code,
+                    "spu_code": spu.spu_code,
+                    "spu_name": spu.spu_name,
+                    "raw_sellable_pool_qty": snap.raw_sellable_pool_qty,
+                    "defect_frozen_qty": snap.defect_frozen_qty,
+                    "applied_formula_desc": snap.applied_formula_desc,
+                    "cutoff_hhmm": chk048_cfg.report_deadline_hhmm,
+                    "patrol_at": patrol_iso,
+                    "previous_status": snap.abnormal_stock_report_status,
+                },
+                actor_user_id=actor_id,
+                now=patrol_time,
+            )
+            chk048_tickets.append(alert.ticket_no)
+
+            merged_promo = dict(snap.promo_recalc_snapshot_json or {})
+            ab_meta = (
+                dict(merged_promo["abnormal_report"])
+                if isinstance(merged_promo.get("abnormal_report"), dict)
+                else {}
+            )
+            ab_meta.update(
+                {
+                    "chk048_ticket_no": alert.ticket_no,
+                    "escalated_at": patrol_iso,
+                    "cutoff_hhmm": chk048_cfg.report_deadline_hhmm,
+                }
+            )
+            merged_promo["abnormal_report"] = ab_meta
+
+            snap.abnormal_stock_report_status = "UNREPORTED_ALERT"
+            snap.promo_recalc_snapshot_json = merged_promo
+            snap.updated_by = actor_id
+            await session.flush()
+
+            await write_audit_log(
+                session,
+                module_code="M04_INVENTORY",
+                action_code="ESCALATE_UNREPORTED_ABNORMAL_STOCK",
+                entity_type="ops_channel_inventory_snap",
+                entity_id=sku.sku_code,
+                before_snapshot=before_snap,
+                after_snapshot={
+                    "sku_code": sku.sku_code,
+                    "abnormal_stock_report_status": "UNREPORTED_ALERT",
+                    "chk048_ticket_no": alert.ticket_no,
+                    "cutoff_hhmm": chk048_cfg.report_deadline_hhmm,
+                    "patrol_at": patrol_iso,
+                },
+                user_ctx=user_ctx,
+                operator_id=actor_id,
+                operator_name_role="JOB-014(SYSTEM)" if user_ctx is None else None,
+                client_ip=client_ip,
+                flush=True,
+            )
+            escalated_dtos.append(
+                _build_snapshot_dto(
+                    sku,
+                    spu,
+                    snap,
+                    alloc_mode=alloc_mode,
+                    global_k=global_k,
+                    raw_weights=raw_weights,
+                    global_safety=global_safety,
+                )
+            )
+
+        audit_row = await write_audit_log(
+            session,
+            module_code="M04_INVENTORY",
+            action_code="PATROL_UNREPORTED_ABNORMAL_1800",
+            entity_type="ops_channel_inventory_snap",
+            entity_id=batch_no[:64],
+            before_snapshot={},
+            after_snapshot={
+                "cutoff_hhmm": chk048_cfg.report_deadline_hhmm,
+                "patrol_at": patrol_iso,
+                "unreported_alert_cnt": len(escalated_dtos),
+                "chk048_tickets": chk048_tickets,
+            },
+            user_ctx=user_ctx,
+            operator_id=actor_id,
+            operator_name_role="JOB-014(SYSTEM)" if user_ctx is None else None,
+            client_ip=client_ip,
+            flush=True,
+        )
+        await session.commit()
+        return InventoryRecalcAndReportResponse(
+            action="PATROL_UNREPORTED_1800",
+            calc_batch_no=batch_no,
+            alloc_mode=alloc_mode,
+            updated_sku_cnt=len(escalated_dtos),
+            low_stock_alert_cnt=sum(1 for d in escalated_dtos if d.is_low_stock),
+            negative_pool_cnt=sum(1 for d in escalated_dtos if d.is_negative_pool),
+            unreported_alert_cnt=len(escalated_dtos),
+            chk048_tickets=chk048_tickets,
+            cutoff_hhmm=chk048_cfg.report_deadline_hhmm,
+            cutoff_reached=True,
+            sku_snapshots=escalated_dtos,
+            audit_log_id=audit_row.id,
+            operated_at=patrol_iso,
         )
 
     # ------------------------------------------------------------------
@@ -826,9 +1093,13 @@ async def recalculate_and_report_inventory(
         snap.channel_sellable_json = dict(outcome.channel_sellable_json)
         snap.last_calc_at = current
         snap.updated_by = actor_id
-        if outcome.is_negative_pool and snap.abnormal_stock_report_status == "NORMAL":
+        is_abnormal_stock = (
+            outcome.is_negative_pool
+            or defect_qty >= chk048_cfg.abnormal_defect_qty_threshold
+        )
+        if is_abnormal_stock and snap.abnormal_stock_report_status == "NORMAL":
             snap.abnormal_stock_report_status = "NEED_REPORT"
-        elif not outcome.is_negative_pool and snap.abnormal_stock_report_status == "NEED_REPORT":
+        elif not is_abnormal_stock and snap.abnormal_stock_report_status == "NEED_REPORT":
             snap.abnormal_stock_report_status = "NORMAL"
 
         tkt_no: str | None = None

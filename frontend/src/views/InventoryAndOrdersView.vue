@@ -30,13 +30,19 @@ import {
 } from '@/api/inventoryOrders'
 import ExcelImportDrawer, { type ExcelImportOutcome } from '@/components/ExcelImportDrawer.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import TrafficReturnMonitorPanel from '@/components/TrafficReturnMonitorPanel.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
 
 const authStore = useAuthStore()
 
-const activeTab = ref<'inventory' | 'pendingOrders'>('inventory')
+const canReadInventory = computed<boolean>(() => authStore.hasPerm('ops:inventory:read'))
+const canReadOrders = computed<boolean>(() => authStore.hasPerm('ops:orders:read'))
+
+const activeTab = ref<'inventory' | 'pendingOrders' | 'trafficReturn'>(
+  !canReadInventory.value && canReadOrders.value ? 'pendingOrders' : 'inventory',
+)
 
 // =========================================================================
 // Tab 1: 同源四渠道可售库存与单款公式抽算 (API-026)
@@ -46,6 +52,9 @@ const invError = ref<string>('')
 const invRows = ref<InventorySnapshotItem[]>([])
 const invTotal = ref<number>(0)
 const recalculating = ref<boolean>(false)
+const patrolling1800 = ref<boolean>(false)
+const lastPatrol1800Notice = ref<string>('')
+const lastPatrol1800Tickets = ref<string[]>([])
 const invImportVisible = ref<boolean>(false)
 
 const invFilters = reactive({
@@ -191,6 +200,33 @@ async function handleRecalcAll(): Promise<void> {
   }
 }
 
+async function handleRunPatrol1800(): Promise<void> {
+  patrolling1800.value = true
+  lastPatrol1800Notice.value = ''
+  lastPatrol1800Tickets.value = []
+  try {
+    const res = await recalculateOrReportInventory({
+      action: 'PATROL_UNREPORTED_1800',
+      force_after_cutoff: true,
+    })
+    const tickets = res.chk048_tickets ?? []
+    lastPatrol1800Tickets.value = tickets
+    const alertCnt = res.unreported_alert_cnt ?? tickets.length
+    if (alertCnt > 0) {
+      lastPatrol1800Notice.value = `18:00 异常库存未报备巡检捕获 ${alertCnt} 个逾期未报备 SKU，已直推总经理生成 CHK-048 黄灯工单`
+      ElMessage.warning(lastPatrol1800Notice.value)
+    } else {
+      lastPatrol1800Notice.value = `18:00 未报备巡检通过（截止线 ${res.cutoff_hhmm ?? '18:00'}）：无逾期未报备异常库存`
+      ElMessage.success(lastPatrol1800Notice.value)
+    }
+    await fetchInventory()
+  } catch (err: unknown) {
+    ElMessage.error(err instanceof Error ? err.message : '执行 18:00 异常库存未报备巡检失败')
+  } finally {
+    patrolling1800.value = false
+  }
+}
+
 async function openFormulaDrawer(skuCode: string): Promise<void> {
   formulaDrawerVisible.value = true
   loadingFormula.value = true
@@ -223,13 +259,28 @@ async function handleSubmitAbnormalReport(): Promise<void> {
   reportGeneralError.value = ''
   reportSubmitting.value = true
   try {
-    await recalculateOrReportInventory({
-      action: 'SUBMIT_ABNORMAL_REPORT',
-      sku_codes: [reportForm.sku_code],
-      abnormal_reason: reportForm.abnormal_reason.trim(),
-      disposal_plan: reportForm.disposal_plan.trim(),
-      version: reportForm.version,
-    })
+    await recalculateOrReportInventory(
+      {
+        action: 'SUBMIT_ABNORMAL_REPORT',
+        sku_codes: [reportForm.sku_code],
+        abnormal_reason: reportForm.abnormal_reason.trim(),
+        disposal_plan: reportForm.disposal_plan.trim(),
+        version: reportForm.version,
+      },
+      {
+        onConflictResolved: () => {
+          reportDirty.value = false
+          reportUnsavedGuard.clearSavedDraft()
+          reportDrawerVisible.value = false
+          void fetchInventory()
+        },
+        onConflictAdopted: (_snap, newVer) => {
+          reportForm.version = newVer
+          reportDirty.value = false
+          reportUnsavedGuard.clearSavedDraft()
+        },
+      },
+    )
     reportDirty.value = false
     reportUnsavedGuard.clearSavedDraft()
     reportDrawerVisible.value = false
@@ -535,12 +586,18 @@ async function uploadPendingOrdersExcel(file: File): Promise<ExcelImportOutcome>
 }
 
 onMounted(() => {
-  if (authStore.hasPerm('ops:inventory:read')) {
+  if (canReadInventory.value) {
     void fetchInventory()
   }
-  if (authStore.hasPerm('ops:orders:read')) {
+  if (canReadOrders.value) {
     void fetchPendingOrders()
   }
+})
+
+defineExpose({
+  activeTab,
+  handleRunPatrol1800,
+  reportForm,
 })
 </script>
 
@@ -622,6 +679,17 @@ onMounted(() => {
                 立即重算四渠道库存
               </el-button>
               <el-button
+                v-perm="['ops:inventory:recalc', 'ops:inventory:report_abnormal']"
+                type="warning"
+                plain
+                :icon="WarningFilled"
+                :loading="patrolling1800"
+                data-testid="run-patrol-1800-btn"
+                @click="handleRunPatrol1800"
+              >
+                执行 18:00 未报备巡检 (CHK-048)
+              </el-button>
+              <el-button
                 v-perm="'ops:inventory:recalc'"
                 plain
                 :icon="Upload"
@@ -631,6 +699,24 @@ onMounted(() => {
                 导入库存因子快照
               </el-button>
             </div>
+          </div>
+
+          <div
+            v-if="lastPatrol1800Notice"
+            class="patrol-alert-banner"
+            data-testid="patrol-1800-result-banner"
+          >
+            <strong>{{ lastPatrol1800Notice }}</strong>
+            <el-tag
+              v-for="tno in lastPatrol1800Tickets"
+              :key="tno"
+              type="warning"
+              effect="dark"
+              size="small"
+              data-testid="chk048-ticket-badge"
+            >
+              CHK-048 · {{ tno }}
+            </el-tag>
           </div>
 
           <el-alert
@@ -715,7 +801,27 @@ onMounted(() => {
                 <el-tag v-else type="success" size="small" effect="plain">
                   安全线正常 (≥{{ asInvRow(row).safety_stock_threshold }})
                 </el-tag>
-                <span class="sub-line">
+                <el-tag
+                  v-if="asInvRow(row).abnormal_stock_report_status === 'REPORTED'"
+                  type="success"
+                  effect="light"
+                  size="small"
+                  :data-testid="`gm-reported-badge-${asInvRow(row).sku_code}`"
+                >
+                  已主动报备总经理
+                  {{ asInvRow(row).reported_by_name ? `(${asInvRow(row).reported_by_name})` : '' }}
+                </el-tag>
+                <el-tag
+                  v-else-if="asInvRow(row).abnormal_stock_report_status === 'UNREPORTED_ALERT'"
+                  type="danger"
+                  effect="dark"
+                  size="small"
+                  :data-testid="`chk048-unreported-badge-${asInvRow(row).sku_code}`"
+                >
+                  18:00 未报备预警 (CHK-048)
+                  {{ asInvRow(row).chk048_ticket_no ? `· ${asInvRow(row).chk048_ticket_no}` : '' }}
+                </el-tag>
+                <span v-else class="sub-line">
                   报备态：{{ abnormalStatusLabel(asInvRow(row).abnormal_stock_report_status) }}
                 </span>
               </div>
@@ -968,6 +1074,17 @@ onMounted(() => {
               @change="fetchPendingOrders"
             />
           </div>
+        </div>
+      </el-tab-pane>
+
+      <!-- ==================== Tab 3: 流量转化 48h 归因与 7 日高退货批次定位 ==================== -->
+      <el-tab-pane
+        label="3. 流量转化 48h 归因与 7 日高退货批次定位 (CHK-009/010)"
+        name="trafficReturn"
+        lazy
+      >
+        <div class="tab-content" data-testid="tab-traffic-return-panel">
+          <TrafficReturnMonitorPanel />
         </div>
       </el-tab-pane>
     </el-tabs>

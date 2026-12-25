@@ -1,8 +1,8 @@
-"""Inventory calculation engine & 4-tier pending order aging routes (DEV-018: API-026 & API-027)."""
+"""Inventory calculation engine, 18:00 abnormal patrol, order aging & shop health routes (API-026/027)."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db_session
@@ -20,6 +20,7 @@ from app.schemas.inventory_orders import (
     PendingOrdersExcelImportResponse,
     ShopHealthMonitorRequest,
     ShopHealthMonitorResponse,
+    ShopHealthSummaryResponse,
 )
 from app.services.inventory_service import (
     import_inventory_snapshot_excel,
@@ -32,8 +33,49 @@ from app.services.order_aging_service import (
     list_pending_orders,
     run_order_overdue_monitor,
 )
+from app.services.shop_health_service import (
+    build_return_template_xlsx,
+    build_traffic_template_xlsx,
+    get_shop_health_summary,
+    import_return_metrics_excel,
+    import_traffic_metrics_excel,
+    run_return_batch_trace_monitor,
+    run_traffic_attribution_monitor,
+)
 
 router = APIRouter(tags=["inventory-orders"])
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+async def _assert_any_perm(
+    session: AsyncSession,
+    request: Request,
+    user_ctx: UserContext,
+    required_any: set[str],
+    *,
+    action_label: str,
+    denied_msg: str,
+) -> None:
+    perms = set(user_ctx.perm_codes)
+    if perms & required_any:
+        return
+    client_ip = request.client.host if request.client else ""
+    await record_security_audit(
+        session,
+        action_code="RBAC_FORBIDDEN",
+        entity_type="api_endpoint",
+        entity_id=f"{request.method} {request.url.path}",
+        user_ctx=user_ctx,
+        detail={
+            "action": action_label,
+            "required_any_perm": sorted(required_any),
+            "actual_roles": list(user_ctx.roles),
+            "error_code": int(ErrorCode.RBAC_FORBIDDEN),
+        },
+        client_ip=client_ip,
+    )
+    raise BizError(ErrorCode.RBAC_FORBIDDEN, denied_msg)
 
 
 @router.get(
@@ -96,32 +138,25 @@ async def api_026_inventory_recalculate_and_report(
     user_ctx: UserContext = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> ApiResponse[InventoryRecalcAndReportResponse]:
-    """API-026: 3-stage sellable inventory recalc (CHK-006), formula inspect & abnormal report (42217)."""
+    """API-026: 3-stage sellable inventory recalc, formula inspect, GM report (42217) & 18:00 CHK-048 patrol."""
     client_ip = request.client.host if request.client else ""
-    perms = set(user_ctx.perm_codes)
     if body.action == "FORMULA_INSPECT":
-        req_perm = "ops:inventory:read"
+        req_any = {"ops:inventory:read"}
     elif body.action == "SUBMIT_ABNORMAL_REPORT":
-        req_perm = "ops:inventory:report_abnormal"
+        req_any = {"ops:inventory:report_abnormal"}
+    elif body.action == "PATROL_UNREPORTED_1800":
+        req_any = {"ops:inventory:recalc", "ops:inventory:report_abnormal"}
     else:
-        req_perm = "ops:inventory:recalc"
+        req_any = {"ops:inventory:recalc"}
 
-    if req_perm not in perms:
-        await record_security_audit(
-            session,
-            action_code="RBAC_FORBIDDEN",
-            entity_type="api_endpoint",
-            entity_id=f"{request.method} {request.url.path}",
-            user_ctx=user_ctx,
-            detail={
-                "action": body.action,
-                "required_perm": req_perm,
-                "actual_roles": list(user_ctx.roles),
-                "error_code": int(ErrorCode.RBAC_FORBIDDEN),
-            },
-            client_ip=client_ip,
-        )
-        raise BizError(ErrorCode.RBAC_FORBIDDEN, f"缺少必要功能权限({req_perm})，操作已拦截")
+    await _assert_any_perm(
+        session,
+        request,
+        user_ctx,
+        req_any,
+        action_label=body.action,
+        denied_msg=f"缺少必要功能权限({'|'.join(sorted(req_any))})，操作已拦截",
+    )
 
     res = await recalculate_and_report_inventory(session, user_ctx, body, client_ip=client_ip)
     return ApiResponse[InventoryRecalcAndReportResponse](data=res)
@@ -207,6 +242,152 @@ async def api_import_pending_orders(
     return ApiResponse[PendingOrdersExcelImportResponse](data=res)
 
 
+@router.get(
+    "/ops/shop-health/summary",
+    response_model=ApiResponse[ShopHealthSummaryResponse],
+)
+async def api_get_shop_health_summary(
+    request: Request,
+    channel_code: str | None = Query(
+        default=None, description="DOUYIN / TMALL / WECHAT_VIDEO / XIAOHONGSHU"
+    ),
+    keyword: str | None = Query(default=None, description="按 SPU 货号 / 商品名检索"),
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[ShopHealthSummaryResponse]:
+    """Persisted traffic attribution & return batch trace summary + dynamic thresholds (PAGE-011 Tab 3)."""
+    await _assert_any_perm(
+        session,
+        request,
+        user_ctx,
+        {"ops:orders:read", "ops:inventory:read"},
+        action_label="SHOP_HEALTH_SUMMARY",
+        denied_msg="缺少店铺健康监控查看权限，操作已拦截",
+    )
+    data = await get_shop_health_summary(
+        session,
+        channel_code=channel_code,
+        keyword=keyword,
+    )
+    return ApiResponse[ShopHealthSummaryResponse](data=data)
+
+
+@router.get("/ops/shop-health/traffic-template")
+async def api_download_traffic_template(
+    request: Request,
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Download zero-cost `.xlsx` template for traffic/CVR anomaly monitoring (`CHK-009`)."""
+    await _assert_any_perm(
+        session,
+        request,
+        user_ctx,
+        {"ops:orders:read", "ops:inventory:read"},
+        action_label="TRAFFIC_TEMPLATE",
+        denied_msg="缺少流量监控模板下载权限，操作已拦截",
+    )
+    xlsx_bytes = build_traffic_template_xlsx()
+    return Response(
+        content=xlsx_bytes,
+        media_type=XLSX_MIME,
+        headers={
+            "Content-Disposition": 'attachment; filename="traffic_attribution_template.xlsx"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post(
+    "/ops/shop-health/traffic-import",
+    response_model=ApiResponse[ShopHealthMonitorResponse],
+)
+@idempotent(api_code="API-027-TRAFFIC-IMPORT", required=False)
+async def api_import_traffic_metrics(
+    request: Request,
+    file: UploadFile = File(...),
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[ShopHealthMonitorResponse]:
+    """Import `.xlsx` / `.csv` daily UV/CVR metrics (`422/42202` row errors) & run `CHK-009`."""
+    await _assert_any_perm(
+        session,
+        request,
+        user_ctx,
+        {"ops:orders:read", "ops:orders:urge", "ops:inventory:recalc"},
+        action_label="TRAFFIC_IMPORT",
+        denied_msg="缺少流量异动监控导入权限，操作已拦截",
+    )
+    file_bytes = await file.read()
+    client_ip = request.client.host if request.client else ""
+    res = await import_traffic_metrics_excel(
+        session,
+        user_ctx,
+        file_bytes=file_bytes,
+        filename=file.filename or "traffic_metrics.xlsx",
+        client_ip=client_ip,
+    )
+    return ApiResponse[ShopHealthMonitorResponse](data=res)
+
+
+@router.get("/ops/shop-health/return-template")
+async def api_download_return_template(
+    request: Request,
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Download zero-cost `.xlsx` template for 7-day return-rate & 15-day PO locator (`CHK-010`)."""
+    await _assert_any_perm(
+        session,
+        request,
+        user_ctx,
+        {"ops:orders:read", "ops:inventory:read"},
+        action_label="RETURN_TEMPLATE",
+        denied_msg="缺少退货监控模板下载权限，操作已拦截",
+    )
+    xlsx_bytes = build_return_template_xlsx()
+    return Response(
+        content=xlsx_bytes,
+        media_type=XLSX_MIME,
+        headers={
+            "Content-Disposition": 'attachment; filename="return_batch_trace_template.xlsx"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post(
+    "/ops/shop-health/return-import",
+    response_model=ApiResponse[ShopHealthMonitorResponse],
+)
+@idempotent(api_code="API-027-RETURN-IMPORT", required=False)
+async def api_import_return_metrics(
+    request: Request,
+    file: UploadFile = File(...),
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[ShopHealthMonitorResponse]:
+    """Import `.xlsx` / `.csv` 7-day return-rate metrics (`422/42202` row errors) & run `CHK-010`."""
+    await _assert_any_perm(
+        session,
+        request,
+        user_ctx,
+        {"ops:orders:read", "ops:orders:urge", "ops:inventory:recalc"},
+        action_label="RETURN_IMPORT",
+        denied_msg="缺少退货批次监控导入权限，操作已拦截",
+    )
+    file_bytes = await file.read()
+    client_ip = request.client.host if request.client else ""
+    res = await import_return_metrics_excel(
+        session,
+        user_ctx,
+        file_bytes=file_bytes,
+        filename=file.filename or "return_metrics.xlsx",
+        client_ip=client_ip,
+    )
+    return ApiResponse[ShopHealthMonitorResponse](data=res)
+
+
 @router.post(
     "/ops/shop-health-monitor",
     response_model=ApiResponse[ShopHealthMonitorResponse],
@@ -218,32 +399,31 @@ async def api_027_shop_health_monitor(
     user_ctx: UserContext = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> ApiResponse[ShopHealthMonitorResponse]:
-    """API-027 (DEV-018 ORDER_OVERDUE & URGE_FEEDBACK): 4-tier aging monitor (CHK-007) & writeback."""
+    """API-027: ORDER_OVERDUE / URGE_FEEDBACK, TRAFFIC_ATTRIBUTION & RETURN_BATCH_TRACE."""
     client_ip = request.client.host if request.client else ""
-    perms = set(user_ctx.perm_codes)
     if body.monitor_type == "URGE_FEEDBACK":
-        allowed = "ops:orders:urge" in perms
-        req_desc = "ops:orders:urge"
+        req_any = {"ops:orders:urge"}
+        denied_msg = "缺少待发订单催发回传权限，操作已拦截"
+    elif body.monitor_type in ("TRAFFIC_ATTRIBUTION", "RETURN_BATCH_TRACE"):
+        req_any = {"ops:orders:read", "ops:orders:urge", "ops:inventory:recalc"}
+        denied_msg = "缺少店铺流量/退货健康监控权限，操作已拦截"
     else:
-        allowed = bool(perms & {"ops:orders:read", "ops:orders:urge"})
-        req_desc = "ops:orders:read|ops:orders:urge"
+        req_any = {"ops:orders:read", "ops:orders:urge"}
+        denied_msg = "缺少待发订单超时巡检或催发权限，操作已拦截"
 
-    if not allowed:
-        await record_security_audit(
-            session,
-            action_code="RBAC_FORBIDDEN",
-            entity_type="api_endpoint",
-            entity_id=f"{request.method} {request.url.path}",
-            user_ctx=user_ctx,
-            detail={
-                "monitor_type": body.monitor_type,
-                "required_perm": req_desc,
-                "actual_roles": list(user_ctx.roles),
-                "error_code": int(ErrorCode.RBAC_FORBIDDEN),
-            },
-            client_ip=client_ip,
-        )
-        raise BizError(ErrorCode.RBAC_FORBIDDEN, "缺少待发订单超时巡检或催发权限，操作已拦截")
+    await _assert_any_perm(
+        session,
+        request,
+        user_ctx,
+        req_any,
+        action_label=body.monitor_type,
+        denied_msg=denied_msg,
+    )
 
-    res = await run_order_overdue_monitor(session, user_ctx, body, client_ip=client_ip)
+    if body.monitor_type == "TRAFFIC_ATTRIBUTION":
+        res = await run_traffic_attribution_monitor(session, user_ctx, body, client_ip=client_ip)
+    elif body.monitor_type == "RETURN_BATCH_TRACE":
+        res = await run_return_batch_trace_monitor(session, user_ctx, body, client_ip=client_ip)
+    else:
+        res = await run_order_overdue_monitor(session, user_ctx, body, client_ip=client_ip)
     return ApiResponse[ShopHealthMonitorResponse](data=res)

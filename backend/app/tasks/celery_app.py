@@ -122,6 +122,11 @@ celery_app.conf.update(
             "schedule": crontab(hour="*/2", minute=20),
             "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
         },
+        "job-014-abnormal-stock-1800-patrol": {
+            "task": "app.tasks.inventory.run_abnormal_stock_1800_patrol",
+            "schedule": crontab(hour=18, minute=5),
+            "options": {"queue": "queue_inventory", "routing_key": "queue_inventory"},
+        },
     },
 )
 
