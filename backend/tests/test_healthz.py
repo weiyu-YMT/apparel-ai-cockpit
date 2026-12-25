@@ -73,7 +73,7 @@ async def test_healthz_api_v1_live_healthy(async_client: AsyncClient) -> None:
     assert pg["ok"] is True
     assert pg["current_user"] == "app_rw_user"
     assert pg["database"] == "apparel_cockpit"
-    assert pg["table_count"] >= 22
+    assert pg["table_count"] == 22
     assert pg["rule_seed_count"] == 60
     assert pg["pgvector_available"] is True
     assert pg["pgvector_installed"] is True

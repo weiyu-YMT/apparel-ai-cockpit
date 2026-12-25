@@ -99,7 +99,8 @@ async def probe_postgres(settings: Settings | None = None) -> PostgresProbeStatu
                     await conn.execute(
                         text(
                             "SELECT COUNT(*) FROM information_schema.tables "
-                            "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
+                            "WHERE table_schema = 'public' AND table_type = 'BASE TABLE' "
+                            "AND table_name <> 'alembic_version'"
                         )
                     )
                 ).scalar_one()

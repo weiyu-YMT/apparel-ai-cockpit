@@ -1,9 +1,83 @@
-"""SQLAlchemy 2.0 ORM DeclarativeBase (22-table models land in DEV-002)."""
+"""SQLAlchemy 2.0 ORM registry exporting Base and all 22 PostgreSQL 16 domain models."""
 
 from __future__ import annotations
 
-from sqlalchemy.orm import DeclarativeBase
+from app.models.base import AuditVersionMixin, Base
+from app.models.channel import (
+    OpsChannelInventorySnap,
+    OpsChannelListing,
+    OpsChannelMetricDaily,
+    OpsPendingOrderAging,
+    OpsReportAndKnowledge,
+    OpsReviewCompetitorInsight,
+)
+from app.models.customer_service import CsScriptAndQcReview
+from app.models.governance import (
+    CfgCheckRuleDict,
+    GovAlertTicket,
+    GovAuditLog,
+    SysUser,
+)
+from app.models.procurement import ProcPurchaseInboundDiff, ProcPurchaseOrder
+from app.models.product import (
+    ProdLiveScheduleItem,
+    ProdSampleGarment,
+    ProdSampleLoanLog,
+    ProdSkuMaster,
+    ProdSpuMaster,
+)
+from app.models.supplier import SupFulfillmentIncident, SupSupplierProfile
+from app.models.visual import VisAssetPackage, VisShopBannerPatrol
 
+ALL_ORM_MODELS: tuple[type[Base], ...] = (
+    SysUser,
+    CfgCheckRuleDict,
+    SupSupplierProfile,
+    SupFulfillmentIncident,
+    ProdSpuMaster,
+    ProdSkuMaster,
+    ProdLiveScheduleItem,
+    ProdSampleGarment,
+    ProdSampleLoanLog,
+    VisAssetPackage,
+    OpsChannelListing,
+    OpsChannelInventorySnap,
+    OpsReviewCompetitorInsight,
+    OpsReportAndKnowledge,
+    ProcPurchaseOrder,
+    ProcPurchaseInboundDiff,
+    CsScriptAndQcReview,
+    GovAlertTicket,
+    GovAuditLog,
+    VisShopBannerPatrol,
+    OpsPendingOrderAging,
+    OpsChannelMetricDaily,
+)
 
-class Base(DeclarativeBase):
-    """Shared declarative base for all 22 PostgreSQL 16 domain models."""
+__all__ = [
+    "ALL_ORM_MODELS",
+    "AuditVersionMixin",
+    "Base",
+    "CfgCheckRuleDict",
+    "CsScriptAndQcReview",
+    "GovAlertTicket",
+    "GovAuditLog",
+    "OpsChannelInventorySnap",
+    "OpsChannelListing",
+    "OpsChannelMetricDaily",
+    "OpsPendingOrderAging",
+    "OpsReportAndKnowledge",
+    "OpsReviewCompetitorInsight",
+    "ProcPurchaseInboundDiff",
+    "ProcPurchaseOrder",
+    "ProdLiveScheduleItem",
+    "ProdSampleGarment",
+    "ProdSampleLoanLog",
+    "ProdSkuMaster",
+    "ProdSpuMaster",
+    "SupFulfillmentIncident",
+    "SupSupplierProfile",
+    "SysUser",
+    "VisAssetPackage",
+    "VisShopBannerPatrol",
+]
