@@ -83,6 +83,11 @@ def test_celery_configuration_matches_spec_07() -> None:
     assert job_sup["task"] == "app.tasks.patrol.scan_supplier_profile_completeness"
     assert job_sup["options"]["queue"] == "queue_patrol"
 
+    assert "job-011-friday-work-progress-chk013" in celery_app.conf.beat_schedule
+    job_fri = celery_app.conf.beat_schedule["job-011-friday-work-progress-chk013"]
+    assert job_fri["task"] == "app.tasks.patrol.scan_weekly_work_progress_chk013"
+    assert job_fri["options"]["queue"] == "queue_patrol"
+
     assert "job-012-live-schedule-deadline-patrol-30m" in celery_app.conf.beat_schedule
     job_live = celery_app.conf.beat_schedule["job-012-live-schedule-deadline-patrol-30m"]
     assert job_live["task"] == "app.tasks.patrol.scan_live_schedule_deadlines"

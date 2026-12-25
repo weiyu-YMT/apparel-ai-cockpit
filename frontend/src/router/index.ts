@@ -259,6 +259,18 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'ops/insight-progress',
+        name: 'OpsInsightProgress',
+        component: () => import('@/views/OpsInsightAndProgressView.vue'),
+        meta: {
+          title: '评价买家秀洞察与周月工作进度汇报中心',
+          pageId: 'PAGE-012',
+          requiresAuth: true,
+          tierLevels: ['EMP', 'MGMT', 'GM'],
+          permCode: ['ops:reviews:analyze', 'ops:reviews:read', 'ops:knowledge:write'],
+        },
+      },
+      {
         path: 'procurement/workbench',
         alias: '/procurement',
         name: 'ProcurementWorkbench',

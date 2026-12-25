@@ -95,6 +95,7 @@ ROLE_BASE_PERMISSIONS: dict[RoleCode, frozenset[str]] = {
             "product:sample:write",
             "ops:listing:read",
             "ops:price:read",
+            "ops:reviews:read",
             "supplier:profile:read",
             "supplier:profile:write",
             "supplier:incident:create",
@@ -134,6 +135,7 @@ ROLE_BASE_PERMISSIONS: dict[RoleCode, frozenset[str]] = {
             "ops:listing:read",
             "ops:price:read",
             "ops:patrol:scan",
+            "ops:reviews:read",
         }
     ),
     RoleCode.ROLE_LISTING_SPEC: frozenset(
@@ -269,6 +271,9 @@ ROLE_BASE_PERMISSIONS: dict[RoleCode, frozenset[str]] = {
             "ops:inventory:report_abnormal",
             "ops:orders:read",
             "ops:orders:urge",
+            "ops:reviews:read",
+            "ops:reviews:analyze",
+            "ops:knowledge:write",
             "proc:po:read",
             "proc:po:gm_approve",
             "proc:live_tier:collab",
@@ -298,6 +303,7 @@ DEPT_HEAD_EXTRA_PERMISSIONS: dict[str, frozenset[str]] = {
             "product:sample:write",
             "ops:listing:read",
             "ops:price:read",
+            "ops:reviews:read",
             "supplier:profile:read",
             "supplier:profile:write",
             "supplier:incident:create",

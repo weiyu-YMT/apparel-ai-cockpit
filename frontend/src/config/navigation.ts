@@ -234,6 +234,17 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
     status: 'live',
   },
   {
+    key: 'ops-insight-progress',
+    title: '评价洞察与周月进度汇报',
+    path: '/ops/insight-progress',
+    pageId: 'PAGE-012',
+    group: '视觉与多渠道运营',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: ['ops:reviews:analyze', 'ops:reviews:read', 'ops:knowledge:write'],
+    description: '三渠道爆款评价 PII 脱敏聚类与买家秀穿搭墙(REQ-032)、渠道周/月工作进度汇报与 CHK-013 督办(REQ-043)',
+    status: 'live',
+  },
+  {
     key: 'procurement',
     title: '采购追单与出入库协同',
     path: '/procurement/workbench',

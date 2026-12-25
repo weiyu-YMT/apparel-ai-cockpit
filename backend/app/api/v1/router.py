@@ -12,6 +12,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.inventory_orders import router as inventory_orders_router
 from app.api.v1.listings import router as listings_router
 from app.api.v1.live_schedules import router as live_schedules_router
+from app.api.v1.ops_insight_progress import router as ops_insight_progress_router
 from app.api.v1.procurement import router as procurement_router
 from app.api.v1.products import router as products_router
 from app.api.v1.reports import router as reports_router
@@ -33,6 +34,7 @@ api_v1_router.include_router(visual_packages_router)
 api_v1_router.include_router(listings_router)
 api_v1_router.include_router(risk_compliance_router)
 api_v1_router.include_router(inventory_orders_router)
+api_v1_router.include_router(ops_insight_progress_router)
 api_v1_router.include_router(procurement_router)
 api_v1_router.include_router(cs_router)
 api_v1_router.include_router(reports_router)
