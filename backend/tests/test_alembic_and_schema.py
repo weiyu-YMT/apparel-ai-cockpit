@@ -31,7 +31,7 @@ from app.models import ALL_ORM_MODELS, Base, GovAuditLog
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 TEMP_DB_NAME = "apparel_cockpit_alembic_test"
-EXPECTED_HEAD_REV = "20261225_0001"
+EXPECTED_HEAD_REV = "20261225_0002"
 
 
 def _replace_db_name(url: str, new_db: str) -> str:

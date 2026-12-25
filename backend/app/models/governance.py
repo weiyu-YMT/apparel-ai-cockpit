@@ -48,6 +48,7 @@ class SysUser(AuditVersionMixin, Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     real_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     mobile_cipher: Mapped[str | None] = mapped_column(String(128), nullable=True)
     dept_code: Mapped[str] = mapped_column(String(32), nullable=False)
     tier_level: Mapped[str] = mapped_column(

@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -38,8 +38,9 @@ class Settings(BaseSettings):
     APP_VERSION: str = "0.1.0"
     TZ: str = "Asia/Shanghai"
 
-    # Auth / JWT (full auth flows wired in DEV-003)
+    # Auth / JWT
     JWT_SECRET_KEY: str = "replace_with_32_byte_random_secret_in_production"
+    JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
 
     # 1. PostgreSQL 16 (runtime MUST use DATABASE_APP_URL / app_rw_user)
@@ -96,6 +97,18 @@ class Settings(BaseSettings):
         ]
     )
     HEALTH_PROBE_TIMEOUT_SEC: float = 4.0
+
+    @model_validator(mode="after")
+    def _validate_production_secrets(self) -> Settings:
+        if self.APP_ENV.strip().lower() == "production" and (
+            not self.JWT_SECRET_KEY
+            or self.JWT_SECRET_KEY == "replace_with_32_byte_random_secret_in_production"
+            or len(self.JWT_SECRET_KEY) < 32
+        ):
+            raise ValueError(
+                "JWT_SECRET_KEY must be set to a strong >=32-byte random secret in production"
+            )
+        return self
 
     @property
     def hard_intercept_enabled(self) -> bool:

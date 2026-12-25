@@ -14,6 +14,7 @@ from app.api.v1.health import healthz_endpoint
 from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
 from app.core.database import dispose_db_engine, init_db_engine
+from app.core.desensitize import CostDesensitizationMiddleware
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import (
     configure_logging,
@@ -60,14 +61,8 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    application.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.CORS_ALLOW_ORIGINS,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-        expose_headers=["X-Request-Id"],
-    )
+    # Innermost: Layer-2 pure ASGI RULE-036 physical cost-field stripping middleware
+    application.add_middleware(CostDesensitizationMiddleware)
 
     @application.middleware("http")
     async def request_trace_middleware(
@@ -82,6 +77,16 @@ def create_app() -> FastAPI:
             return response
         finally:
             reset_trace_id(token)
+
+    # Outermost: CORS headers applied even on 401/403/500 responses
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.CORS_ALLOW_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["X-Request-Id"],
+    )
 
     register_exception_handlers(application)
 
