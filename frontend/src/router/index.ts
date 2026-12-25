@@ -289,11 +289,16 @@ export const routes: RouteRecordRaw[] = [
         name: 'CsAssistantCenter',
         component: () => import('@/views/CsAssistantView.vue'),
         meta: {
-          title: '客服 AI 赋能助手与参数秒查工作台',
+          title: '客服 AI 赋能助手与品控双闭环工作台',
           pageId: 'PAGE-014',
           requiresAuth: true,
           tierLevels: ['EMP', 'MGMT', 'GM'],
-          permCode: 'cs:assistant:use',
+          permCode: [
+            'cs:assistant:use',
+            'cs:script:approve',
+            'cs:qc_defect:import',
+            'cs:qc_defect:warehouse_sign',
+          ],
         },
       },
       {

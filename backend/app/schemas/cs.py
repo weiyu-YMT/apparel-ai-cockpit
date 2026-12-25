@@ -1,33 +1,70 @@
-"""Strict allowlist Pydantic v2 DTOs for API-032 CS instant SPU knowledge card (DEV-012 / REQ-055).
+"""Strict allowlist Pydantic v2 DTOs for API-032 CS instant card (DEV-012) & Mode B QC loop (DEV-029).
 
 Security Guarantee (DoD + RULE-036):
-Every DTO in this module is strictly allowlisted for frontline customer service & cross-dept Q&A.
-Procurement cost fields (`unit_cost_price`, `settlement_terms_json`, etc.), internal promo floor
-prices (`promo_floor_price`), supplier identities (`primary_supplier_id`, `supplier_name`,
-`supplier_code`), and unapproved script drafts (`ai_draft_text`) are physically excluded from all
-schemas and cached payloads regardless of caller role.
+Every DTO in this module is strictly allowlisted for frontline customer service, Product-CS Q&A,
+script approval, and Warehouse QC defect dual-loop. Procurement cost fields (`unit_cost_price`,
+`settlement_terms_json`, etc.), internal promo floor prices (`promo_floor_price`), supplier
+settlement identities, and unapproved drafts (`ai_draft_text` in `GET_SPU_CARD`) are physically
+excluded from frontline schemas and cached payloads regardless of caller role.
 """
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from app.core.desensitize import DesensitizedBaseModel
+from app.rules.cs_qc_engine import QualityTrend
+from app.schemas.ops_insight_progress import PiiRedactionSummary
 
-CsActionType = Literal["GET_SPU_CARD"]
+CsActionType = Literal[
+    "GET_SPU_CARD",
+    "QA_ASK",
+    "QA_DRAFT",
+    "QA_PUBLISH",
+    "COMPLAINT_POLISH",
+    "SCRIPT_AUDIT",
+    "IMPORT_DEFECT_TABLE",
+    "SIGN_WAREHOUSE_WARN",
+    "CLOSE_DEFECT_LOOP",
+]
 CsChannelCode = Literal["DOUYIN", "TMALL", "WECHAT_VIDEO", "XIAOHONGSHU"]
 CsMatchedBy = Literal["EXACT_SPU_CODE", "SKU_CODE", "PLATFORM_ITEM_ID", "KEYWORD_MATCH"]
 CsStockStatus = Literal["IN_STOCK", "LOW_STOCK", "OUT_OF_STOCK"]
 CsScriptScope = Literal["SPU_SPECIFIC", "GENERAL"]
 CsSnippetScenario = Literal["COMPOSITION", "SIZE", "WASH_CARE", "SHIPPING_STOCK"]
+CsQaDisplayStage = Literal["PENDING_ANSWER", "PENDING_APPROVAL", "APPROVED", "REJECTED"]
+CsWarehouseSignStatus = Literal["NOT_REQUIRED", "UNSIGNED", "SIGNED_EXECUTING"]
+CsDefectApprovalStatus = Literal["DRAFT", "DUAL_LOOP_OPEN", "DUAL_LOOP_CLOSED"]
+
+
+# =====================================================================
+# Mode B Request Sub-Models (DEV-029: REQ-014, REQ-056, REQ-057)
+# =====================================================================
+
+
+class CsDefectRowInput(BaseModel):
+    """One row of the imported 《次品表》 for REQ-057 / CHK-036 high-frequency QC detection."""
+
+    spu_code: str = Field(..., min_length=3, max_length=32)
+    sku_code: str | None = Field(default=None, max_length=48)
+    issue_theme_tag: str = Field(..., min_length=1, max_length=64)
+    defect_qty: int = Field(..., ge=0)
+    shipped_qty: int = Field(..., ge=0)
+    prev_month_defect_rate: Decimal | None = Field(
+        default=None, ge=Decimal("0"), le=Decimal("100")
+    )
+    is_major_defect: bool = False
+    supplier_batch_hint: str | None = Field(default=None, max_length=64)
 
 
 class CsAssistantActionRequest(BaseModel):
-    """API-032 POST /api/v1/cs/assistant-and-qc-loop request payload (V1.0 GET_SPU_CARD branch)."""
+    """API-032 POST /api/v1/cs/assistant-and-qc-loop request payload (Mode A + Mode B)."""
 
     action: CsActionType = "GET_SPU_CARD"
+    # Mode A (GET_SPU_CARD — 100% DEV-012 backward compatible)
     spu_code: str | None = Field(default=None, max_length=64, description="精确标准货号")
     keyword: str | None = Field(
         default=None,
@@ -42,6 +79,25 @@ class CsAssistantActionRequest(BaseModel):
         default=True,
         description="是否同时返回全店通用已审核标准话术（spu_id IS NULL）",
     )
+    # Mode B shared fields (REQ-014 / REQ-056 / REQ-057)
+    entry_id: int | None = Field(default=None, ge=1)
+    issue_theme_tag: str | None = Field(default=None, max_length=64)
+    question_text: str | None = Field(default=None, max_length=1000)
+    raw_complaint_text: str | None = Field(default=None, max_length=3000)
+    approved_standard_text: str | None = Field(default=None, max_length=3000)
+    decision: Literal["APPROVE", "REJECT"] | None = None
+    reject_reason: str | None = Field(default=None, max_length=500)
+    review_month: str | None = Field(default=None, max_length=10)
+    defect_rows: list[CsDefectRowInput] = Field(default_factory=list)
+    rework_plan: str | None = Field(default=None, max_length=1000)
+    linked_script_id: int | None = Field(default=None, ge=1)
+    close_note: str | None = Field(default=None, max_length=500)
+    version: int | None = Field(default=None, ge=1)
+
+
+# =====================================================================
+# Mode A Response Models (DEV-012 — 100% preserved)
+# =====================================================================
 
 
 class CsSpuSearchCandidate(DesensitizedBaseModel):
@@ -149,8 +205,159 @@ class CsSpuParamCard(DesensitizedBaseModel):
     updated_at: str
 
 
+# =====================================================================
+# Mode B Response Models (DEV-029: REQ-014, REQ-056, REQ-057)
+# =====================================================================
+
+
+class CsQaScriptItem(DesensitizedBaseModel):
+    """Product-CS collaborative Q&A or weekly complaint 3-part script workflow record."""
+
+    id: int
+    entry_code: str
+    entry_type: Literal["PRODUCT_QA", "CS_SCRIPT"]
+    spu_code: str | None = None
+    spu_name: str | None = None
+    issue_theme_tag: str
+    question_text: str = ""
+    masked_complaint_excerpt: str = ""
+    ai_draft_text: str = ""
+    empathy_part: str = ""
+    explanation_part: str = ""
+    solution_part: str = ""
+    approved_standard_text: str | None = None
+    compliance_warnings: list[str] = Field(default_factory=list)
+    pii_redaction_summary: PiiRedactionSummary = Field(default_factory=PiiRedactionSummary)
+    approval_status: Literal["DRAFT", "APPROVED", "REJECTED"] = "DRAFT"
+    display_stage: CsQaDisplayStage = "PENDING_APPROVAL"
+    frontline_visible: bool = False
+    reject_reason: str = ""
+    degraded_to_manual: bool = False
+    created_by: int = 0
+    created_by_name: str = ""
+    version: int = 1
+    updated_at: str
+
+
+class CsComplaintExcelImportResponse(DesensitizedBaseModel):
+    """Batch response for `POST /api/v1/cs/complaints/import`."""
+
+    imported_cnt: int
+    pii_redaction_summary: PiiRedactionSummary
+    scripts: list[CsQaScriptItem] = Field(default_factory=list)
+    degraded_to_manual: bool = False
+    audit_log_id: int | None = None
+    operated_at: str
+
+
+class CsDefectReviewItem(DesensitizedBaseModel):
+    """One `QC_DEFECT_REVIEW` dual-loop tracking row (0 RULE-036 cost/settlement fields)."""
+
+    id: int
+    entry_code: str
+    spu_code: str
+    spu_name: str
+    review_month: str
+    issue_theme_tag: str
+    defect_qty: int
+    shipped_qty: int = 0
+    curr_defect_rate_pct: str
+    prev_defect_rate_pct: str | None = None
+    delta_pp: str | None = None
+    is_high_freq: bool = False
+    is_major_defect: bool = False
+    is_repeated_prev_month: bool = False
+    linked_standard_script_id: int | None = None
+    linked_script_code: str | None = None
+    linked_script_approved: bool = False
+    warehouse_warn_no: str | None = None
+    warehouse_sign_status: CsWarehouseSignStatus = "NOT_REQUIRED"
+    warehouse_signed_by_name: str | None = None
+    warehouse_signed_at: str | None = None
+    rework_plan: str = ""
+    chk036_ticket_no: str | None = None
+    cc_procurement_notified: bool = False
+    approval_status: CsDefectApprovalStatus = "DRAFT"
+    dual_loop_ready: bool = False
+    missing_conditions: list[str] = Field(default_factory=list)
+    version: int = 1
+    updated_at: str
+
+
+class CsDefectImportResponse(DesensitizedBaseModel):
+    """Result payload for `IMPORT_DEFECT_TABLE` / `POST /api/v1/cs/defects/import`."""
+
+    imported_cnt: int
+    high_freq_cnt: int
+    chk036_tickets: list[str] = Field(default_factory=list)
+    high_freq_defect_spus: list[CsDefectReviewItem] = Field(default_factory=list)
+    audit_log_id: int | None = None
+    operated_at: str
+
+
+class CsDefectReviewSummary(DesensitizedBaseModel):
+    """Top KPI stats for Mode B Sub-Tab 3."""
+
+    total_cnt: int = 0
+    dual_loop_open_cnt: int = 0
+    dual_loop_closed_cnt: int = 0
+    unsigned_warn_cnt: int = 0
+
+
+class CsDefectReviewListResponse(DesensitizedBaseModel):
+    """Paginated response for `GET /api/v1/cs/defects/reviews`."""
+
+    total: int
+    page: int
+    page_size: int
+    summary: CsDefectReviewSummary
+    records: list[CsDefectReviewItem] = Field(default_factory=list)
+
+
+class CsMonthlyQualityItem(DesensitizedBaseModel):
+    """One row of 《月度次品率改善对比表》 (pure-Decimal MoM rates)."""
+
+    id: int
+    entry_code: str
+    spu_code: str
+    spu_name: str
+    issue_theme_tag: str
+    review_month: str
+    defect_qty: int
+    prev_month_defect_rate: str | None = None
+    curr_defect_rate: str
+    delta_pp: str | None = None
+    trend: QualityTrend
+    approval_status: CsDefectApprovalStatus
+    warehouse_sign_status: CsWarehouseSignStatus
+    linked_standard_script_id: int | None = None
+    chk036_ticket_no: str | None = None
+
+
+class CsMonthlyQualitySummary(DesensitizedBaseModel):
+    """Aggregate KPI summary for 《月度次品率改善对比表》."""
+
+    spu_cnt: int = 0
+    improved_cnt: int = 0
+    worsened_cnt: int = 0
+    unchanged_cnt: int = 0
+    avg_curr_defect_rate_pct: str = "0.00"
+    avg_prev_defect_rate_pct: str = "0.00"
+    avg_delta_pp: str = "0.00"
+
+
+class CsMonthlyQualityComparisonResponse(DesensitizedBaseModel):
+    """Response for `GET /api/v1/cs/defects/monthly-comparison`."""
+
+    review_month: str
+    prev_month: str
+    summary: CsMonthlyQualitySummary
+    items: list[CsMonthlyQualityItem] = Field(default_factory=list)
+    generated_at: str
+
+
 class CsAssistantResponse(DesensitizedBaseModel):
-    """API-032 POST /api/v1/cs/assistant-and-qc-loop response envelope data (GET_SPU_CARD)."""
+    """API-032 POST /api/v1/cs/assistant-and-qc-loop unified response (Mode A + Mode B)."""
 
     action: CsActionType = "GET_SPU_CARD"
     api_id: str = "API-032"
@@ -159,5 +366,14 @@ class CsAssistantResponse(DesensitizedBaseModel):
     matched_by: CsMatchedBy = "EXACT_SPU_CODE"
     focus_channel: CsChannelCode | None = None
     candidate_spus: list[CsSpuSearchCandidate] = Field(default_factory=list)
-    spu_param_card: CsSpuParamCard
+    spu_param_card: CsSpuParamCard | None = None
+    # Mode B structured payloads
+    qa_item: CsQaScriptItem | None = None
+    script_item: CsQaScriptItem | None = None
+    pii_redaction_summary: PiiRedactionSummary | None = None
+    defect_import_result: CsDefectImportResponse | None = None
+    defect_item: CsDefectReviewItem | None = None
+    chk036_tickets: list[str] = Field(default_factory=list)
+    degraded_to_manual: bool = False
+    audit_log_id: int | None = None
     operated_at: str

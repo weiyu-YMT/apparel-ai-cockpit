@@ -257,13 +257,18 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
   },
   {
     key: 'cs-assistant',
-    title: '客服参数秒查与标准话术',
+    title: '客服秒查与品控双闭环',
     path: '/cs/assistant',
     pageId: 'PAGE-014',
     group: '客服与品控',
     tiers: ['EMP', 'MGMT', 'GM'],
-    permCode: 'cs:assistant:use',
-    description: '款号参数秒查、实时可售库存与已审核标准话术一键复制（0 成本泄漏）',
+    permCode: [
+      'cs:assistant:use',
+      'cs:script:approve',
+      'cs:qc_defect:import',
+      'cs:qc_defect:warehouse_sign',
+    ],
+    description: 'Mode A 款号参数/库存秒查与话术复制；Mode B 商品问答(REQ-014)、周度客诉脱敏审核(REQ-056)与次品表 CHK-036 双闭环(REQ-057)',
     status: 'live',
   },
   {

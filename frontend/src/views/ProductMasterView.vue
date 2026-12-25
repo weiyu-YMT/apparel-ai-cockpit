@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, getCurrentInstance, onMounted, reactive, ref } from 'vue'
 import {
   Delete,
   Edit,
@@ -82,11 +82,33 @@ interface EditableSpuForm {
 }
 
 const authStore = useAuthStore()
+const currentInstance = getCurrentInstance()
 
 const isCsOnly = computed<boolean>(() => isCsOnlyRoles(authStore.roles))
 const canWriteSpu = computed<boolean>(() => authStore.hasPerm('product:spu:write'))
 const canRunCompliance = computed<boolean>(() => authStore.hasPerm('product:spu:compliance'))
 const canSyncErp = computed<boolean>(() => authStore.hasPerm('product:erp:sync'))
+const canCollaborateCsQa = computed<boolean>(() =>
+  authStore.hasPerm(['cs:assistant:use', 'cs:script:approve']),
+)
+
+function goToCsQaCollaboration(spuCode?: string): void {
+  const globalProps = currentInstance?.appContext.config.globalProperties as
+    | { $router?: { push: (loc: { path: string; query?: Record<string, string> }) => Promise<unknown> } }
+    | undefined
+  const query: Record<string, string> = { mode: 'qa' }
+  if (spuCode && spuCode.trim()) {
+    query.spu_code = spuCode.trim()
+  }
+  if (globalProps?.$router) {
+    void globalProps.$router.push({ path: '/cs/assistant', query })
+    return
+  }
+  if (typeof window !== 'undefined') {
+    const qs = new URLSearchParams(query).toString()
+    window.location.assign(`/cs/assistant?${qs}`)
+  }
+}
 
 // 列表查询状态
 const loadingList = ref<boolean>(false)
@@ -581,6 +603,15 @@ defineExpose({
           @click="openErpDrawerForRow(undefined, 'patrol')"
         >
           批量比对 ERP 进度
+        </el-button>
+        <el-button
+          v-if="canCollaborateCsQa"
+          size="small"
+          plain
+          data-testid="goto-cs-qa-btn"
+          @click="goToCsQaCollaboration()"
+        >
+          客服专业问答协同 (REQ-014)
         </el-button>
       </div>
     </div>

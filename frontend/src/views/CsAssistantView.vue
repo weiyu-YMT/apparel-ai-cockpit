@@ -16,6 +16,8 @@ import {
   type CsSpuSearchCandidate,
   type CsStockStatus,
 } from '@/api/cs'
+import CsModeBWorkbench from '@/components/CsModeBWorkbench.vue'
+import { useAuthStore } from '@/stores/authStore'
 
 const RECENT_STORAGE_KEY = 'apparel_cockpit_cs_recent_spus'
 const MAX_RECENT_ITEMS = 8
@@ -26,6 +28,11 @@ interface RecentSpuEntry {
 }
 
 const route = useRoute()
+const authStore = useAuthStore()
+
+const activeMode = ref<'modeA' | 'modeB'>('modeA')
+const modeBSubTab = ref<'qa' | 'scripts' | 'defects'>('qa')
+const modeBSpuCode = ref<string>('')
 
 const searchKeyword = ref<string>('')
 const focusChannel = ref<'' | CsChannelCode>('')
@@ -69,6 +76,30 @@ const normalizedSizeTable = computed<NormalizedSizeTable>(() => {
   const raw = card.value?.size_table_json
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { columns: [], rows: [] }
+  }
+  if (Array.isArray(raw.rows) && raw.rows.length > 0) {
+    const firstRow = raw.rows[0]
+    if (firstRow && typeof firstRow === 'object' && !Array.isArray(firstRow)) {
+      const colSet = new Set<string>()
+      for (const item of raw.rows) {
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          for (const k of Object.keys(item as Record<string, unknown>)) {
+            colSet.add(k)
+          }
+        }
+      }
+      const columns = Array.from(colSet)
+      const rows = raw.rows.map((item) => {
+        const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
+        const row: Record<string, string> = {}
+        for (const col of columns) {
+          const cell = obj[col]
+          row[col] = cell === null || cell === undefined ? '-' : String(cell)
+        }
+        return row
+      })
+      return { columns, rows }
+    }
   }
   const entries = Object.entries(raw)
   if (entries.length === 0) {
@@ -336,7 +367,34 @@ function matchedByLabel(matchedBy: string): string {
 }
 
 onMounted(() => {
-  const initialSpu = typeof route.query.spu_code === 'string' ? route.query.spu_code : ''
+  const initialMode = typeof route.query.mode === 'string' ? route.query.mode.trim() : ''
+  const initialSpu = typeof route.query.spu_code === 'string' ? route.query.spu_code.trim() : ''
+
+  if (initialMode === 'qa' || initialMode === 'scripts' || initialMode === 'defects') {
+    activeMode.value = 'modeB'
+    modeBSubTab.value = initialMode
+    modeBSpuCode.value = initialSpu
+    return
+  }
+  if (initialMode === 'modeB') {
+    activeMode.value = 'modeB'
+    modeBSpuCode.value = initialSpu
+    return
+  }
+  // 非一线客服且无 Mode A 权限的角色（如仅持品控/话术审批权限）自动落位 Mode B
+  if (authStore.user && !authStore.hasPerm('cs:assistant:use')) {
+    activeMode.value = 'modeB'
+    if (authStore.hasPerm('cs:qc_defect:warehouse_sign') || authStore.hasPerm('cs:qc_defect:import')) {
+      modeBSubTab.value = 'defects'
+    } else if (authStore.hasPerm('cs:script:approve')) {
+      modeBSubTab.value = 'scripts'
+    } else {
+      modeBSubTab.value = 'qa'
+    }
+    modeBSpuCode.value = initialSpu
+    return
+  }
+
   if (initialSpu) {
     searchKeyword.value = initialSpu
     void handleSelectSpuCode(initialSpu)
@@ -353,6 +411,8 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
+  activeMode,
+  modeBSubTab,
   searchKeyword,
   handleLookupEnter,
   handleSelectSpuCode,
@@ -376,25 +436,42 @@ defineExpose({
         </p>
       </div>
 
-      <div v-if="lastResponse" class="cs-perf-pills" data-testid="cs-latency-badge">
-        <el-tag size="small" type="success" effect="light">
-          <el-icon><Timer /></el-icon>
-          <span> {{ lastResponse.query_ms }} ms</span>
-        </el-tag>
-        <el-tag
+      <div class="cs-hero__right">
+        <el-radio-group
+          v-model="activeMode"
           size="small"
-          :type="lastResponse.cache_hit ? 'primary' : 'info'"
-          effect="plain"
+          data-testid="cs-mode-switcher"
         >
-          {{ lastResponse.cache_hit ? 'Redis 热点缓存命中' : '实时聚合查询' }}
-        </el-tag>
-        <el-tag size="small" type="info" effect="plain">
-          {{ matchedByLabel(lastResponse.matched_by) }}
-        </el-tag>
+          <el-radio-button value="modeA">Mode A 一线秒查</el-radio-button>
+          <el-radio-button value="modeB">Mode B 话术协同与品控双闭环</el-radio-button>
+        </el-radio-group>
+
+        <div v-if="activeMode === 'modeA' && lastResponse" class="cs-perf-pills" data-testid="cs-latency-badge">
+          <el-tag size="small" type="success" effect="light">
+            <el-icon><Timer /></el-icon>
+            <span> {{ lastResponse.query_ms }} ms</span>
+          </el-tag>
+          <el-tag
+            size="small"
+            :type="lastResponse.cache_hit ? 'primary' : 'info'"
+            effect="plain"
+          >
+            {{ lastResponse.cache_hit ? 'Redis 热点缓存命中' : '实时聚合查询' }}
+          </el-tag>
+          <el-tag size="small" type="info" effect="plain">
+            {{ matchedByLabel(lastResponse.matched_by) }}
+          </el-tag>
+        </div>
       </div>
     </div>
 
-    <div class="cs-workspace">
+    <CsModeBWorkbench
+      v-if="activeMode === 'modeB'"
+      :initial-sub-tab="modeBSubTab"
+      :initial-spu-code="modeBSpuCode"
+    />
+
+    <div v-else class="cs-workspace">
       <!-- 左栏：秒查搜索、渠道聚焦、最近查款与候选列表 -->
       <aside class="cs-left-col">
         <el-card shadow="never" class="cs-card">
@@ -885,6 +962,13 @@ defineExpose({
   margin: 6px 0 0;
   font-size: 13px;
   color: #64748b;
+}
+
+.cs-hero__right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
 }
 
 .cs-perf-pills {

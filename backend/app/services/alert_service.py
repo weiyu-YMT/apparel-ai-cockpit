@@ -218,8 +218,10 @@ async def _validate_approved_cs_script(
         await session.execute(
             select(CsScriptAndQcReview).where(
                 CsScriptAndQcReview.id == script_id,
-                CsScriptAndQcReview.entry_type == "CS_SCRIPT",
+                CsScriptAndQcReview.entry_type.in_(("PRODUCT_QA", "CS_SCRIPT")),
                 CsScriptAndQcReview.approval_status == "APPROVED",
+                CsScriptAndQcReview.approved_standard_text.is_not(None),
+                func.btrim(CsScriptAndQcReview.approved_standard_text) != "",
                 CsScriptAndQcReview.is_deleted.is_(False),
             )
         )
