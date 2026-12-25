@@ -201,6 +201,18 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'risk/compliance',
+        name: 'RiskCompliance',
+        component: () => import('@/views/RiskComplianceView.vue'),
+        meta: {
+          title: '店铺合规巡检与价格/促销风控中心',
+          pageId: 'PAGE-010',
+          requiresAuth: true,
+          tierLevels: ['EMP', 'MGMT', 'GM'],
+          permCode: ['ops:patrol:scan', 'ops:price:read'],
+        },
+      },
+      {
         path: 'procurement',
         name: 'ProcurementCenter',
         component: () => import('@/views/WorkbenchLandingView.vue'),

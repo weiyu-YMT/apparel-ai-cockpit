@@ -191,6 +191,17 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
     status: 'live',
   },
   {
+    key: 'risk-compliance',
+    title: '合规巡检与价格促销风控',
+    path: '/risk/compliance',
+    pageId: 'PAGE-010',
+    group: '风控与合规巡检',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: ['ops:patrol:scan', 'ops:price:read'],
+    description: '四级价格台账/福利款(CHK-008/020)、满减券后价复算(CHK-022)、防打假成分(CHK-021)与直播话术预检(CHK-011)',
+    status: 'live',
+  },
+  {
     key: 'procurement',
     title: '采购追单与出入库协同',
     path: '/procurement',
