@@ -786,4 +786,293 @@ describe('DEV-020 PAGE-013 采购三要素下单测算、虚高拦截复核与�
     await designerRouter.isReady()
     expect(designerRouter.currentRoute.value.path).toBe('/403')
   })
+
+  it('DEV-024 (REQ-045/046 + RULE-036): 运营协同岗自动落位播后分层(爆款+采销确认+追单三档区间与4项依据+AI降级)，DOM零成本/比价泄漏', async () => {
+    const authStore = useAuthStore()
+    authStore.token = 'jwt-ops-collab'
+    authStore.user = makeProcUser({
+      user_id: 260,
+      username: 'ops_live',
+      name: '直播运营小周',
+      dept_code: 'OPS',
+      dept_name: '运营组',
+      roles: ['ROLE_OPS_CHANNEL'],
+      perm_codes: ['cockpit:alerts:read', 'proc:live_tier:collab'],
+      mask_cost_price: true,
+    })
+
+    const tierRow: procApi.LiveSalesTierItem = {
+      schedule_id: 701,
+      schedule_code: 'LIVE-20261225-01',
+      channel_code: 'DOUYIN',
+      live_start_at: '2026-12-25T19:00:00+08:00',
+      spu_id: 88,
+      spu_code: 'SPU-2026AW-088',
+      spu_name: '羊绒双面呢大衣',
+      planned_stock_qty: 150,
+      supplier_weekly_capacity: 800,
+      post_live_net_sold_qty: 130,
+      gross_sold_qty: 145,
+      refund_qty: 15,
+      gmv_amt: '129870.00',
+      impressions_cnt: 92000,
+      clicks_cnt: 4100,
+      sell_through_rate_pct: '86.67',
+      return_rate_pct: '10.34',
+      ai_suggested_tier: 'FAST_MOVING',
+      sales_tier_label: 'HOT_EXPLOSIVE',
+      tier_short_tag: '爆',
+      tier_display_label: '爆款',
+      has_tier_discrepancy: true,
+      override_reason: '主推引流款提前升爆追单',
+      ops_tier_confirmed: false,
+      ops_confirmed_by_name: null,
+      ops_confirmed_at: null,
+      version: 1,
+      updated_at: '2026-12-25T21:10:00+08:00',
+    }
+
+    vi.spyOn(procApi, 'listLiveSalesTiers')
+      .mockResolvedValueOnce({
+        total: 1,
+        page: 1,
+        page_size: 20,
+        records: [tierRow],
+      })
+      .mockResolvedValueOnce({
+        total: 1,
+        page: 1,
+        page_size: 20,
+        records: [{ ...tierRow, ops_tier_confirmed: true, version: 2 }],
+      })
+
+    const api030Spy = vi
+      .spyOn(procApi, 'calcOrSubmitPurchaseOrder')
+      .mockResolvedValueOnce({
+        api_id: 'API-030',
+        step: 'LIVE_TIER',
+        po_no: null,
+        po_status: null,
+        ai_total_suggest_qty: 0,
+        manual_total_order_qty: 0,
+        over_order_rate: '0.00',
+        is_inflated: false,
+        is_ratio_abnormal: false,
+        max_ratio_dev_pct: '0.00',
+        formula_desc: '',
+        intercept_reasons: [],
+        sku_order_lines: [],
+        supplier_capacity: null,
+        ticket_nos: [],
+        version: 2,
+        audit_log_id: 501,
+        operated_at: '2026-12-25T21:15:00+08:00',
+        tier_label: 'HOT_EXPLOSIVE',
+        live_tier_items: [{ ...tierRow, ops_tier_confirmed: true, version: 2 }],
+      })
+      .mockResolvedValueOnce({
+        api_id: 'API-030',
+        step: 'FORECAST',
+        po_no: null,
+        po_status: 'CALC_DRAFT',
+        ai_total_suggest_qty: 300,
+        manual_total_order_qty: 300,
+        over_order_rate: '0.00',
+        is_inflated: false,
+        is_ratio_abnormal: false,
+        max_ratio_dev_pct: '0.00',
+        formula_desc: '((130 + 35*12) * 1.1) - 242 = 300',
+        intercept_reasons: [],
+        sku_order_lines: [],
+        supplier_capacity: null,
+        ticket_nos: [],
+        version: null,
+        audit_log_id: null,
+        operated_at: '2026-12-25T21:16:00+08:00',
+        forecast_range: {
+          low: 240,
+          base: 300,
+          high: 360,
+          conservative_qty: 240,
+          baseline_qty: 300,
+          optimistic_qty: 360,
+          is_new_style_analogy: false,
+          analogy_note: '',
+        },
+        forecast_basis_items: [
+          { factor_key: 'first_day_sales', label: '首日/场次净销', value_display: '130 件', detail: '直播首播爆发力' },
+          { factor_key: 'daily_avg_sales', label: '日常日均出单', value_display: '35 件/日', detail: '近7日日常净销' },
+          { factor_key: 'supplier_lead_days', label: '供应商翻单交期', value_display: '7 天', detail: '含安全备货5天' },
+          { factor_key: 'expected_return_flow', label: '预计退货回流折算', value_display: '10.34%', detail: '二次可售折算' },
+        ],
+        ai_forecast_rationale: '结合首播130件与7天交期，建议基准追单300件（区间240~360件）。',
+        degraded_to_manual: true,
+      })
+
+    const opsWrapper = mount(ProcurementWorkbenchView, {
+      attachTo: document.body,
+      global: {
+        plugins: [
+          ElementPlus,
+          {
+            install(app) {
+              registerDirectives(app)
+            },
+          },
+        ],
+      },
+    })
+
+    try {
+      await vi.waitFor(() => {
+        expect(opsWrapper.find('[data-testid="tier-badge-SPU-2026AW-088"]').exists()).toBe(true)
+      })
+      expect(opsWrapper.find('[data-testid="tier-badge-SPU-2026AW-088"]').text()).toContain('爆')
+      expect(opsWrapper.find('[data-testid="tier-discrepancy-SPU-2026AW-088"]').exists()).toBe(true)
+
+      // 运营在线点击【确认销量数据一致】（仅传顶层 version，不传嵌套 live_tier_items[0].version，确保 40901 重试无死循环）
+      await opsWrapper.find('[data-testid="confirm-ops-tier-btn-SPU-2026AW-088"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(api030Spy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            step: 'LIVE_TIER',
+            confirm_ops_tier: true,
+            spu_code: 'SPU-2026AW-088',
+            version: 1,
+          }),
+          expect.objectContaining({
+            onConflictResolved: expect.any(Function),
+          }),
+        )
+        const firstCallPayload = api030Spy.mock.calls[0]?.[0]
+        expect(firstCallPayload?.live_tier_items?.[0]?.version).toBeUndefined()
+        expect(opsWrapper.find('[data-testid="tier-confirmed-SPU-2026AW-088"]').exists()).toBe(true)
+      })
+
+      // 触发追单区间预估 (FORECAST) -> 渲染 保守/基准/乐观 + 4 项推导依据 + AI 降级徽标
+      await opsWrapper.find('[data-testid="open-forecast-btn-SPU-2026AW-088"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(opsWrapper.find('[data-testid="forecast-low-qty"]').text()).toContain('240')
+        expect(opsWrapper.find('[data-testid="forecast-base-qty"]').text()).toContain('300')
+        expect(opsWrapper.find('[data-testid="forecast-high-qty"]').text()).toContain('360')
+        expect(opsWrapper.find('[data-testid="basis-item-first_day_sales"]').exists()).toBe(true)
+        expect(opsWrapper.find('[data-testid="basis-item-expected_return_flow"]').exists()).toBe(true)
+        expect(opsWrapper.find('[data-testid="forecast-degraded-badge"]').exists()).toBe(true)
+      })
+
+      // RULE-036: 运营角色 DOM 严禁出现比价卡片、采购单价或结算条款
+      expect(opsWrapper.find('[data-testid="price-compare-card"]').exists()).toBe(false)
+      const opsText = opsWrapper.text()
+      expect(opsText).not.toContain('采购单价')
+      expect(opsText).not.toContain('hist_latest_unit_cost_price')
+      expect(opsText).not.toContain('settlement_terms_json')
+    } finally {
+      opsWrapper.unmount()
+    }
+
+    // RBAC 放行 ROLE_OPS_CHANNEL (proc:live_tier:collab) 访问 /procurement/workbench
+    const opsRouter = createAppRouter(createMemoryHistory())
+    await opsRouter.push('/procurement/workbench')
+    await opsRouter.isReady()
+    expect(opsRouter.currentRoute.value.name).toBe('ProcurementWorkbench')
+  })
+
+  it('DEV-024 (REQ-048/049): 右侧供应商产能摘要(双源+超载预警+90天准时率)与历史/180天P50比价 CHK-044 预警', async () => {
+    const authStore = useAuthStore()
+    authStore.token = 'jwt-proc-dev024'
+    authStore.user = makeProcUser()
+
+    vi.spyOn(procApi, 'listPurchaseOrders').mockResolvedValue({
+      total: 0,
+      page: 1,
+      page_size: 20,
+      records: [],
+    })
+    vi.spyOn(procApi, 'listInboundDiffs').mockResolvedValue({
+      total: 0,
+      page: 1,
+      page_size: 20,
+      records: [],
+    })
+    vi.spyOn(procApi, 'getSupplierCapacitySummary').mockResolvedValue({
+      supplier_id: 1,
+      supplier_code: 'SUP-HZ-001',
+      supplier_name: '杭州锦绣制衣厂',
+      profile_status: 'ACTIVE',
+      standard_lead_days: 7,
+      weekly_capacity_qty: 800,
+      live_schedule_weekly_capacity: 750,
+      effective_weekly_capacity_qty: 800,
+      capacity_source_label: 'BOTH',
+      missing_capacity_warning: false,
+      active_live_planned_qty: 200,
+      active_in_transit_qty: 350,
+      projected_load_qty: 850,
+      utilization_rate_pct: '106.25',
+      capacity_overload_warning: true,
+      recent_90d_on_time_rate_pct: '92.50',
+      recent_90d_quality_incident_cnt: 1,
+    })
+    vi.spyOn(procApi, 'getPriceCompareSummary').mockResolvedValue({
+      unit_cost_price: '150.00',
+      hist_latest_unit_cost_price: '120.00',
+      hist_min_unit_cost_price: '115.00',
+      hist_sample_count: 3,
+      hist_price_diff_rate: '25.00',
+      category_p50_unit_cost_price: '125.00',
+      category_p50_sample_count: 14,
+      category_p50_diff_rate: '20.00',
+      max_over_hist_pct: '0.00',
+      max_over_cat_avg_pct: '10.00',
+      is_price_high: true,
+      triggers_chk044: true,
+      coop_mode_snapshot: '现结',
+      supplier_default_coop_mode: '月结30天',
+      coop_mode_matches_profile: false,
+      suggest_major_change_dual_sign: true,
+      price_reasons: ['报价较同款历史最近单价上浮 25.00% (>0.00%)', '较近180天同品类 P50 高 20.00% (>10.00%)'],
+      negotiation_hints: ['建议按 500 件阶梯谈判回调至 ¥120.00'],
+    })
+
+    const wrapper = mount(ProcurementWorkbenchView, {
+      attachTo: document.body,
+      global: {
+        plugins: [
+          ElementPlus,
+          {
+            install(app) {
+              registerDirectives(app)
+            },
+          },
+        ],
+      },
+    })
+
+    try {
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="capacity-sidebar-card"]').exists()).toBe(true)
+      })
+
+      // REQ-048: 拉取右侧供应商产能摘要与超载预警
+      await wrapper.find('[data-testid="fetch-capacity-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="capacity-source-tag"]').text()).toContain('双源')
+        expect(wrapper.find('[data-testid="capacity-overload-warning"]').exists()).toBe(true)
+        expect(wrapper.find('[data-testid="capacity-utilization-pct"]').text()).toContain('106.25%')
+      })
+
+      // REQ-049: 历史/180天 P50 实时比价与 CHK-044 预警条（仅授权角色可见）
+      await wrapper.find('input[data-testid="calc-spu-input"]').setValue('SPU-2026AW-088')
+      await wrapper.find('input[data-testid="calc-unit-cost-input"]').setValue('150.00')
+      await wrapper.find('[data-testid="run-price-compare-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="chk044-price-banner"]').exists()).toBe(true)
+        expect(wrapper.find('[data-testid="price-hist-latest"]').text()).toContain('¥120.00')
+        expect(wrapper.find('[data-testid="price-cat-p50"]').text()).toContain('¥125.00')
+      })
+      expect(wrapper.find('[data-testid="price-compare-card"]').text()).toContain('REQ-017')
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })

@@ -14,7 +14,12 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.core.desensitize import DesensitizedBaseModel
-from app.rules.procurement_engine import ReconcileStatus
+from app.rules.procurement_engine import (
+    CapacitySourceLabel,
+    ForecastFactorKey,
+    ReconcileStatus,
+    SalesTierLabel,
+)
 from app.schemas.product import ExcelRowError
 
 PurchaseOrderType = Literal["FIRST_ORDER", "REORDER_CHASE"]
@@ -30,6 +35,8 @@ PurchaseOrderStatus = Literal[
     "CANCELLED",
 ]
 ProcurementStep = Literal[
+    "LIVE_TIER",
+    "FORECAST",
     "CALC_PREVIEW",
     "CREATE_SUBMIT_PO",
     "REVIEW_INTERCEPTED_PO",
@@ -71,6 +78,114 @@ class PoSkuLineInput(BaseModel):
     hist_size_ratio: Decimal | None = Field(default=None, ge=Decimal("0"))
 
 
+class LiveSalesTierInput(BaseModel):
+    """Single live session post-show sales tiering / ops confirmation row (`REQ-045`)."""
+
+    schedule_id: int | None = Field(default=None, ge=1)
+    schedule_code: str | None = Field(default=None, min_length=3, max_length=32)
+    spu_code: str | None = Field(default=None, min_length=6, max_length=32)
+    post_live_net_sold_qty: int | None = Field(default=None, ge=0)
+    gross_sold_qty: int | None = Field(default=None, ge=0)
+    refund_qty: int = Field(default=0, ge=0)
+    gmv_amt: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
+    impressions_cnt: int = Field(default=0, ge=0)
+    clicks_cnt: int = Field(default=0, ge=0)
+    manual_override_tier: str | None = Field(default=None, max_length=24)
+    override_reason: str = Field(default="", max_length=256)
+    version: int | None = Field(default=None, ge=1)
+
+
+class LiveSalesTierItem(DesensitizedBaseModel):
+    """Persisted post-show live sales tiering & ops alignment row (`REQ-045`, zero cost)."""
+
+    schedule_id: int
+    schedule_code: str
+    channel_code: str
+    live_start_at: str
+    spu_id: int
+    spu_code: str
+    spu_name: str
+    planned_stock_qty: int | None = None
+    supplier_weekly_capacity: int | None = None
+    post_live_net_sold_qty: int | None = None
+    gross_sold_qty: int = 0
+    refund_qty: int = 0
+    gmv_amt: str = "0.00"
+    impressions_cnt: int = 0
+    clicks_cnt: int = 0
+    sell_through_rate_pct: str | None = None
+    return_rate_pct: str | None = None
+    ai_suggested_tier: SalesTierLabel | None = None
+    sales_tier_label: SalesTierLabel | None = None
+    tier_short_tag: str | None = None
+    tier_display_label: str | None = None
+    has_tier_discrepancy: bool = False
+    override_reason: str = ""
+    ops_tier_confirmed: bool = False
+    ops_confirmed_by_name: str | None = None
+    ops_confirmed_at: str | None = None
+    version: int
+    updated_at: str
+
+
+class LiveSalesTierBatchResponse(DesensitizedBaseModel):
+    """Response for `.xlsx`/`.csv` live post-show sales import (`REQ-045`)."""
+
+    imported_count: int
+    confirmed_count: int = 0
+    items: list[LiveSalesTierItem] = Field(default_factory=list)
+    audit_log_id: int | None = None
+    operated_at: str
+
+
+class ForecastRangeDto(DesensitizedBaseModel):
+    """Conservative / Baseline / Optimistic reorder forecast range (`REQ-046`)."""
+
+    low: int
+    base: int
+    high: int
+    conservative_qty: int
+    baseline_qty: int
+    optimistic_qty: int
+    is_new_style_analogy: bool = False
+    analogy_note: str = ""
+
+
+class ForecastBasisItem(DesensitizedBaseModel):
+    """Single structured data basis among the 4 mandatory REQ-046 factors."""
+
+    factor_key: ForecastFactorKey
+    label: str
+    value_display: str
+    detail: str
+
+
+class PriceCompareSummary(DesensitizedBaseModel):
+    """Historical same-SPU & 180-day category P50 price compare (`REQ-049` / `CHK-044`).
+
+    Strictly stripped by `RULE-036` for all non-cost roles.
+    """
+
+    unit_cost_price: str | None = None
+    hist_latest_unit_cost_price: str | None = None
+    hist_min_unit_cost_price: str | None = None
+    hist_sample_count: int = 0
+    hist_price_diff_rate: str | None = None
+    category_p50_unit_cost_price: str | None = None
+    category_p50_sample_count: int = 0
+    category_p50_diff_rate: str | None = None
+    max_over_hist_pct: str = "0.00"
+    max_over_cat_avg_pct: str = "10.00"
+    is_price_high: bool = False
+    triggers_chk044: bool = False
+    coop_mode_snapshot: str = ""
+    supplier_default_coop_mode: str = ""
+    coop_mode_matches_profile: bool = True
+    suggest_major_change_dual_sign: bool = False
+    price_reasons: list[str] = Field(default_factory=list)
+    negotiation_hints: list[str] = Field(default_factory=list)
+
+
 class CalcAndSubmitPoRequest(BaseModel):
     """API-030 POST /api/v1/procurement/orders/calc-and-submit request payload."""
 
@@ -79,7 +194,17 @@ class CalcAndSubmitPoRequest(BaseModel):
     order_type: PurchaseOrderType = "REORDER_CHASE"
     spu_code: str | None = Field(default=None, min_length=6, max_length=32)
     supplier_id: int | None = Field(default=None, ge=1)
+    # REQ-045 LIVE_TIER fields
+    schedule_code: str | None = Field(default=None, max_length=32)
+    live_tier_items: list[LiveSalesTierInput] = Field(default_factory=list)
+    confirm_ops_tier: bool = False
+    # REQ-046 FORECAST fields
     three_factors: ThreeFactorInputs = Field(default_factory=ThreeFactorInputs)
+    is_new_style_under_24h: bool = False
+    category_decay_factor: Decimal = Field(default=Decimal("0.85"), gt=Decimal("0"))
+    planned_live_sessions_7d: int = Field(default=0, ge=0)
+    return_rate_pct: Decimal = Field(default=Decimal("15.00"), ge=Decimal("0"))
+    # REQ-047~050 PO calc/submit fields
     ai_suggest_override: int | None = Field(
         default=None,
         ge=0,
@@ -91,6 +216,7 @@ class CalcAndSubmitPoRequest(BaseModel):
     category_avg_cost_price: Decimal | None = Field(default=None, gt=Decimal("0"))
     coop_mode_snapshot: str = Field(default="", max_length=256)
     capacity_verified_flag: bool = False
+    capacity_verified: bool | None = None
     capacity_verify_note: str = Field(default="", max_length=256)
     promised_delivery_date: date | None = None
     # Review / approval / withdrawal fields
@@ -117,9 +243,17 @@ class SupplierCapacitySummary(DesensitizedBaseModel):
     profile_status: str
     standard_lead_days: int
     weekly_capacity_qty: int
+    live_schedule_weekly_capacity: int | None = None
+    effective_weekly_capacity_qty: int = 0
+    capacity_source_label: CapacitySourceLabel = "MISSING"
+    missing_capacity_warning: bool = False
+    active_live_planned_qty: int = 0
     active_in_transit_qty: int
     projected_load_qty: int
+    utilization_rate_pct: str | None = None
     capacity_overload_warning: bool
+    recent_90d_on_time_rate_pct: str | None = None
+    recent_90d_quality_incident_cnt: int = 0
     settlement_terms_json: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -199,6 +333,12 @@ class CalcAndSubmitPoResponse(DesensitizedBaseModel):
     step: ProcurementStep
     po_no: str | None = None
     po_status: PurchaseOrderStatus | None = None
+    tier_label: SalesTierLabel | None = None
+    live_tier_items: list[LiveSalesTierItem] = Field(default_factory=list)
+    forecast_range: ForecastRangeDto | None = None
+    forecast_basis_items: list[ForecastBasisItem] = Field(default_factory=list)
+    ai_forecast_rationale: str = ""
+    degraded_to_manual: bool = False
     ai_total_suggest_qty: int = 0
     manual_total_order_qty: int = 0
     over_order_rate: str = "0.00"
@@ -209,6 +349,7 @@ class CalcAndSubmitPoResponse(DesensitizedBaseModel):
     total_order_amount: str | None = None
     hist_price_diff_rate: str = "0.00"
     coop_mode_snapshot: str | None = None
+    price_compare: PriceCompareSummary | None = None
     formula_desc: str = ""
     intercept_reasons: list[str] = Field(default_factory=list)
     price_reasons: list[str] = Field(default_factory=list)

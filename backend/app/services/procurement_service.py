@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import serialize_audit_snapshot, write_audit_log
@@ -29,12 +29,12 @@ from app.models.procurement import ProcPurchaseInboundDiff, ProcPurchaseOrder
 from app.models.product import ProdSkuMaster, ProdSpuMaster
 from app.models.supplier import SupSupplierProfile
 from app.rules.alert_engine import AlertEngine
-from app.rules.inventory_engine import ELIGIBLE_IN_TRANSIT_PO_STATUSES
 from app.rules.procurement_engine import (
     DEFAULT_MAX_OVER_CAT_AVG_PCT,
     DEFAULT_MAX_OVER_HIST_PCT,
     DEFAULT_MAX_OVER_ORDER_RATE_PCT,
     DEFAULT_MAX_SIZE_RATIO_DEV_PCT,
+    calc_reorder_forecast_range,
     calc_three_factor_purchase_qty,
     evaluate_purchase_order_risk,
     evaluate_shipment_deviation,
@@ -45,13 +45,20 @@ from app.schemas.common import PaginatedData, quantize_money, to_shanghai_iso
 from app.schemas.procurement import (
     CalcAndSubmitPoRequest,
     CalcAndSubmitPoResponse,
+    ForecastBasisItem,
+    ForecastRangeDto,
     InboundDiffItem,
     PoSkuLineItem,
     PurchaseOrderDetailResponse,
     PurchaseOrderItem,
     PurchaseOrderStatus,
     PurchaseOrderType,
-    SupplierCapacitySummary,
+)
+from app.services.procurement_collab_service import (
+    build_enriched_supplier_capacity_summary,
+    compute_spu_price_compare,
+    process_live_sales_tiers,
+    run_reorder_forecast_step,
 )
 
 
@@ -61,38 +68,6 @@ def _to_shanghai(dt: datetime | None) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=SHANGHAI_TZ)
     return dt.astimezone(SHANGHAI_TZ)
-
-
-async def _build_supplier_capacity_summary(
-    session: AsyncSession,
-    supplier: SupSupplierProfile,
-    *,
-    projected_add_qty: int = 0,
-) -> SupplierCapacitySummary:
-    active_qty = (
-        await session.execute(
-            select(func.coalesce(func.sum(ProcPurchaseOrder.manual_total_order_qty), 0)).where(
-                ProcPurchaseOrder.supplier_id == supplier.id,
-                ProcPurchaseOrder.is_deleted.is_(False),
-                ProcPurchaseOrder.po_status.in_(ELIGIBLE_IN_TRANSIT_PO_STATUSES),
-            )
-        )
-    ).scalar_one()
-    in_transit = int(active_qty or 0)
-    projected = in_transit + max(int(projected_add_qty), 0)
-    overload = supplier.weekly_capacity_qty > 0 and projected > supplier.weekly_capacity_qty
-    return SupplierCapacitySummary(
-        supplier_id=supplier.id,
-        supplier_code=supplier.supplier_code,
-        supplier_name=supplier.supplier_name,
-        profile_status=supplier.profile_status,
-        standard_lead_days=supplier.standard_lead_days,
-        weekly_capacity_qty=supplier.weekly_capacity_qty,
-        active_in_transit_qty=in_transit,
-        projected_load_qty=projected,
-        capacity_overload_warning=overload,
-        settlement_terms_json=dict(supplier.settlement_terms_json or {}),
-    )
 
 
 def _lines_from_po(po: ProcPurchaseOrder) -> list[PoSkuLineItem]:
@@ -289,7 +264,12 @@ async def get_purchase_order_detail(
         raise BizError(ErrorCode.INVALID_PARAM_OR_ENUM, f"采购单不存在: {norm_po}", http_status=404)
 
     po, spu_name, supplier = row
-    cap = await _build_supplier_capacity_summary(session, supplier)
+    cap = await build_enriched_supplier_capacity_summary(
+        session,
+        supplier,
+        spu_id=po.spu_id,
+        now=now,
+    )
     diffs = (
         await session.execute(
             select(ProcPurchaseInboundDiff)
@@ -346,6 +326,34 @@ async def calc_or_submit_purchase_order(
 ) -> CalcAndSubmitPoResponse:
     """API-030: CALC_PREVIEW, CREATE_SUBMIT_PO, REVIEW_INTERCEPTED_PO, APPROVE_PO, ISSUE/WITHDRAW/CANCEL."""
     current = _to_shanghai(now)
+
+    # ------------------------------------------------------------------
+    # DEV-024 Branch 0: LIVE_TIER (REQ-045) & FORECAST (REQ-046)
+    # ------------------------------------------------------------------
+    if req.step == "LIVE_TIER":
+        tier_dtos, audit_id = await process_live_sales_tiers(
+            session,
+            user_ctx,
+            items=req.live_tier_items,
+            confirm_ops_tier=req.confirm_ops_tier,
+            default_schedule_code=req.schedule_code,
+            default_spu_code=req.spu_code,
+            default_version=req.version,
+            client_ip=client_ip,
+            now=current,
+        )
+        return CalcAndSubmitPoResponse(
+            step="LIVE_TIER",
+            tier_label=tier_dtos[0].sales_tier_label if tier_dtos else None,
+            live_tier_items=tier_dtos,
+            version=tier_dtos[0].version if tier_dtos else None,
+            audit_log_id=audit_id,
+            operated_at=to_shanghai_iso(current),
+        )
+
+    if req.step == "FORECAST":
+        return await run_reorder_forecast_step(session, req, now=current)
+
     max_over_order, max_ratio_dev, max_over_hist, max_over_cat = await _load_chk044_045_thresholds(session)
 
     # ------------------------------------------------------------------
@@ -591,13 +599,14 @@ async def calc_or_submit_purchase_order(
     sku_by_code = {s.sku_code: s for s in spu_skus}
 
     # Pre-submit hard gates (TC-015 42221 + TC-027 42220)
+    effective_cap_verified = bool(req.capacity_verified_flag or req.capacity_verified)
     if req.step == "CREATE_SUBMIT_PO":
         if supplier.profile_status != "ACTIVE":
             raise BizError(
                 ErrorCode.SUPPLIER_NOT_ACTIVE,
                 f"供应商({supplier.supplier_name})档案未处于 ACTIVE 生效态，禁止下达正式采购单",
             )
-        if not req.capacity_verified_flag:
+        if not effective_cap_verified:
             raise BizError(
                 ErrorCode.SUPPLIER_CAPACITY_NOT_VERIFIED,
                 "下单前必须人工核实供应商排产产能并勾选确认(capacity_verified_flag=true)",
@@ -661,25 +670,21 @@ async def calc_or_submit_purchase_order(
         ).sku_suggest_map
     )
 
-    # Resolve historical cost benchmark (explicit > latest historical PO for same SPU)
-    hist_cost = req.hist_unit_cost_price
-    if hist_cost is None:
-        prev_po_cost = (
-            await session.execute(
-                select(ProcPurchaseOrder.unit_cost_price)
-                .where(
-                    ProcPurchaseOrder.spu_id == spu.id,
-                    ProcPurchaseOrder.is_deleted.is_(False),
-                    ProcPurchaseOrder.po_status.not_in(["CANCELLED", "CALC_DRAFT"]),
-                )
-                .order_by(ProcPurchaseOrder.created_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if prev_po_cost is not None:
-            hist_cost = Decimal(str(prev_po_cost))
-
+    # Resolve historical & 180-day same-category P50 cost benchmarks (REQ-049 / CHK-044)
     cost_for_eval = quantize_money(req.unit_cost_price) if req.unit_cost_price is not None else Decimal("0.00")
+    price_out, price_compare_dto = await compute_spu_price_compare(
+        session,
+        spu,
+        supplier=supplier,
+        unit_cost_price=req.unit_cost_price,
+        explicit_hist_cost=req.hist_unit_cost_price,
+        explicit_cat_p50=req.category_avg_cost_price,
+        coop_mode_snapshot=req.coop_mode_snapshot,
+        max_over_hist_pct=max_over_hist,
+        max_over_cat_avg_pct=max_over_cat,
+        now=current,
+    )
+
     explicit_hist_ratios = (
         {it.sku_code.strip().upper(): it.hist_size_ratio for it in req.sku_items if it.hist_size_ratio is not None}
     )
@@ -688,18 +693,56 @@ async def calc_or_submit_purchase_order(
         manual_sku_qtys=manual_map if manual_map else sku_suggest_map,
         hist_sku_ratios=explicit_hist_ratios or None,
         unit_cost_price=cost_for_eval,
-        hist_unit_cost_price=hist_cost,
-        category_avg_cost_price=req.category_avg_cost_price,
+        hist_unit_cost_price=price_out.hist_latest_unit_cost_price,
+        category_avg_cost_price=price_out.category_p50_unit_cost_price,
         max_over_order_rate_pct=max_over_order,
         max_size_ratio_dev_pct=max_ratio_dev,
         max_over_hist_pct=max_over_hist,
         max_over_cat_avg_pct=max_over_cat,
     )
 
-    cap_summary = await _build_supplier_capacity_summary(
+    forecast_out = calc_reorder_forecast_range(
+        first_day_net_sales=req.three_factors.first_day_net_sales,
+        first_day_weight=req.three_factors.first_day_weight,
+        daily_avg_net_sales=req.three_factors.daily_avg_net_sales,
+        supplier_lead_days=lead_days,
+        safety_stock_days=req.three_factors.safety_stock_days,
+        growth_rate_pct=req.three_factors.growth_rate_pct,
+        current_good_stock=req.three_factors.current_good_stock,
+        in_transit_po_qty=req.three_factors.in_transit_po_qty,
+        expected_return_qty=req.three_factors.expected_return_qty,
+        moq_round_step=req.three_factors.moq_round_step,
+        is_new_style_under_24h=req.is_new_style_under_24h,
+        category_decay_factor=req.category_decay_factor,
+        planned_live_sessions_7d=req.planned_live_sessions_7d,
+        return_rate_pct=req.return_rate_pct,
+    )
+    forecast_range_dto = ForecastRangeDto(
+        low=forecast_out.conservative_qty,
+        base=forecast_out.baseline_qty,
+        high=forecast_out.optimistic_qty,
+        conservative_qty=forecast_out.conservative_qty,
+        baseline_qty=forecast_out.baseline_qty,
+        optimistic_qty=forecast_out.optimistic_qty,
+        is_new_style_analogy=forecast_out.is_new_style_analogy,
+        analogy_note=forecast_out.analogy_note,
+    )
+    forecast_basis_dtos = [
+        ForecastBasisItem(
+            factor_key=b.factor_key,
+            label=b.label,
+            value_display=b.value_display,
+            detail=b.detail,
+        )
+        for b in forecast_out.basis_items
+    ]
+
+    cap_summary = await build_enriched_supplier_capacity_summary(
         session,
         supplier,
+        spu_id=spu.id,
         projected_add_qty=risk.manual_total_order_qty,
+        now=current,
     )
 
     line_dtos: list[PoSkuLineItem] = []
@@ -734,6 +777,8 @@ async def calc_or_submit_purchase_order(
         return CalcAndSubmitPoResponse(
             step="CALC_PREVIEW",
             po_status="RISK_INTERCEPTED" if risk.should_intercept else "CALC_DRAFT",
+            forecast_range=forecast_range_dto,
+            forecast_basis_items=forecast_basis_dtos,
             ai_total_suggest_qty=effective_ai_suggest,
             manual_total_order_qty=risk.manual_total_order_qty,
             over_order_rate=str(risk.over_order_rate),
@@ -744,9 +789,10 @@ async def calc_or_submit_purchase_order(
             total_order_amount=str(total_amt) if req.unit_cost_price is not None else None,
             hist_price_diff_rate=str(risk.hist_price_diff_rate),
             coop_mode_snapshot=req.coop_mode_snapshot or str(supplier.settlement_terms_json.get("mode", "")),
+            price_compare=price_compare_dto,
             formula_desc=calc_out.formula_desc,
             intercept_reasons=list(risk.intercept_reasons),
-            price_reasons=list(risk.price_reasons),
+            price_reasons=list(price_out.price_reasons),
             sku_order_lines=line_dtos,
             supplier_capacity=cap_summary,
             operated_at=to_shanghai_iso(current),
@@ -779,6 +825,8 @@ async def calc_or_submit_purchase_order(
             "in_transit_po_qty": req.three_factors.in_transit_po_qty,
             "expected_return_qty": req.three_factors.expected_return_qty,
             "formula_desc": calc_out.formula_desc,
+            "forecast_range": forecast_range_dto.model_dump(),
+            "forecast_basis_items": [b.model_dump() for b in forecast_basis_dtos],
         },
         sku_order_lines_json=line_json_payload,
         ai_total_suggest_qty=effective_ai_suggest,
@@ -823,19 +871,27 @@ async def calc_or_submit_purchase_order(
         )
         ticket_nos.append(t45.ticket_no)
 
-    if risk.is_price_high:
+    if price_out.is_price_high:
         t44 = await AlertEngine.trigger_alert(
             session,
             rule_code="CHK-044",
             target_entity_type="PO",
             target_entity_key=po_no,
-            error_summary=f"采购单 {po_no}({spu.spu_code}) 价格高于基准需议价复核：{'；'.join(risk.price_reasons)}",
+            error_summary=(
+                f"采购单 {po_no}({spu.spu_code}) 价格高于基准需议价复核：{'；'.join(price_out.price_reasons)}"
+            ),
             assignee_user_id=user_ctx.user_id,
             ai_evidence_snapshot={
                 "po_no": po_no,
                 "spu_code": spu.spu_code,
                 "hist_price_diff_rate": str(risk.hist_price_diff_rate),
-                "reasons": list(risk.price_reasons),
+                "category_p50_diff_rate": (
+                    str(price_out.category_p50_diff_rate)
+                    if price_out.category_p50_diff_rate is not None
+                    else None
+                ),
+                "coop_mode_snapshot": coop_snap,
+                "reasons": list(price_out.price_reasons),
             },
             actor_user_id=user_ctx.user_id,
             now=current,
@@ -863,6 +919,8 @@ async def calc_or_submit_purchase_order(
         step="CREATE_SUBMIT_PO",
         po_no=po_row.po_no,
         po_status=target_status,
+        forecast_range=forecast_range_dto,
+        forecast_basis_items=forecast_basis_dtos,
         ai_total_suggest_qty=po_row.ai_total_suggest_qty,
         manual_total_order_qty=po_row.manual_total_order_qty,
         over_order_rate=str(q2(po_row.over_order_rate)),
@@ -873,9 +931,10 @@ async def calc_or_submit_purchase_order(
         total_order_amount=str(quantize_money(po_row.total_order_amount)),
         hist_price_diff_rate=str(q2(po_row.hist_price_diff_rate)),
         coop_mode_snapshot=po_row.coop_mode_snapshot,
+        price_compare=price_compare_dto,
         formula_desc=calc_out.formula_desc,
         intercept_reasons=list(risk.intercept_reasons),
-        price_reasons=list(risk.price_reasons),
+        price_reasons=list(price_out.price_reasons),
         sku_order_lines=line_dtos,
         supplier_capacity=cap_summary,
         ticket_nos=ticket_nos,

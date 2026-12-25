@@ -263,7 +263,7 @@ export const routes: RouteRecordRaw[] = [
           pageId: 'PAGE-013',
           requiresAuth: true,
           tierLevels: ['EMP', 'MGMT', 'GM'],
-          permCode: ['proc:po:read', 'proc:inbound:reconcile'],
+          permCode: ['proc:po:read', 'proc:inbound:reconcile', 'proc:live_tier:collab'],
         },
       },
       {

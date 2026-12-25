@@ -172,6 +172,7 @@ ROLE_BASE_PERMISSIONS: dict[RoleCode, frozenset[str]] = {
             "reports:sales:upload",
             "reports:competitor:generate",
             "reports:ad_roi:analyze",
+            "proc:live_tier:collab",
         }
     ),
     RoleCode.ROLE_PROC_SPEC: frozenset(
@@ -187,6 +188,7 @@ ROLE_BASE_PERMISSIONS: dict[RoleCode, frozenset[str]] = {
             "ops:inventory:report_abnormal",
             "proc:po:read",
             "proc:po:write",
+            "proc:live_tier:collab",
             "proc:inbound:reconcile",
             "proc:cost:view",
             "cs:assistant:use",
@@ -265,6 +267,7 @@ ROLE_BASE_PERMISSIONS: dict[RoleCode, frozenset[str]] = {
             "ops:orders:urge",
             "proc:po:read",
             "proc:po:gm_approve",
+            "proc:live_tier:collab",
             "proc:cost:view",
             "cs:assistant:use",
         }
@@ -337,6 +340,7 @@ DEPT_HEAD_EXTRA_PERMISSIONS: dict[str, frozenset[str]] = {
             "ops:orders:urge",
             "ops:reviews:analyze",
             "ops:knowledge:write",
+            "proc:live_tier:collab",
         }
     ),
     "PROC": frozenset(
@@ -345,6 +349,7 @@ DEPT_HEAD_EXTRA_PERMISSIONS: dict[str, frozenset[str]] = {
             "supplier:profile:write",
             "proc:po:read",
             "proc:po:dept_approve",
+            "proc:live_tier:collab",
             "proc:inbound:reconcile",
             "proc:cost:view",
             "ops:inventory:read",

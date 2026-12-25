@@ -235,8 +235,8 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
     pageId: 'PAGE-013',
     group: '商品与供应链',
     tiers: ['EMP', 'MGMT', 'GM'],
-    permCode: ['proc:po:read', 'proc:inbound:reconcile'],
-    description: '三要素下单测算、虚高拦截复核(CHK-045)、每日交期跟进(CHK-056)与净入库 ±3% 容差对账(CHK-047)',
+    permCode: ['proc:po:read', 'proc:inbound:reconcile', 'proc:live_tier:collab'],
+    description: '播后分层与追单区间预估、三要素下单测算、产能/比价复核(CHK-044/045)、交期与净入库容差对账(CHK-056/047)',
     status: 'live',
   },
   {

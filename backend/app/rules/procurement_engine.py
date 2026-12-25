@@ -418,3 +418,415 @@ def summarize_sku_order_lines(
         if qty > 0:
             result[code] = result.get(code, 0) + qty
     return result
+
+
+# =====================================================================
+# DEV-024: REQ-045 Live Tiering, REQ-046 Forecast Range, REQ-048/049 Helpers
+# =====================================================================
+
+SalesTierLabel = Literal["HOT_EXPLOSIVE", "FAST_MOVING", "NORMAL", "SLOW_MOVING"]
+CapacitySourceLabel = Literal["SUPPLIER_PROFILE", "LIVE_SCHEDULE", "BOTH", "MISSING"]
+ForecastFactorKey = Literal[
+    "first_day_sales",
+    "daily_avg_sales",
+    "supplier_lead_days",
+    "expected_return_flow",
+]
+
+SALES_TIER_META: dict[SalesTierLabel, tuple[str, str]] = {
+    "HOT_EXPLOSIVE": ("爆", "爆款"),
+    "FAST_MOVING": ("热", "热销款"),
+    "NORMAL": ("平", "平销观察款"),
+    "SLOW_MOVING": ("滞", "滞销款"),
+}
+
+_SALES_TIER_ALIASES: dict[str, SalesTierLabel] = {
+    "HOT_EXPLOSIVE": "HOT_EXPLOSIVE",
+    "EXPLOSIVE": "HOT_EXPLOSIVE",
+    "爆": "HOT_EXPLOSIVE",
+    "爆款": "HOT_EXPLOSIVE",
+    "FAST_MOVING": "FAST_MOVING",
+    "HOT": "FAST_MOVING",
+    "热": "FAST_MOVING",
+    "热销": "FAST_MOVING",
+    "热销款": "FAST_MOVING",
+    "NORMAL": "NORMAL",
+    "FLAT": "NORMAL",
+    "平": "NORMAL",
+    "平销": "NORMAL",
+    "平销观察款": "NORMAL",
+    "SLOW_MOVING": "SLOW_MOVING",
+    "SLOW": "SLOW_MOVING",
+    "滞": "SLOW_MOVING",
+    "滞销": "SLOW_MOVING",
+    "滞销款": "SLOW_MOVING",
+}
+
+DEFAULT_TIER_HOT_MIN_QTY = 100
+DEFAULT_TIER_HOT_MIN_SELL_THROUGH_PCT = Decimal("80.00")
+DEFAULT_TIER_FAST_MIN_QTY = 30
+DEFAULT_TIER_SLOW_MAX_QTY = 9
+
+
+def normalize_sales_tier_label(raw: str | None) -> SalesTierLabel | None:
+    """Normalize DB enum, spec shorthand (`EXPLOSIVE`/`HOT`/`FLAT`/`SLOW`), or Chinese tag."""
+    if raw is None:
+        return None
+    cleaned = str(raw).strip()
+    if not cleaned:
+        return None
+    return _SALES_TIER_ALIASES.get(cleaned.upper()) or _SALES_TIER_ALIASES.get(cleaned)
+
+
+@dataclass(frozen=True, slots=True)
+class LiveSalesTierOutcome:
+    """Pure-Decimal live post-show sales auto-tiering & discrepancy check (`REQ-045`)."""
+
+    net_sold_qty: int
+    gross_sold_qty: int
+    refund_qty: int
+    sell_through_rate_pct: Decimal | None
+    return_rate_pct: Decimal | None
+    ai_suggested_tier: SalesTierLabel
+    effective_tier: SalesTierLabel
+    tier_short_tag: str
+    tier_display_label: str
+    has_tier_discrepancy: bool
+
+
+def calc_live_sales_tier(
+    *,
+    net_sold_qty: int,
+    planned_stock_qty: int | None = None,
+    gross_sold_qty: int | None = None,
+    refund_qty: int = 0,
+    manual_override_tier: SalesTierLabel | None = None,
+    hot_min_qty: int = DEFAULT_TIER_HOT_MIN_QTY,
+    hot_min_sell_through_pct: Decimal = DEFAULT_TIER_HOT_MIN_SELL_THROUGH_PCT,
+    fast_min_qty: int = DEFAULT_TIER_FAST_MIN_QTY,
+    slow_max_qty: int = DEFAULT_TIER_SLOW_MAX_QTY,
+) -> LiveSalesTierOutcome:
+    """Auto-classify post-live sales into `HOT_EXPLOSIVE`/`FAST_MOVING`/`NORMAL`/`SLOW_MOVING`."""
+    net_q = max(int(net_sold_qty), 0)
+    ref_q = max(int(refund_qty), 0)
+    gross_q = max(int(gross_sold_qty), net_q + ref_q) if gross_sold_qty is not None else (net_q + ref_q)
+
+    sell_through: Decimal | None = None
+    if planned_stock_qty is not None and int(planned_stock_qty) > 0:
+        sell_through = q2((Decimal(net_q) / Decimal(int(planned_stock_qty))) * _HUNDRED)
+
+    return_rate: Decimal | None = None
+    if gross_q > 0:
+        return_rate = q2((Decimal(ref_q) / Decimal(gross_q)) * _HUNDRED)
+
+    if net_q >= hot_min_qty or (
+        sell_through is not None and sell_through >= Decimal(str(hot_min_sell_through_pct))
+    ):
+        ai_tier: SalesTierLabel = "HOT_EXPLOSIVE"
+    elif net_q >= fast_min_qty:
+        ai_tier = "FAST_MOVING"
+    elif net_q <= slow_max_qty:
+        ai_tier = "SLOW_MOVING"
+    else:
+        ai_tier = "NORMAL"
+
+    effective_tier: SalesTierLabel = manual_override_tier if manual_override_tier is not None else ai_tier
+    short_tag, display_label = SALES_TIER_META[effective_tier]
+    return LiveSalesTierOutcome(
+        net_sold_qty=net_q,
+        gross_sold_qty=gross_q,
+        refund_qty=ref_q,
+        sell_through_rate_pct=sell_through,
+        return_rate_pct=return_rate,
+        ai_suggested_tier=ai_tier,
+        effective_tier=effective_tier,
+        tier_short_tag=short_tag,
+        tier_display_label=display_label,
+        has_tier_discrepancy=(manual_override_tier is not None and manual_override_tier != ai_tier),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ForecastBasisOutcome:
+    """Single structured basis entry among the 4 mandatory REQ-046 factors."""
+
+    factor_key: ForecastFactorKey
+    label: str
+    value_display: str
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReorderForecastOutcome:
+    """Pure-Decimal Conservative / Baseline / Optimistic forecast interval & 4 bases (`REQ-046`)."""
+
+    conservative_qty: int
+    baseline_qty: int
+    optimistic_qty: int
+    is_new_style_analogy: bool
+    analogy_note: str
+    baseline_calc: ThreeFactorCalcOutcome
+    basis_items: tuple[ForecastBasisOutcome, ...]
+
+
+def calc_reorder_forecast_range(
+    *,
+    first_day_net_sales: int,
+    first_day_weight: Decimal = Decimal("1.00"),
+    daily_avg_net_sales: Decimal = Decimal("0.00"),
+    supplier_lead_days: int = 7,
+    safety_stock_days: int = 5,
+    growth_rate_pct: Decimal = Decimal("0.00"),
+    current_good_stock: int = 0,
+    in_transit_po_qty: int = 0,
+    expected_return_qty: int = 0,
+    moq_round_step: int = 0,
+    sku_ratios: Mapping[str, Decimal] | None = None,
+    is_new_style_under_24h: bool = False,
+    category_decay_factor: Decimal = Decimal("0.85"),
+    planned_live_sessions_7d: int = 0,
+    return_rate_pct: Decimal = Decimal("15.00"),
+) -> ReorderForecastOutcome:
+    """Compute Conservative / Baseline / Optimistic reorder range & exact 4 REQ-046 data bases."""
+    decay = max(min(Decimal(str(category_decay_factor)), Decimal("1.50")), Decimal("0.10"))
+    eff_daily = Decimal(str(daily_avg_net_sales))
+    analogy_note = ""
+    if is_new_style_under_24h and eff_daily <= Decimal("0") and first_day_net_sales > 0:
+        # REQ-046 Branch A: infer daily curve via 30-day same-category decay factor
+        eff_daily = q2(Decimal(first_day_net_sales) * decay * Decimal("0.35"))
+        analogy_note = (
+            f"首日新款类比估算：上新未满24h无历史日销曲线，按同品类近30天衰减系数({q2(decay)})"
+            f"折算预计日均净销 {eff_daily} 件"
+        )
+
+    base_calc = calc_three_factor_purchase_qty(
+        first_day_net_sales=first_day_net_sales,
+        first_day_weight=first_day_weight,
+        daily_avg_net_sales=eff_daily,
+        supplier_lead_days=supplier_lead_days,
+        safety_stock_days=safety_stock_days,
+        growth_rate_pct=growth_rate_pct,
+        current_good_stock=current_good_stock,
+        in_transit_po_qty=in_transit_po_qty,
+        expected_return_qty=expected_return_qty,
+        moq_round_step=moq_round_step,
+        sku_ratios=sku_ratios,
+    )
+
+    cons_growth = Decimal(str(growth_rate_pct)) - Decimal("15.00")
+    cons_calc = calc_three_factor_purchase_qty(
+        first_day_net_sales=first_day_net_sales,
+        first_day_weight=first_day_weight,
+        daily_avg_net_sales=eff_daily,
+        supplier_lead_days=supplier_lead_days,
+        safety_stock_days=safety_stock_days,
+        growth_rate_pct=cons_growth,
+        current_good_stock=current_good_stock,
+        in_transit_po_qty=in_transit_po_qty,
+        expected_return_qty=expected_return_qty,
+        moq_round_step=moq_round_step,
+    )
+
+    live_boost = Decimal(max(int(planned_live_sessions_7d), 0)) * Decimal("5.00")
+    opt_growth = Decimal(str(growth_rate_pct)) + Decimal("20.00") + live_boost
+    opt_calc = calc_three_factor_purchase_qty(
+        first_day_net_sales=first_day_net_sales,
+        first_day_weight=first_day_weight,
+        daily_avg_net_sales=eff_daily,
+        supplier_lead_days=supplier_lead_days,
+        safety_stock_days=safety_stock_days,
+        growth_rate_pct=opt_growth,
+        current_good_stock=current_good_stock,
+        in_transit_po_qty=in_transit_po_qty,
+        expected_return_qty=expected_return_qty,
+        moq_round_step=moq_round_step,
+    )
+
+    base_qty = base_calc.ai_total_suggest_qty
+    low_qty = min(cons_calc.ai_total_suggest_qty, base_qty)
+    high_qty = max(opt_calc.ai_total_suggest_qty, base_qty)
+    horizon_days = max(int(supplier_lead_days), 0) + max(int(safety_stock_days), 0)
+    ret_pct_q = q2(max(Decimal(str(return_rate_pct)), Decimal("0")))
+
+    basis = (
+        ForecastBasisOutcome(
+            factor_key="first_day_sales",
+            label="首日/首播爆发净销量",
+            value_display=f"{max(int(first_day_net_sales), 0)} 件 (权重 {q2(Decimal(str(first_day_weight)))})",
+            detail=(
+                "首播/首日爆发贡献 "
+                f"{q2(Decimal(max(int(first_day_net_sales), 0)) * Decimal(str(first_day_weight)))} 件"
+            ),
+        ),
+        ForecastBasisOutcome(
+            factor_key="daily_avg_sales",
+            label="近3~7日日常日均净销量",
+            value_display=f"{q2(eff_daily)} 件/天 (增长预期 {q2(Decimal(str(growth_rate_pct)))}%)",
+            detail=(
+                f"覆盖未来 {horizon_days} 天自然出单，计划复播 {max(int(planned_live_sessions_7d), 0)} 场"
+                + ("（含首日新款类比衰减）" if analogy_note else "")
+            ),
+        ),
+        ForecastBasisOutcome(
+            factor_key="supplier_lead_days",
+            label="供应商翻单交期与安全备货天数",
+            value_display=f"交期 {max(int(supplier_lead_days), 0)} 天 + 安全备货 {max(int(safety_stock_days), 0)} 天",
+            detail=f"备货周期合计 {horizon_days} 天，毛需求预估 {base_calc.gross_demand_qty} 件",
+        ),
+        ForecastBasisOutcome(
+            factor_key="expected_return_flow",
+            label="预计可售销退回流与现有库存扣减",
+            value_display=(
+                f"在仓 {max(int(current_good_stock), 0)} / 在途 {max(int(in_transit_po_qty), 0)}"
+                f" / 销退回流 {max(int(expected_return_qty), 0)} 件"
+            ),
+            detail=f"按品类预估退货率 {ret_pct_q}% 折算可二次销售回流，防止重复追单压库",
+        ),
+    )
+
+    return ReorderForecastOutcome(
+        conservative_qty=low_qty,
+        baseline_qty=base_qty,
+        optimistic_qty=high_qty,
+        is_new_style_analogy=bool(analogy_note),
+        analogy_note=analogy_note,
+        baseline_calc=base_calc,
+        basis_items=basis,
+    )
+
+
+def calc_decimal_p50(values: Sequence[Decimal]) -> Decimal | None:
+    """Compute exact pure-Decimal P50 median (zero float); returns None if empty."""
+    cleaned = sorted(Decimal(str(v)) for v in values if Decimal(str(v)) > Decimal("0"))
+    n = len(cleaned)
+    if n == 0:
+        return None
+    mid = n // 2
+    if n % 2 == 1:
+        return q2(cleaned[mid])
+    return q2((cleaned[mid - 1] + cleaned[mid]) / Decimal("2"))
+
+
+def calc_capacity_utilization_pct(
+    projected_load_qty: int,
+    effective_weekly_capacity_qty: int,
+) -> Decimal | None:
+    """Compute pure-Decimal capacity load utilization % (zero-div guarded)."""
+    cap = int(effective_weekly_capacity_qty)
+    if cap <= 0:
+        return None
+    return q2((Decimal(max(int(projected_load_qty), 0)) / Decimal(cap)) * _HUNDRED)
+
+
+@dataclass(frozen=True, slots=True)
+class PriceCompareOutcome:
+    """Pure-Decimal historical & 180-day category P50 price comparison (`REQ-049` / `CHK-044`)."""
+
+    unit_cost_price: Decimal | None
+    hist_latest_unit_cost_price: Decimal | None
+    hist_min_unit_cost_price: Decimal | None
+    hist_sample_count: int
+    hist_price_diff_rate: Decimal | None
+    category_p50_unit_cost_price: Decimal | None
+    category_p50_sample_count: int
+    category_p50_diff_rate: Decimal | None
+    max_over_hist_pct: Decimal
+    max_over_cat_avg_pct: Decimal
+    is_price_high: bool
+    coop_mode_snapshot: str
+    supplier_default_coop_mode: str
+    coop_mode_matches_profile: bool
+    suggest_major_change_dual_sign: bool
+    price_reasons: tuple[str, ...]
+    negotiation_hints: tuple[str, ...]
+
+
+def evaluate_price_compare(
+    *,
+    unit_cost_price: Decimal | None,
+    hist_latest_unit_cost_price: Decimal | None,
+    hist_min_unit_cost_price: Decimal | None = None,
+    hist_sample_count: int = 0,
+    category_p50_unit_cost_price: Decimal | None = None,
+    category_p50_sample_count: int = 0,
+    coop_mode_snapshot: str = "",
+    supplier_default_coop_mode: str = "",
+    max_over_hist_pct: Decimal = DEFAULT_MAX_OVER_HIST_PCT,
+    max_over_cat_avg_pct: Decimal = DEFAULT_MAX_OVER_CAT_AVG_PCT,
+) -> PriceCompareOutcome:
+    """Compare quoted unit cost vs same-SPU history & 180d category P50 against CHK-044 limits."""
+    cost = (
+        q2(Decimal(str(unit_cost_price)))
+        if (unit_cost_price is not None and unit_cost_price > Decimal("0"))
+        else None
+    )
+    hist_latest = (
+        q2(Decimal(str(hist_latest_unit_cost_price)))
+        if (hist_latest_unit_cost_price is not None and hist_latest_unit_cost_price > Decimal("0"))
+        else None
+    )
+    hist_min = (
+        q2(Decimal(str(hist_min_unit_cost_price)))
+        if (hist_min_unit_cost_price is not None and hist_min_unit_cost_price > Decimal("0"))
+        else hist_latest
+    )
+    cat_p50 = (
+        q2(Decimal(str(category_p50_unit_cost_price)))
+        if (category_p50_unit_cost_price is not None and category_p50_unit_cost_price > Decimal("0"))
+        else None
+    )
+    hist_lim = q2(Decimal(str(max_over_hist_pct)))
+    cat_lim = q2(Decimal(str(max_over_cat_avg_pct)))
+
+    hist_diff: Decimal | None = None
+    cat_diff: Decimal | None = None
+    reasons: list[str] = []
+    hints: list[str] = []
+
+    if cost is not None and hist_latest is not None:
+        hist_diff = q2(((cost - hist_latest) / hist_latest) * _HUNDRED)
+        if hist_diff > hist_lim:
+            reasons.append(
+                f"本次含税单价({cost}元)高于该款历史最近采购价({hist_latest}元) +{hist_diff}% (阈值 {hist_lim}%)"
+            )
+            hints.append(f"建议以同款历史价 {hist_latest}元（历史最低 {hist_min}元）为锚点要求工厂阶梯让利")
+        elif hist_diff < Decimal("0.00"):
+            hints.append(f"本次报价较历史最近价下降 {abs(hist_diff)}%，具备成本优势")
+
+    if cost is not None and cat_p50 is not None:
+        cat_diff = q2(((cost - cat_p50) / cat_p50) * _HUNDRED)
+        if cat_diff > cat_lim:
+            reasons.append(
+                f"本次含税单价({cost}元)高于同二级品类近180天P50中位价({cat_p50}元) +{cat_diff}% (阈值 {cat_lim}%)"
+            )
+            hints.append(f"同品类近180天中位价为 {cat_p50}元，建议核实面料克重/工艺溢价或引入备选供应商比价")
+
+    norm_coop = coop_mode_snapshot.strip()
+    norm_default = supplier_default_coop_mode.strip()
+    coop_matches = True if (not norm_coop or not norm_default) else (norm_coop == norm_default)
+    if not coop_matches:
+        hints.append(
+            f"本次合作方式({norm_coop})与供应商档案默认条款({norm_default})不一致，永久变更请发起供应商重大事项双签"
+        )
+    if not hints and cost is not None:
+        hints.append("报价处于历史及同类合理区间，可按常规流程留痕提交")
+
+    return PriceCompareOutcome(
+        unit_cost_price=cost,
+        hist_latest_unit_cost_price=hist_latest,
+        hist_min_unit_cost_price=hist_min,
+        hist_sample_count=max(int(hist_sample_count), 0),
+        hist_price_diff_rate=hist_diff,
+        category_p50_unit_cost_price=cat_p50,
+        category_p50_sample_count=max(int(category_p50_sample_count), 0),
+        category_p50_diff_rate=cat_diff,
+        max_over_hist_pct=hist_lim,
+        max_over_cat_avg_pct=cat_lim,
+        is_price_high=bool(reasons),
+        coop_mode_snapshot=norm_coop or norm_default,
+        supplier_default_coop_mode=norm_default,
+        coop_mode_matches_profile=coop_matches,
+        suggest_major_change_dual_sign=(not coop_matches or bool(reasons)),
+        price_reasons=tuple(reasons),
+        negotiation_hints=tuple(hints),
+    )

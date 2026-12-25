@@ -6,7 +6,7 @@ import http, {
   type PaginatedData,
   type PaginationQuery,
 } from './http'
-import type { ExcelRowError } from './products'
+import { extractExcelErrorsFromError, type ExcelRowError } from './products'
 
 export type PurchaseOrderType = 'FIRST_ORDER' | 'REORDER_CHASE'
 
@@ -22,6 +22,8 @@ export type PurchaseOrderStatus =
   | 'CANCELLED'
 
 export type ProcurementStep =
+  | 'LIVE_TIER'
+  | 'FORECAST'
   | 'CALC_PREVIEW'
   | 'CREATE_SUBMIT_PO'
   | 'REVIEW_INTERCEPTED_PO'
@@ -29,6 +31,8 @@ export type ProcurementStep =
   | 'ISSUE_ORDER'
   | 'WITHDRAW_TO_DRAFT'
   | 'CANCEL_PO'
+
+export type SalesTierLabel = 'HOT_EXPLOSIVE' | 'FAST_MOVING' | 'NORMAL' | 'SLOW_MOVING'
 
 export type ReviewDecision =
   | 'APPROVE_INTERCEPTED'
@@ -45,6 +49,14 @@ export type ReconcileStatus =
   | 'SHIP_RECV_DIFF'
   | 'OVER_TOLERANCE'
   | 'RESOLVED'
+
+export type CapacitySourceLabel = 'SUPPLIER_PROFILE' | 'LIVE_SCHEDULE' | 'BOTH' | 'MISSING'
+
+export type ForecastFactorKey =
+  | 'first_day_sales'
+  | 'daily_avg_sales'
+  | 'supplier_lead_days'
+  | 'expected_return_flow'
 
 export interface ThreeFactorInputs {
   first_day_net_sales?: number
@@ -65,6 +77,100 @@ export interface PoSkuLineInput {
   hist_size_ratio?: string | number | null
 }
 
+export interface LiveSalesTierInput {
+  schedule_id?: number
+  schedule_code?: string
+  spu_code?: string
+  post_live_net_sold_qty?: number
+  gross_sold_qty?: number
+  refund_qty?: number
+  gmv_amt?: string | number
+  impressions_cnt?: number
+  clicks_cnt?: number
+  manual_override_tier?: SalesTierLabel | null
+  override_reason?: string
+  version?: number | null
+}
+
+export interface LiveSalesTierItem {
+  schedule_id: number
+  schedule_code: string
+  channel_code: string
+  live_start_at: string
+  spu_id: number
+  spu_code: string
+  spu_name: string
+  planned_stock_qty: number | null
+  supplier_weekly_capacity: number | null
+  post_live_net_sold_qty: number | null
+  gross_sold_qty: number
+  refund_qty: number
+  gmv_amt: string
+  impressions_cnt: number
+  clicks_cnt: number
+  sell_through_rate_pct: string | null
+  return_rate_pct: string | null
+  ai_suggested_tier: SalesTierLabel | null
+  sales_tier_label: SalesTierLabel | null
+  tier_short_tag: string | null
+  tier_display_label: string | null
+  has_tier_discrepancy: boolean
+  override_reason: string
+  ops_tier_confirmed: boolean
+  ops_confirmed_by_name: string | null
+  ops_confirmed_at: string | null
+  version: number
+  updated_at: string
+}
+
+export interface LiveSalesTierBatchResponse {
+  imported_count: number
+  confirmed_count: number
+  items: LiveSalesTierItem[]
+  audit_log_id: number | null
+  operated_at: string
+}
+
+export interface ForecastRangeDto {
+  low: number
+  base: number
+  high: number
+  conservative_qty: number
+  baseline_qty: number
+  optimistic_qty: number
+  is_new_style_analogy: boolean
+  analogy_note: string
+}
+
+export interface ForecastBasisItem {
+  factor_key: ForecastFactorKey | string
+  label: string
+  value_display: string
+  detail: string
+}
+
+export interface PriceCompareSummary {
+  /** RULE-036: entire PriceCompareSummary object is physically stripped for non-cost roles */
+  unit_cost_price?: string | null
+  hist_latest_unit_cost_price?: string | null
+  hist_min_unit_cost_price?: string | null
+  hist_sample_count: number
+  hist_price_diff_rate?: string | null
+  category_p50_unit_cost_price?: string | null
+  category_p50_sample_count: number
+  category_p50_diff_rate?: string | null
+  max_over_hist_pct: string
+  max_over_cat_avg_pct: string
+  is_price_high: boolean
+  triggers_chk044: boolean
+  coop_mode_snapshot?: string
+  supplier_default_coop_mode?: string
+  coop_mode_matches_profile: boolean
+  suggest_major_change_dual_sign: boolean
+  price_reasons?: string[]
+  negotiation_hints?: string[]
+}
+
 export interface CalcAndSubmitPoRequest {
   step: ProcurementStep
   po_no?: string | null
@@ -79,12 +185,21 @@ export interface CalcAndSubmitPoRequest {
   category_avg_cost_price?: string | number | null
   coop_mode_snapshot?: string
   capacity_verified_flag?: boolean
+  capacity_verified?: boolean
   capacity_verify_note?: string
   promised_delivery_date?: string | null
   decision?: ReviewDecision | null
   review_comment?: string
   issue_immediately?: boolean
   version?: number | null
+  // DEV-024 extensions (LIVE_TIER & FORECAST)
+  live_tier_items?: LiveSalesTierInput[]
+  confirm_ops_tier?: boolean
+  schedule_code?: string
+  is_new_style_under_24h?: boolean
+  category_decay_factor?: string | number
+  planned_live_sessions_7d?: number
+  return_rate_pct?: string | number
 }
 
 export interface PoSkuLineItem {
@@ -107,6 +222,15 @@ export interface SupplierCapacitySummary {
   capacity_overload_warning: boolean
   /** RULE-036: physically stripped by backend DesensitizedBaseModel for non-cost roles */
   settlement_terms_json?: Record<string, unknown>
+  // DEV-024 REQ-048 extensions
+  live_schedule_weekly_capacity?: number | null
+  effective_weekly_capacity_qty?: number
+  capacity_source_label?: CapacitySourceLabel | string
+  missing_capacity_warning?: boolean
+  active_live_planned_qty?: number
+  utilization_rate_pct?: string | null
+  recent_90d_on_time_rate_pct?: string | null
+  recent_90d_quality_incident_cnt?: number
 }
 
 export interface PurchaseOrderItem {
@@ -192,13 +316,21 @@ export interface CalcAndSubmitPoResponse {
   coop_mode_snapshot?: string | null
   formula_desc: string
   intercept_reasons: string[]
-  price_reasons: string[]
+  price_reasons?: string[]
   sku_order_lines: PoSkuLineItem[]
   supplier_capacity: SupplierCapacitySummary | null
   ticket_nos: string[]
   version: number | null
   audit_log_id: number | null
   operated_at: string
+  // DEV-024 extensions
+  tier_label?: SalesTierLabel | null
+  live_tier_items?: LiveSalesTierItem[]
+  forecast_range?: ForecastRangeDto | null
+  forecast_basis_items?: ForecastBasisItem[]
+  ai_forecast_rationale?: string
+  degraded_to_manual?: boolean
+  price_compare?: PriceCompareSummary | null
 }
 
 export interface ShipmentFollowItemInput {
@@ -283,6 +415,20 @@ export interface ListInboundDiffsQuery extends PaginationQuery {
   over_tolerance_only?: boolean
 }
 
+export interface ListLiveTiersQuery extends PaginationQuery {
+  schedule_code?: string
+  spu_code?: string
+  tier_label?: SalesTierLabel | ''
+  confirmed_only?: boolean
+}
+
+export interface PriceCompareQuery {
+  spu_code: string
+  supplier_id?: number
+  unit_cost_price?: string | number
+  coop_mode_snapshot?: string
+}
+
 export function extractCapacityNotVerifiedError(err: unknown): string | null {
   if (!(err instanceof ApiBizError)) {
     return null
@@ -321,6 +467,104 @@ export function extractMissingNewEtaError(err: unknown): string | null {
     return null
   }
   return err.message
+}
+
+export function extractLiveTierExcelErrors(err: unknown): ExcelRowError[] {
+  return extractExcelErrorsFromError(err)
+}
+
+export async function listLiveSalesTiers(
+  query: ListLiveTiersQuery = {},
+): Promise<PaginatedData<LiveSalesTierItem>> {
+  const params: Record<string, unknown> = {
+    page: query.page ?? 1,
+    page_size: query.page_size ?? 20,
+  }
+  if (query.schedule_code && query.schedule_code.trim()) {
+    params.schedule_code = query.schedule_code.trim()
+  }
+  if (query.spu_code && query.spu_code.trim()) {
+    params.spu_code = query.spu_code.trim()
+  }
+  if (query.tier_label) {
+    params.tier_label = query.tier_label
+  }
+  if (query.confirmed_only) {
+    params.confirmed_only = true
+  }
+  const response = await http.get<ApiResponse<PaginatedData<LiveSalesTierItem>>>(
+    '/v1/procurement/live-tiers',
+    { params },
+  )
+  return response.data.data
+}
+
+export async function downloadLiveTierTemplate(): Promise<Blob> {
+  const response = await http.get<Blob>('/v1/procurement/live-tiers/template', {
+    responseType: 'blob',
+    timeout: 30000,
+  })
+  return response.data
+}
+
+export async function importLiveTierExcel(
+  file: File,
+  scheduleCode?: string,
+): Promise<LiveSalesTierBatchResponse> {
+  const formData = new FormData()
+  formData.append('file', file)
+  if (scheduleCode && scheduleCode.trim()) {
+    formData.append('schedule_code', scheduleCode.trim())
+  }
+  const response = await http.post<ApiResponse<LiveSalesTierBatchResponse>>(
+    '/v1/procurement/live-tiers/import-excel',
+    formData,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000,
+    },
+  )
+  return response.data.data
+}
+
+export async function getSupplierCapacitySummary(
+  supplierId: number,
+  query?: { spu_code?: string; projected_add_qty?: number },
+): Promise<SupplierCapacitySummary> {
+  const params: Record<string, unknown> = {}
+  if (query?.spu_code && query.spu_code.trim()) {
+    params.spu_code = query.spu_code.trim()
+  }
+  if (query?.projected_add_qty !== undefined) {
+    params.projected_add_qty = query.projected_add_qty
+  }
+  const response = await http.get<ApiResponse<SupplierCapacitySummary>>(
+    `/v1/procurement/suppliers/${supplierId}/capacity-summary`,
+    { params },
+  )
+  return response.data.data
+}
+
+export async function getPriceCompareSummary(
+  query: PriceCompareQuery,
+): Promise<PriceCompareSummary> {
+  const params: Record<string, unknown> = {
+    spu_code: query.spu_code.trim(),
+  }
+  if (query.supplier_id !== undefined) {
+    params.supplier_id = query.supplier_id
+  }
+  if (query.unit_cost_price !== undefined && String(query.unit_cost_price).trim() !== '') {
+    params.unit_cost_price = query.unit_cost_price
+  }
+  if (query.coop_mode_snapshot && query.coop_mode_snapshot.trim()) {
+    params.coop_mode_snapshot = query.coop_mode_snapshot.trim()
+  }
+  const response = await http.get<ApiResponse<PriceCompareSummary>>(
+    '/v1/procurement/price-compare',
+    { params },
+  )
+  return response.data.data
 }
 
 export async function listPurchaseOrders(
@@ -370,29 +614,49 @@ export async function calcOrSubmitPurchaseOrder(
   options?: PoSubmitOptions,
 ): Promise<CalcAndSubmitPoResponse> {
   const poNo = payload.po_no?.trim() || ''
+  const scheduleCode = payload.schedule_code?.trim() || ''
+  const spuCode = payload.spu_code?.trim() || ''
+  const fetchLatest = poNo
+    ? async () => {
+        const latest = await getPurchaseOrderDetail(poNo)
+        return {
+          version: latest.order.version,
+          record: latest.order as unknown as Record<string, unknown>,
+        }
+      }
+    : payload.step === 'LIVE_TIER' && scheduleCode && spuCode
+      ? async () => {
+          const pageData = await listLiveSalesTiers({
+            schedule_code: scheduleCode,
+            spu_code: spuCode,
+            page: 1,
+            page_size: 1,
+          })
+          const latest = pageData.records[0]
+          return {
+            version: latest?.version ?? (payload.version ?? 1),
+            record: (latest ?? {}) as unknown as Record<string, unknown>,
+          }
+        }
+      : undefined
   const response = await http.post<ApiResponse<CalcAndSubmitPoResponse>>(
     '/v1/procurement/orders/calc-and-submit',
     payload,
     {
       timeout: 30000,
       meta: {
-        skipIdempotency: payload.step === 'CALC_PREVIEW',
+        skipIdempotency: payload.step === 'CALC_PREVIEW' || payload.step === 'FORECAST',
         draftKey:
           payload.step === 'CREATE_SUBMIT_PO'
             ? options?.draftKey ?? `page013:po-submit:${payload.spu_code || 'new'}`
             : undefined,
         draftLabel: `采购下单 ${payload.spu_code || poNo}`,
         draftPayload: payload as unknown as Record<string, unknown>,
-        conflictEntityLabel: `采购单 ${poNo}`,
-        fetchLatest: poNo
-          ? async () => {
-              const latest = await getPurchaseOrderDetail(poNo)
-              return {
-                version: latest.order.version,
-                record: latest.order as unknown as Record<string, unknown>,
-              }
-            }
-          : undefined,
+        conflictEntityLabel:
+          payload.step === 'LIVE_TIER'
+            ? `播后销量分层 ${scheduleCode} ${spuCode}`.trim()
+            : `采购单 ${poNo || spuCode}`.trim(),
+        fetchLatest,
         onConflictResolved: options?.onConflictResolved
           ? (res: AxiosResponse) => {
               const envelope = res.data as ApiResponse<CalcAndSubmitPoResponse>

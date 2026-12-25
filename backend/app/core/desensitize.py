@@ -36,6 +36,14 @@ COST_SENSITIVE_KEYS: frozenset[str] = frozenset(
         "cost_price",
         "supplier_quote",
         "rebate_terms",
+        # DEV-024 REQ-049 historical / 180-day P50 price-compare cost keys
+        "price_compare",
+        "hist_latest_unit_cost_price",
+        "hist_min_unit_cost_price",
+        "category_p50_unit_cost_price",
+        "category_p50_diff_rate",
+        "price_reasons",
+        "negotiation_hints",
     }
 )
 

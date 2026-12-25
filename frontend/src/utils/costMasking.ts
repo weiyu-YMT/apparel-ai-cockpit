@@ -1,5 +1,5 @@
 /**
- * RULE-036 采购成本与供应商条款 9 个敏感字段权威清单
+ * RULE-036 采购成本、供应商条款与比价议价敏感字段权威清单（16 键）
  * 与 backend/app/core/desensitize.py COST_SENSITIVE_KEYS 保持 1:1 严格对齐
  */
 export const RULE036_COST_KEYS = [
@@ -12,6 +12,14 @@ export const RULE036_COST_KEYS = [
   'cost_price',
   'supplier_quote',
   'rebate_terms',
+  // DEV-024 REQ-049 历史单价 / 180天同品类 P50 比价与议价提示
+  'price_compare',
+  'hist_latest_unit_cost_price',
+  'hist_min_unit_cost_price',
+  'category_p50_unit_cost_price',
+  'category_p50_diff_rate',
+  'price_reasons',
+  'negotiation_hints',
 ] as const
 
 export const RULE036_COST_KEY_SET: ReadonlySet<string> = new Set<string>(RULE036_COST_KEYS)
