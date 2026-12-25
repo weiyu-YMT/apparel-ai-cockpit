@@ -35,6 +35,18 @@ export const routes: RouteRecordRaw[] = [
     },
   },
   {
+    path: '/h5/sample-scan',
+    name: 'WecomSampleScanH5',
+    component: () => import('@/views/WecomSampleScanH5View.vue'),
+    meta: {
+      title: '企微扫码样衣借还 (H5)',
+      pageId: 'PAGE-007-H5',
+      requiresAuth: true,
+      tierLevels: ['EMP', 'MGMT', 'GM'],
+      permCode: 'product:sample:read',
+    },
+  },
+  {
     path: '/',
     component: () => import('@/layouts/WorkbenchLayout.vue'),
     children: [
@@ -126,6 +138,30 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'products',
         redirect: '/products/master',
+      },
+      {
+        path: 'suppliers',
+        name: 'SupplierProfiles',
+        component: () => import('@/views/SupplierProfileView.vue'),
+        meta: {
+          title: '供应商档案与准入巡检台账',
+          pageId: 'PAGE-006',
+          requiresAuth: true,
+          tierLevels: ['EMP', 'MGMT', 'GM'],
+          permCode: 'supplier:profile:read',
+        },
+      },
+      {
+        path: 'samples',
+        name: 'SampleGarments',
+        component: () => import('@/views/SampleGarmentView.vue'),
+        meta: {
+          title: '样衣数字化台账与借还跟踪',
+          pageId: 'PAGE-007',
+          requiresAuth: true,
+          tierLevels: ['EMP', 'MGMT', 'GM'],
+          permCode: 'product:sample:read',
+        },
       },
       {
         path: 'visual',
