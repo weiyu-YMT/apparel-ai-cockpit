@@ -31,6 +31,7 @@ celery_app = Celery(
         "app.tasks.procurement_tasks",
         "app.tasks.risk_patrol_tasks",
         "app.tasks.supplier_sample_tasks",
+        "app.tasks.visual_tasks",
     ],
 )
 

@@ -144,6 +144,12 @@ class VisualPackageSummary(DesensitizedBaseModel):
     min_texture_ssim: str = "0.9800"
     color_audit_status: str
     white_bg_route_mode: str
+    craft_complexity_tag: str = "REGULAR"
+    routing_reason: str = ""
+    ssim_circuit_broken: bool = False
+    bg_pure_white_ok: bool = False
+    bg_corner_rgb: list[int] | None = None
+    aligned_master_preview_path: str | None = None
     version: int
     updated_at: str
 
@@ -162,11 +168,27 @@ class VisualPackageDetail(VisualPackageSummary):
 
 
 # =====================================================================
-# DEV-026: API-018 Raw WORM Vault Archive & API-019 CIELAB/SSIM Audit
+# DEV-026 & DEV-030: API-018 Raw WORM Vault + Locked-Texture White-BG Pipeline & API-019 Audit
 # =====================================================================
 
-CraftComplexityTag = Literal["REGULAR", "HOLLOW_LACE", "SHEER", "SEQUIN", "FUR"]
+CraftComplexityTag = Literal[
+    "REGULAR",
+    "HOLLOW_LACE",
+    "SHEER",
+    "SHEER_MESH",
+    "SEQUIN",
+    "SEQUIN_REFLECT",
+    "FUR",
+    "FUR_COMPLEX",
+]
 WhiteBgPipelineAction = Literal["ARCHIVE_RAW", "RUN_WHITE_BG"]
+WhiteBgPipelineStatus = Literal[
+    "ARCHIVED",
+    "COMPLETED",
+    "ROUTED_MANUAL",
+    "QUEUED_ASYNC",
+    "DEGRADED_MANUAL",
+]
 VisualAuditMode = Literal["SET_BENCHMARK", "AUDIT_IMAGE"]
 VisualAuditDecision = Literal[
     "AUTO_EVALUATE",
@@ -184,6 +206,21 @@ class RawArchiveFileInput(BaseModel):
     content_type: str = Field(default="image/png", max_length=64)
 
 
+class WhiteBgCropItem(DesensitizedBaseModel):
+    """Single generated multi-platform pure-white-bg PNG crop descriptor."""
+
+    crop_key: str
+    label: str
+    platform_hint: str
+    width: int
+    height: int
+    url: str
+    preview_path: str
+    bg_corner_rgb: list[int] = Field(default_factory=lambda: [255, 255, 255])
+    bg_pure_white_ok: bool = True
+    size_bytes: int = 0
+
+
 class WhiteBgPipelineRequest(BaseModel):
     """API-018 POST /api/v1/visual/white-bg/pipeline request payload."""
 
@@ -192,6 +229,9 @@ class WhiteBgPipelineRequest(BaseModel):
     raw_files: list[RawArchiveFileInput] = Field(default_factory=list, max_length=10)
     craft_tags: list[CraftComplexityTag] = Field(default_factory=list)
     candidate_white_bg_base64: str | None = None
+    exposure_ev: Decimal | None = Field(default=None, ge=Decimal("-1.50"), le=Decimal("1.50"))
+    crop_keys: list[str] | None = Field(default=None, max_length=8)
+    async_mode: bool = False
     version: int | None = Field(default=None, ge=1)
 
 
@@ -200,21 +240,116 @@ class WhiteBgPipelineResponse(DesensitizedBaseModel):
 
     api_id: str = "API-018"
     action: WhiteBgPipelineAction
+    pipeline_status: WhiteBgPipelineStatus = "ARCHIVED"
     package_id: int
     spu_code: str
     raw_version: int
     raw_sha256: str | None = None
     raw_vault_url: str | None = None
     raw_archive_urls_json: list[dict[str, Any]] = Field(default_factory=list)
+    craft_complexity_tag: str = "REGULAR"
     route_mode: Literal["AI_BATCH", "MANUAL_QUEUE", "PENDING"] = "PENDING"
     white_bg_route_mode: Literal["PENDING", "AI_BATCH", "MANUAL_DESIGNER"] = "PENDING"
+    routing_reason: str = ""
     output_white_bg_urls: dict[str, Any] = Field(default_factory=dict)
+    aligned_master_preview_path: str | None = None
+    generated_crops: list[WhiteBgCropItem] = Field(default_factory=list)
+    bg_corner_rgb: list[int] | None = None
+    bg_pure_white_ok: bool = False
     color_delta_e: str | None = None
     texture_ssim: str | None = None
+    max_delta_e: str = "2.50"
+    min_texture_ssim: str = "0.9800"
+    delta_e_exceeded: bool = False
+    ssim_circuit_broken: bool = False
     degraded_to_manual: bool = False
+    manual_checklist: list[str] = Field(default_factory=list)
+    async_task_id: str | None = None
     version: int
     audit_log_id: int | None = None
     operated_at: str
+
+
+class WhiteBgBatchRunRequest(BaseModel):
+    """API-018 batch white-bg execution request payload."""
+
+    spu_codes: list[str] = Field(..., min_length=1, max_length=50)
+    craft_tag_overrides: dict[str, list[CraftComplexityTag]] = Field(default_factory=dict)
+    exposure_ev: Decimal | None = Field(default=None, ge=Decimal("-1.50"), le=Decimal("1.50"))
+    crop_keys: list[str] | None = Field(default=None, max_length=8)
+    async_mode: bool = False
+
+
+class WhiteBgBatchItemResult(DesensitizedBaseModel):
+    """Per-SPU outcome row in batch RUN_WHITE_BG execution."""
+
+    spu_code: str
+    ok: bool
+    error_code: int | None = None
+    error_msg: str | None = None
+    pipeline_status: WhiteBgPipelineStatus | None = None
+    route_mode: Literal["AI_BATCH", "MANUAL_QUEUE", "PENDING"] | None = None
+    white_bg_route_mode: Literal["PENDING", "AI_BATCH", "MANUAL_DESIGNER"] | None = None
+    craft_complexity_tag: str | None = None
+    routing_reason: str = ""
+    color_delta_e: str | None = None
+    texture_ssim: str | None = None
+    ssim_circuit_broken: bool = False
+    bg_pure_white_ok: bool = False
+    generated_crop_count: int = 0
+    async_task_id: str | None = None
+    version: int | None = None
+
+
+class WhiteBgBatchRunResponse(DesensitizedBaseModel):
+    """Batch RUN_WHITE_BG summary response."""
+
+    api_id: str = "API-018"
+    total_count: int = 0
+    ai_completed_count: int = 0
+    routed_manual_count: int = 0
+    degraded_manual_count: int = 0
+    queued_async_count: int = 0
+    blocked_count: int = 0
+    results: list[WhiteBgBatchItemResult] = Field(default_factory=list)
+    operated_at: str
+
+
+class ManualDesignerQueueItem(DesensitizedBaseModel):
+    """Row DTO for GET /api/v1/visual/white-bg/manual-queue."""
+
+    package_id: int
+    spu_id: int
+    spu_code: str
+    spu_name: str
+    craft_complexity_tag: str
+    white_bg_route_mode: str
+    routing_reason: str
+    ssim_circuit_broken: bool = False
+    degraded_to_manual: bool = False
+    measured_delta_e: str | None = None
+    texture_ssim_score: str | None = None
+    max_delta_e: str = "2.50"
+    min_texture_ssim: str = "0.9800"
+    raw_sha256_hash: str | None = None
+    raw_preview_path: str | None = None
+    color_audit_status: str
+    version: int
+    updated_at: str
+
+
+class ManualDesignerQueueResponse(DesensitizedBaseModel):
+    """Paginated manual designer精修 queue & 80/20 routing metrics for PAGE-008."""
+
+    total: int
+    page: int
+    page_size: int
+    regular_craft_count: int = 0
+    non_regular_craft_count: int = 0
+    ai_batch_count: int = 0
+    manual_designer_count: int = 0
+    ssim_circuit_broken_count: int = 0
+    records: list[ManualDesignerQueueItem] = Field(default_factory=list)
 
 
 class VisualColorAuditRequest(BaseModel):

@@ -103,6 +103,13 @@ def test_celery_configuration_matches_spec_07() -> None:
     assert job_1800["task"] == "app.tasks.inventory.run_abnormal_stock_1800_patrol"
     assert job_1800["options"]["queue"] == "queue_inventory"
 
+    # Verify DEV-030 async white-bg pipeline task registered & routed to queue_ai_patrol
+    import app.tasks.visual_tasks  # noqa: F401
+
+    wb_task_name = "app.tasks.ai_patrol.run_white_bg_pipeline_task"
+    assert wb_task_name in celery_app.tasks
+    assert celery_app.tasks[wb_task_name].queue == "queue_ai_patrol"
+
 
 @pytest.mark.unit
 def test_celery_health_ping_task() -> None:

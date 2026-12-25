@@ -6,14 +6,21 @@ import { ElMessage } from 'element-plus'
 import {
   collectVisualPackages,
   extractSpuNotActiveError,
+  formatCraftTagLabel,
   getVisualPackageDetail,
+  isNonRegularCraftTag,
+  listManualDesignerQueue,
   listVisualPackages,
+  runWhiteBgBatch,
+  type ManualDesignerQueueRecord,
+  type ManualDesignerQueueResponse,
   type SpuNotActiveBlockError,
   type VisualAssetMeta,
   type VisualPackageCollectRequest,
   type VisualPackageCollectResponse,
   type VisualPackageDetail,
   type VisualPackageSummary,
+  type WhiteBgBatchRunResponse,
 } from '@/api/visualPackages'
 import SmartBizTable from '@/components/SmartBizTable.vue'
 import VisualColorFidelityPane from '@/components/VisualColorFidelityPane.vue'
@@ -56,6 +63,9 @@ const router = useRouter()
 const authStore = useAuthStore()
 
 const canWritePackage = computed<boolean>(() => authStore.hasPerm('visual:package:write'))
+const canRunWhiteBg = computed<boolean>(() =>
+  authStore.hasPerm(['visual:white_bg:run', 'visual:package:write']),
+)
 const canReadListings = computed<boolean>(() => authStore.hasPerm('ops:listing:read'))
 
 // 列表状态
@@ -497,6 +507,128 @@ function goToListingsPipeline(spuCode?: string): void {
   })
 }
 
+// DEV-030 设计师人工精修队列抽屉 (GET /v1/visual/white-bg/manual-queue)
+const manualQueueVisible = ref<boolean>(false)
+const manualQueueLoading = ref<boolean>(false)
+const manualQueueError = ref<string>('')
+const manualQueueData = ref<ManualDesignerQueueResponse | null>(null)
+const manualQueueFilters = reactive({
+  keyword: '',
+  craft_tag: '',
+  only_circuit_broken: false,
+  page: 1,
+  page_size: 20,
+})
+
+const manualQueueColumns: SmartBizTableColumn[] = [
+  { prop: 'spu_code', label: '货号与款名', width: 175, slotName: 'mqSpuCol' },
+  { prop: 'craft_complexity_tag', label: '工艺分类', width: 165, slotName: 'mqCraftCol' },
+  { prop: 'routing_reason', label: '分流/熔断依据', minWidth: 200, slotName: 'mqReasonCol' },
+  { prop: 'texture_ssim_score', label: 'ΔE / SSIM', width: 135, slotName: 'mqMetricCol' },
+  { prop: 'actions', label: '操作', width: 115, fixed: 'right', slotName: 'mqActionsCol' },
+]
+
+const manualQueueTableRows = computed<Record<string, unknown>[]>(
+  () => (manualQueueData.value?.records ?? []) as unknown as Record<string, unknown>[],
+)
+
+function asManualQueueRow(row: Record<string, unknown>): ManualDesignerQueueRecord {
+  return row as unknown as ManualDesignerQueueRecord
+}
+
+// DEV-030 批量白底图生成抽屉 (POST /v1/visual/white-bg/batch-run)
+const batchWhiteBgVisible = ref<boolean>(false)
+const batchWhiteBgRunning = ref<boolean>(false)
+const batchWhiteBgError = ref<string>('')
+const batchWhiteBgResult = ref<WhiteBgBatchRunResponse | null>(null)
+const batchWhiteBgForm = reactive({
+  selected_spus: [] as string[],
+  extra_spus_text: '',
+  exposure_ev: '',
+  async_mode: false,
+})
+
+async function fetchManualDesignerQueue(): Promise<void> {
+  manualQueueLoading.value = true
+  manualQueueError.value = ''
+  try {
+    manualQueueData.value = await listManualDesignerQueue({
+      keyword: manualQueueFilters.keyword || undefined,
+      craft_tag: manualQueueFilters.craft_tag || undefined,
+      only_circuit_broken: manualQueueFilters.only_circuit_broken,
+      page: manualQueueFilters.page,
+      page_size: manualQueueFilters.page_size,
+    })
+  } catch (err: unknown) {
+    manualQueueError.value = err instanceof Error ? err.message : '加载设计师人工精修队列失败'
+  } finally {
+    manualQueueLoading.value = false
+  }
+}
+
+function openManualQueueDrawer(): void {
+  manualQueueVisible.value = true
+  manualQueueFilters.page = 1
+  void fetchManualDesignerQueue()
+}
+
+function handleSearchManualQueue(): void {
+  manualQueueFilters.page = 1
+  void fetchManualDesignerQueue()
+}
+
+async function handleInspectManualQueueSpu(spuCode: string): Promise<void> {
+  manualQueueVisible.value = false
+  await selectSpu(spuCode)
+}
+
+function openBatchWhiteBgDrawer(): void {
+  batchWhiteBgError.value = ''
+  batchWhiteBgResult.value = null
+  batchWhiteBgForm.selected_spus = packages.value.map((p) => p.spu_code)
+  batchWhiteBgForm.extra_spus_text = ''
+  batchWhiteBgForm.exposure_ev = ''
+  batchWhiteBgForm.async_mode = false
+  batchWhiteBgVisible.value = true
+}
+
+async function handleSubmitBatchWhiteBg(): Promise<void> {
+  batchWhiteBgError.value = ''
+  const extraCodes = batchWhiteBgForm.extra_spus_text
+    .split(/[\s,，;；]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const spuCodes = Array.from(new Set([...batchWhiteBgForm.selected_spus, ...extraCodes]))
+  if (spuCodes.length === 0) {
+    batchWhiteBgError.value = '请至少选择或输入 1 个 SPU 货号'
+    return
+  }
+
+  batchWhiteBgRunning.value = true
+  try {
+    const payload: Parameters<typeof runWhiteBgBatch>[0] = {
+      spu_codes: spuCodes,
+      async_mode: batchWhiteBgForm.async_mode,
+    }
+    if (batchWhiteBgForm.exposure_ev.trim()) {
+      payload.exposure_ev = batchWhiteBgForm.exposure_ev.trim()
+    }
+    const res = await runWhiteBgBatch(payload)
+    batchWhiteBgResult.value = res
+    ElMessage.success(
+      `批量白底图完成：AI完成 ${res.ai_completed_count} 款，转人工 ${res.routed_manual_count + res.degraded_manual_count} 款，拦截 ${res.blocked_count} 款`,
+    )
+    await fetchPackages()
+    if (selectedSpuCode.value && spuCodes.includes(selectedSpuCode.value)) {
+      await selectSpu(selectedSpuCode.value)
+    }
+  } catch (err: unknown) {
+    batchWhiteBgError.value = err instanceof Error ? err.message : '批量白底图流水线执行失败'
+  } finally {
+    batchWhiteBgRunning.value = false
+  }
+}
+
 async function handleColorFidelityUpdated(spuCode: string): Promise<void> {
   await fetchPackages()
   await selectSpu(spuCode)
@@ -530,6 +662,23 @@ onMounted(() => {
           @click="openCollectDrawer()"
         >
           按货号归集五槽位素材
+        </el-button>
+        <el-button
+          v-if="canRunWhiteBg"
+          type="success"
+          plain
+          data-testid="open-batch-white-bg-btn"
+          @click="openBatchWhiteBgDrawer"
+        >
+          批量锁纹理白底图 (API-018)
+        </el-button>
+        <el-button
+          type="warning"
+          plain
+          data-testid="open-manual-queue-btn"
+          @click="openManualQueueDrawer"
+        >
+          人工精修队列 (20%非常规/熔断)
         </el-button>
         <el-button
           v-if="canReadListings"
@@ -679,14 +828,32 @@ onMounted(() => {
         </template>
 
         <template #slotWhiteBg="{ row }">
-          <span
-            class="slot-pill"
-            :class="asVisualRow(row).white_bg_ok ? 'slot-pill--ok' : 'slot-pill--missing'"
-            :data-testid="`slot-whitebg-${asVisualRow(row).spu_code}`"
-          >
-            <el-icon><Check v-if="asVisualRow(row).white_bg_ok" /><Close v-else /></el-icon>
-            {{ asVisualRow(row).white_bg_ok ? `OK (${asVisualRow(row).white_bg_cnt})` : 'MISSING' }}
-          </span>
+          <div class="whitebg-slot-cell">
+            <span
+              class="slot-pill"
+              :class="asVisualRow(row).white_bg_ok ? 'slot-pill--ok' : 'slot-pill--missing'"
+              :data-testid="`slot-whitebg-${asVisualRow(row).spu_code}`"
+            >
+              <el-icon><Check v-if="asVisualRow(row).white_bg_ok" /><Close v-else /></el-icon>
+              {{ asVisualRow(row).white_bg_ok ? `OK (${asVisualRow(row).white_bg_cnt})` : 'MISSING' }}
+            </span>
+            <el-tag
+              v-if="asVisualRow(row).ssim_circuit_broken"
+              type="danger"
+              size="small"
+              effect="plain"
+            >
+              SSIM熔断
+            </el-tag>
+            <el-tag
+              v-else-if="asVisualRow(row).white_bg_route_mode === 'MANUAL_DESIGNER'"
+              type="warning"
+              size="small"
+              effect="plain"
+            >
+              人工精修
+            </el-tag>
+          </div>
         </template>
 
         <template #slotSkc="{ row }">
@@ -1065,6 +1232,269 @@ onMounted(() => {
         </div>
       </template>
     </el-drawer>
+
+    <!-- DEV-030 设计师人工精修队列抽屉 (GET /v1/visual/white-bg/manual-queue) -->
+    <el-drawer
+      v-model="manualQueueVisible"
+      title="设计师人工精修队列（20% 非常规工艺 + SSIM 熔断转人工 · REQ-022）"
+      size="860px"
+      data-testid="manual-designer-queue-drawer"
+    >
+      <div v-if="manualQueueData" class="mq-kpi-grid" data-testid="manual-queue-kpis">
+        <div class="mq-kpi-card">
+          <span class="mq-kpi-label">人工精修队列总数</span>
+          <strong class="mq-kpi-val">{{ manualQueueData.manual_designer_count }}</strong>
+        </div>
+        <div class="mq-kpi-card mq-kpi-card--warn">
+          <span class="mq-kpi-label">非常规工艺款 (20%)</span>
+          <strong class="mq-kpi-val">{{ manualQueueData.non_regular_craft_count }}</strong>
+        </div>
+        <div class="mq-kpi-card mq-kpi-card--danger">
+          <span class="mq-kpi-label">SSIM 熔断转人工</span>
+          <strong class="mq-kpi-val">{{ manualQueueData.ssim_circuit_broken_count }}</strong>
+        </div>
+        <div class="mq-kpi-card mq-kpi-card--ok">
+          <span class="mq-kpi-label">常规款 AI 通道 (80%)</span>
+          <strong class="mq-kpi-val">{{ manualQueueData.ai_batch_count }}</strong>
+        </div>
+      </div>
+
+      <div class="mq-filter-row">
+        <el-input
+          v-model="manualQueueFilters.keyword"
+          size="small"
+          clearable
+          placeholder="按 SPU 货号/款名筛选"
+          style="width: 190px"
+          data-testid="manual-queue-keyword-input"
+          @keyup.enter="handleSearchManualQueue"
+        />
+        <el-select
+          v-model="manualQueueFilters.craft_tag"
+          size="small"
+          clearable
+          placeholder="全部工艺分类"
+          style="width: 175px"
+          data-testid="manual-queue-craft-filter"
+          @change="handleSearchManualQueue"
+        >
+          <el-option label="镂空蕾丝 (HOLLOW_LACE)" value="HOLLOW_LACE" />
+          <el-option label="透明薄纱 (SHEER_MESH)" value="SHEER_MESH" />
+          <el-option label="强反光珠片 (SEQUIN_REFLECT)" value="SEQUIN_REFLECT" />
+          <el-option label="复杂毛领/皮草 (FUR_COMPLEX)" value="FUR_COMPLEX" />
+          <el-option label="常规款熔断 (REGULAR)" value="REGULAR" />
+        </el-select>
+        <el-checkbox
+          v-model="manualQueueFilters.only_circuit_broken"
+          size="small"
+          data-testid="manual-queue-ssim-only-switch"
+          @change="handleSearchManualQueue"
+        >
+          仅看 SSIM 熔断
+        </el-checkbox>
+        <el-button
+          size="small"
+          plain
+          :icon="Refresh"
+          :loading="manualQueueLoading"
+          data-testid="manual-queue-refresh-btn"
+          @click="fetchManualDesignerQueue"
+        >
+          刷新队列
+        </el-button>
+      </div>
+
+      <el-alert
+        v-if="manualQueueError"
+        :title="manualQueueError"
+        type="error"
+        show-icon
+        style="margin-bottom: 10px"
+      />
+
+      <SmartBizTable
+        :data="manualQueueTableRows"
+        :columns="manualQueueColumns"
+        :loading="manualQueueLoading"
+        row-key="package_id"
+        data-testid="manual-designer-queue-table"
+      >
+        <template #mqSpuCol="{ row }">
+          <div class="spu-cell">
+            <strong>{{ asManualQueueRow(row).spu_code }}</strong>
+            <span class="spu-name">{{ asManualQueueRow(row).spu_name || '标准款号' }}</span>
+          </div>
+        </template>
+
+        <template #mqCraftCol="{ row }">
+          <el-tag
+            :type="isNonRegularCraftTag(asManualQueueRow(row).craft_complexity_tag) ? 'warning' : 'info'"
+            size="small"
+            effect="plain"
+          >
+            {{ formatCraftTagLabel(asManualQueueRow(row).craft_complexity_tag) }}
+          </el-tag>
+        </template>
+
+        <template #mqReasonCol="{ row }">
+          <div class="mq-reason-cell">
+            <div class="mq-reason-tags">
+              <el-tag
+                v-if="asManualQueueRow(row).ssim_circuit_broken"
+                type="danger"
+                effect="dark"
+                size="small"
+              >
+                SSIM 熔断
+              </el-tag>
+              <el-tag
+                v-if="asManualQueueRow(row).degraded_to_manual"
+                type="warning"
+                effect="plain"
+                size="small"
+              >
+                10s 超时降级
+              </el-tag>
+            </div>
+            <span class="mq-reason-text">
+              {{ asManualQueueRow(row).routing_reason || '非标准工艺或质量保护转人工精修' }}
+            </span>
+          </div>
+        </template>
+
+        <template #mqMetricCol="{ row }">
+          <div class="mq-metric-cell">
+            <span>ΔE: {{ asManualQueueRow(row).measured_delta_e ?? '—' }}</span>
+            <span>SSIM: {{ asManualQueueRow(row).texture_ssim_score ?? '—' }}</span>
+          </div>
+        </template>
+
+        <template #mqActionsCol="{ row }">
+          <el-button
+            type="primary"
+            link
+            size="small"
+            :data-testid="`inspect-manual-queue-btn-${asManualQueueRow(row).spu_code}`"
+            @click="handleInspectManualQueueSpu(asManualQueueRow(row).spu_code)"
+          >
+            立即检视审核
+          </el-button>
+        </template>
+      </SmartBizTable>
+
+      <div
+        v-if="manualQueueData && manualQueueData.total > manualQueueFilters.page_size"
+        class="pager-bar"
+      >
+        <el-pagination
+          v-model:current-page="manualQueueFilters.page"
+          v-model:page-size="manualQueueFilters.page_size"
+          :total="manualQueueData.total"
+          :page-sizes="[20, 50]"
+          layout="total, prev, pager, next"
+          @change="fetchManualDesignerQueue"
+        />
+      </div>
+    </el-drawer>
+
+    <!-- DEV-030 批量白底图生成抽屉 (POST /v1/visual/white-bg/batch-run) -->
+    <el-drawer
+      v-model="batchWhiteBgVisible"
+      title="批量生成锁纹理白底图与四平台裁切 (API-018)"
+      size="560px"
+      data-testid="batch-white-bg-drawer"
+    >
+      <el-alert
+        v-if="batchWhiteBgError"
+        :title="batchWhiteBgError"
+        type="error"
+        show-icon
+        style="margin-bottom: 12px"
+      />
+      <el-form label-position="top" size="small">
+        <el-form-item label="选择当前页待处理货号（80% 常规款走 AI 锁纹理，20% 非常规款自动分流人工队列）">
+          <el-checkbox-group v-model="batchWhiteBgForm.selected_spus">
+            <div class="batch-spu-list">
+              <el-checkbox
+                v-for="item in packages"
+                :key="item.spu_code"
+                :value="item.spu_code"
+              >
+                {{ item.spu_code }} · {{ item.spu_name }}
+              </el-checkbox>
+            </div>
+          </el-checkbox-group>
+        </el-form-item>
+        <el-form-item label="追加 SPU 货号（可选，逗号或换行分隔）">
+          <el-input
+            v-model="batchWhiteBgForm.extra_spus_text"
+            type="textarea"
+            :rows="2"
+            placeholder="例如 SPU-2026AW-088, SPU-2026AW-099"
+          />
+        </el-form-item>
+        <div class="form-row-2">
+          <el-form-item label="全局线性曝光补偿 EV（可选，-1.50 ~ 1.50）">
+            <el-input v-model="batchWhiteBgForm.exposure_ev" placeholder="留空则沿用光影基准" />
+          </el-form-item>
+          <el-form-item label="执行模式">
+            <el-switch
+              v-model="batchWhiteBgForm.async_mode"
+              active-text="Celery 异步队列"
+              inactive-text="同步即时返回"
+              data-testid="batch-white-bg-async-switch"
+            />
+          </el-form-item>
+        </div>
+      </el-form>
+
+      <div
+        v-if="batchWhiteBgResult"
+        class="batch-result-box"
+        data-testid="batch-white-bg-result-summary"
+      >
+        <div class="batch-result-tags">
+          <el-tag type="success" size="small">AI 完成 {{ batchWhiteBgResult.ai_completed_count }}</el-tag>
+          <el-tag type="warning" size="small">
+            转人工 {{ batchWhiteBgResult.routed_manual_count + batchWhiteBgResult.degraded_manual_count }}
+          </el-tag>
+          <el-tag v-if="batchWhiteBgResult.queued_async_count > 0" type="primary" size="small">
+            异步入队 {{ batchWhiteBgResult.queued_async_count }}
+          </el-tag>
+          <el-tag v-if="batchWhiteBgResult.blocked_count > 0" type="danger" size="small">
+            拦截 {{ batchWhiteBgResult.blocked_count }}
+          </el-tag>
+        </div>
+        <div
+          v-for="item in batchWhiteBgResult.results"
+          :key="item.spu_code"
+          class="batch-result-row"
+        >
+          <strong>{{ item.spu_code }}</strong>
+          <span v-if="!item.ok" class="batch-err-text">
+            [{{ item.error_code ?? 'ERR' }}] {{ item.error_msg }}
+          </span>
+          <span v-else>
+            {{ item.pipeline_status }} · {{ item.white_bg_route_mode }}
+            <template v-if="item.routing_reason"> · {{ item.routing_reason }}</template>
+          </span>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="drawer-footer">
+          <el-button @click="batchWhiteBgVisible = false">关闭</el-button>
+          <el-button
+            type="primary"
+            :loading="batchWhiteBgRunning"
+            data-testid="submit-batch-white-bg-btn"
+            @click="handleSubmitBatchWhiteBg"
+          >
+            执行批量锁纹理白底图
+          </el-button>
+        </div>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -1434,5 +1864,122 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+.whitebg-slot-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.mq-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.mq-kpi-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mq-kpi-card--warn {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+
+.mq-kpi-card--danger {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+
+.mq-kpi-card--ok {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.mq-kpi-label {
+  font-size: 11px;
+  color: #475569;
+}
+
+.mq-kpi-val {
+  font-size: 20px;
+  color: #0f172a;
+}
+
+.mq-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.mq-reason-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mq-reason-tags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.mq-reason-text {
+  font-size: 12px;
+  color: #334155;
+}
+
+.mq-metric-cell {
+  display: flex;
+  flex-direction: column;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #334155;
+}
+
+.batch-spu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.batch-result-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.batch-result-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.batch-result-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: #334155;
+}
+
+.batch-err-text {
+  color: #b91c1c;
 }
 </style>

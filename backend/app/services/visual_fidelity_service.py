@@ -17,8 +17,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
+from collections.abc import Callable
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Literal, cast
 
 from fastapi import status
@@ -29,6 +30,12 @@ from app.ai_engine.color_fidelity_engine import (
     MANUAL_COLOR_AUDIT_CHECKLIST,
     MeasureCallable,
     measure_color_fidelity_with_timeout,
+)
+from app.ai_engine.white_bg_pipeline import (
+    MANUAL_WHITE_BG_CHECKLIST,
+    STANDARD_CROP_SPEC_BY_KEY,
+    PipelineCallable,
+    run_white_bg_pipeline_with_timeout,
 )
 from app.core.audit import serialize_audit_snapshot, write_audit_log
 from app.core.exceptions import BizError, ErrorCode
@@ -42,10 +49,21 @@ from app.rules.alert_engine import AlertEngine
 from app.rules.rule_loader import RuleLoader
 from app.schemas.common import to_shanghai_iso
 from app.schemas.visual_listing import (
+    ManualDesignerQueueItem,
+    ManualDesignerQueueResponse,
     VisualColorAuditRequest,
     VisualColorAuditResponse,
+    WhiteBgBatchItemResult,
+    WhiteBgBatchRunRequest,
+    WhiteBgBatchRunResponse,
+    WhiteBgCropItem,
     WhiteBgPipelineRequest,
     WhiteBgPipelineResponse,
+)
+from app.services.visual_package_service import (
+    _load_required_skc_maps,
+    evaluate_five_slot_package,
+    resolve_chk032_thresholds,
 )
 
 _TWO_DP = Decimal("0.01")
@@ -53,8 +71,82 @@ _FOUR_DP = Decimal("0.0001")
 _DEFAULT_MAX_DELTA_E = Decimal("2.50")
 _DEFAULT_MIN_SSIM = Decimal("0.9800")
 _MAX_RAW_FILE_BYTES = 25 * 1024 * 1024
-_IRREGULAR_CRAFT_TAGS: frozenset[str] = frozenset({"HOLLOW_LACE", "SHEER", "SEQUIN", "FUR"})
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_CRAFT_TO_DB_MAP: dict[str, str] = {
+    "REGULAR": "REGULAR",
+    "HOLLOW_LACE": "HOLLOW_LACE",
+    "SHEER": "SHEER_MESH",
+    "SHEER_MESH": "SHEER_MESH",
+    "SEQUIN": "SEQUIN_REFLECT",
+    "SEQUIN_REFLECT": "SEQUIN_REFLECT",
+    "FUR": "FUR_COMPLEX",
+    "FUR_COMPLEX": "FUR_COMPLEX",
+}
+_CRAFT_LABEL_ZH: dict[str, str] = {
+    "REGULAR": "常规工艺款",
+    "HOLLOW_LACE": "镂空蕾丝",
+    "SHEER_MESH": "透明薄纱",
+    "SEQUIN_REFLECT": "强反光亮片/珠片",
+    "FUR_COMPLEX": "复杂毛领/皮草",
+}
+
+AsyncWhiteBgDispatcher = Callable[[dict[str, Any]], str]
+
+
+def _normalize_craft_tag_to_db(tag: str) -> str:
+    return _CRAFT_TO_DB_MAP.get(tag.strip().upper(), tag.strip().upper())
+
+
+def _resolve_craft_routing(
+    spu: ProdSpuMaster,
+    req_craft_tags: list[str],
+) -> tuple[bool, str, str]:
+    """Dual-source craft routing (Step 1): inspects BOTH prod_spu_master & request craft_tags."""
+    spu_tag = _normalize_craft_tag_to_db(spu.craft_complexity_tag or "REGULAR")
+    if spu_tag != "REGULAR":
+        zh = _CRAFT_LABEL_ZH.get(spu_tag, spu_tag)
+        return (
+            True,
+            spu_tag,
+            f"商品主数据工艺标签为非常规款[{zh}]，依据 REQ-022 严禁自动抠图并100%分流至人工设计师精修队列",
+        )
+    for raw_tag in req_craft_tags:
+        norm = _normalize_craft_tag_to_db(raw_tag)
+        if norm != "REGULAR":
+            zh = _CRAFT_LABEL_ZH.get(norm, norm)
+            return (
+                True,
+                norm,
+                f"提交工艺标签命中非常规款[{zh}]，依据 REQ-022 严禁自动抠图并100%分流至人工设计师精修队列",
+            )
+    return (False, "REGULAR", "常规工艺款，进入 4 步锁纹理零重绘 AI 白底图流水线")
+
+
+def _default_dispatch_white_bg_celery_task(task_kwargs: dict[str, Any]) -> str:
+    from app.tasks.visual_tasks import run_white_bg_pipeline_task
+
+    async_res = run_white_bg_pipeline_task.apply_async(
+        kwargs=task_kwargs,
+        queue="queue_ai_patrol",
+        routing_key="queue_ai_patrol",
+    )
+    return str(async_res.id)
+
+
+def _preview_path_for_crop(spu_code: str, crop_key: str) -> str:
+    return f"/api/v1/visual/packages/{spu_code}/white-bg-preview/{crop_key}"
+
+
+def _parse_exposure_ev(req_ev: Decimal | None, bench: dict[str, Any]) -> Decimal:
+    if req_ev is not None:
+        return req_ev.quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+    raw_bench_ev = bench.get("exposure_ev")
+    if raw_bench_ev is not None:
+        try:
+            return Decimal(str(raw_bench_ev)).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            return Decimal("0.00")
+    return Decimal("0.00")
 
 
 def _to_shanghai(dt: datetime | None) -> datetime:
@@ -296,6 +388,7 @@ async def archive_raw_photo_bytes(
     )
     await session.commit()
 
+    max_de, min_ssim = await _load_chk032_thresholds(session, updated)
     route_api: Literal["AI_BATCH", "MANUAL_QUEUE", "PENDING"] = (
         "MANUAL_QUEUE"
         if updated.white_bg_route_mode == "MANUAL_DESIGNER"
@@ -303,17 +396,21 @@ async def archive_raw_photo_bytes(
     )
     return WhiteBgPipelineResponse(
         action="ARCHIVE_RAW",
+        pipeline_status="ARCHIVED",
         package_id=updated.id,
         spu_code=spu.spu_code,
         raw_version=updated.package_version,
         raw_sha256=updated.raw_sha256_hash,
         raw_vault_url=latest_url,
         raw_archive_urls_json=existing_entries,
+        craft_complexity_tag=spu.craft_complexity_tag,
         route_mode=route_api,
         white_bg_route_mode=cast(Literal["PENDING", "AI_BATCH", "MANUAL_DESIGNER"], updated.white_bg_route_mode),
         output_white_bg_urls=dict(updated.white_bg_urls_json or {}),
         color_delta_e=f"{updated.measured_delta_e:.2f}" if updated.measured_delta_e is not None else None,
         texture_ssim=f"{updated.texture_ssim_score:.4f}" if updated.texture_ssim_score is not None else None,
+        max_delta_e=str(max_de),
+        min_texture_ssim=str(min_ssim),
         version=updated.version,
         audit_log_id=audit_row.id,
         operated_at=current_iso,
@@ -328,9 +425,11 @@ async def execute_white_bg_pipeline(
     client_ip: str = "",
     storage: StorageManager | None = None,
     measure_callable: MeasureCallable | None = None,
+    pipeline_callable: PipelineCallable | None = None,
+    async_dispatcher: AsyncWhiteBgDispatcher | None = None,
     now: datetime | None = None,
 ) -> WhiteBgPipelineResponse:
-    """API-018: ARCHIVE_RAW (JSON base64) or RUN_WHITE_BG (42213 gate + craft routing)."""
+    """API-018: ARCHIVE_RAW (SHA-256 WORM) or RUN_WHITE_BG (4-step locked-texture pipeline)."""
     current = _to_shanghai(now)
     current_iso = to_shanghai_iso(current)
 
@@ -352,7 +451,19 @@ async def execute_white_bg_pipeline(
             now=current,
         )
 
-    # RUN_WHITE_BG: Hard 42213 prerequisite gate
+    # Validate explicit crop_keys before any DB writes
+    requested_crop_keys: tuple[str, ...] | None = None
+    if req.crop_keys:
+        invalid_keys = [k for k in req.crop_keys if k not in STANDARD_CROP_SPEC_BY_KEY]
+        if invalid_keys:
+            raise BizError(
+                ErrorCode.INVALID_PARAM_OR_ENUM,
+                f"不支持的白底图尺寸规格: {', '.join(invalid_keys)}",
+                data={"allowed_crop_keys": list(STANDARD_CROP_SPEC_BY_KEY.keys())},
+            )
+        requested_crop_keys = tuple(req.crop_keys)
+
+    # Step 1a: Hard 42213 raw-archive prerequisite gate
     spu, pkg = await _load_or_create_current_pkg(
         session,
         req.spu_code,
@@ -369,30 +480,184 @@ async def execute_white_bg_pipeline(
     assert_version_match(pkg, ver_to_check, entity_type="vis_asset_package", entity_id=spu.spu_code)
     before_snap = serialize_audit_snapshot(pkg)
 
-    is_irregular = bool(set(req.craft_tags) & _IRREGULAR_CRAFT_TAGS)
-    db_route_mode: Literal["AI_BATCH", "MANUAL_DESIGNER"] = (
-        "MANUAL_DESIGNER" if is_irregular else "AI_BATCH"
-    )
-    api_route_mode: Literal["AI_BATCH", "MANUAL_QUEUE"] = (
-        "MANUAL_QUEUE" if is_irregular else "AI_BATCH"
-    )
+    max_de, min_ssim = await _load_chk032_thresholds(session, pkg)
+    raw_entries = [
+        dict(x) if isinstance(x, dict) else {"url": str(x)}
+        for x in (pkg.raw_archive_urls_json or [])
+    ]
+    latest_raw_url = str(raw_entries[-1].get("url")) if raw_entries else None
+    bench = dict(pkg.lighting_benchmark_json or {})
 
-    measured_de = pkg.measured_delta_e
-    measured_ssim = pkg.texture_ssim_score
-    degraded = False
-    wb_urls = dict(pkg.white_bg_urls_json or {})
+    # Step 1b: Dual-source craft complexity routing (20% non-regular -> 100% MANUAL_DESIGNER)
+    is_irregular, effective_craft_tag, routing_reason = _resolve_craft_routing(
+        spu, list(req.craft_tags)
+    )
+    if is_irregular:
+        bench["white_bg_pipeline_meta"] = {
+            "pipeline_status": "ROUTED_MANUAL",
+            "craft_complexity_tag": effective_craft_tag,
+            "routing_reason": routing_reason,
+            "ssim_circuit_broken": False,
+            "degraded_to_manual": False,
+            "bg_pure_white_ok": False,
+            "bg_corner_rgb": None,
+            "updated_at": current_iso,
+        }
+        updated = await update_with_version(
+            session,
+            VisAssetPackage,
+            entity_id=pkg.id,
+            expected_version=ver_to_check,
+            values={
+                "white_bg_route_mode": "MANUAL_DESIGNER",
+                "lighting_benchmark_json": bench,
+            },
+            updated_by=user_ctx.user_id,
+        )
+        assert updated is not None
+        audit_row = await write_audit_log(
+            session,
+            module_code="M03_VISUAL_FIDELITY",
+            action_code="WHITE_BG_ROUTED_MANUAL",
+            entity_type="vis_asset_package",
+            entity_id=spu.spu_code,
+            before_snapshot=before_snap,
+            after_snapshot={
+                "white_bg_route_mode": "MANUAL_DESIGNER",
+                "craft_complexity_tag": effective_craft_tag,
+                "routing_reason": routing_reason,
+                "craft_tags": list(req.craft_tags),
+            },
+            user_ctx=user_ctx,
+            client_ip=client_ip,
+            flush=True,
+        )
+        await session.commit()
+        return WhiteBgPipelineResponse(
+            action="RUN_WHITE_BG",
+            pipeline_status="ROUTED_MANUAL",
+            package_id=updated.id,
+            spu_code=spu.spu_code,
+            raw_version=updated.package_version,
+            raw_sha256=updated.raw_sha256_hash,
+            raw_vault_url=latest_raw_url,
+            raw_archive_urls_json=raw_entries,
+            craft_complexity_tag=effective_craft_tag,
+            route_mode="MANUAL_QUEUE",
+            white_bg_route_mode="MANUAL_DESIGNER",
+            routing_reason=routing_reason,
+            output_white_bg_urls=dict(updated.white_bg_urls_json or {}),
+            color_delta_e=(
+                f"{updated.measured_delta_e:.2f}" if updated.measured_delta_e is not None else None
+            ),
+            texture_ssim=(
+                f"{updated.texture_ssim_score:.4f}"
+                if updated.texture_ssim_score is not None
+                else None
+            ),
+            max_delta_e=str(max_de),
+            min_texture_ssim=str(min_ssim),
+            ssim_circuit_broken=False,
+            degraded_to_manual=False,
+            manual_checklist=list(MANUAL_WHITE_BG_CHECKLIST),
+            version=updated.version,
+            audit_log_id=audit_row.id,
+            operated_at=current_iso,
+        )
+
+    # Async dispatch mode for regular craft (Celery queue_ai_patrol)
+    if req.async_mode and not req.candidate_white_bg_base64:
+        dispatcher = async_dispatcher or _default_dispatch_white_bg_celery_task
+        task_kwargs: dict[str, Any] = {
+            "spu_code": spu.spu_code,
+            "actor_user_id": user_ctx.user_id,
+            "craft_tags": list(req.craft_tags),
+            "exposure_ev": str(req.exposure_ev) if req.exposure_ev is not None else None,
+            "crop_keys": list(requested_crop_keys) if requested_crop_keys else None,
+            "version": None,
+        }
+        task_id = dispatcher(task_kwargs)
+        queued_reason = "已投递至 Celery 异步视觉队列 queue_ai_patrol 执行 4 步锁纹理白底图流水线"
+        bench["white_bg_pipeline_meta"] = {
+            "pipeline_status": "QUEUED_ASYNC",
+            "craft_complexity_tag": effective_craft_tag,
+            "routing_reason": queued_reason,
+            "async_task_id": task_id,
+            "ssim_circuit_broken": False,
+            "degraded_to_manual": False,
+            "updated_at": current_iso,
+        }
+        updated = await update_with_version(
+            session,
+            VisAssetPackage,
+            entity_id=pkg.id,
+            expected_version=ver_to_check,
+            values={
+                "white_bg_route_mode": "AI_BATCH",
+                "lighting_benchmark_json": bench,
+            },
+            updated_by=user_ctx.user_id,
+        )
+        assert updated is not None
+        audit_row = await write_audit_log(
+            session,
+            module_code="M03_VISUAL_FIDELITY",
+            action_code="WHITE_BG_PIPELINE_QUEUED",
+            entity_type="vis_asset_package",
+            entity_id=spu.spu_code,
+            before_snapshot=before_snap,
+            after_snapshot={
+                "white_bg_route_mode": "AI_BATCH",
+                "async_task_id": task_id,
+            },
+            user_ctx=user_ctx,
+            client_ip=client_ip,
+            flush=True,
+        )
+        await session.commit()
+        return WhiteBgPipelineResponse(
+            action="RUN_WHITE_BG",
+            pipeline_status="QUEUED_ASYNC",
+            package_id=updated.id,
+            spu_code=spu.spu_code,
+            raw_version=updated.package_version,
+            raw_sha256=updated.raw_sha256_hash,
+            raw_vault_url=latest_raw_url,
+            raw_archive_urls_json=raw_entries,
+            craft_complexity_tag=effective_craft_tag,
+            route_mode="AI_BATCH",
+            white_bg_route_mode="AI_BATCH",
+            routing_reason=queued_reason,
+            output_white_bg_urls=dict(updated.white_bg_urls_json or {}),
+            max_delta_e=str(max_de),
+            min_texture_ssim=str(min_ssim),
+            async_task_id=task_id,
+            version=updated.version,
+            audit_log_id=audit_row.id,
+            operated_at=current_iso,
+        )
 
     mgr = storage if storage is not None else get_storage()
-    raw_entries = [dict(x) if isinstance(x, dict) else {"url": str(x)} for x in (pkg.raw_archive_urls_json or [])]
-    latest_raw_url = str(raw_entries[-1].get("url")) if raw_entries else None
+    wb_urls = dict(pkg.white_bg_urls_json or {})
+    raw_key = _extract_s3_key(raw_entries[-1], mgr._settings.S3_BUCKET_RAW_VAULT) if raw_entries else None
 
-    if req.candidate_white_bg_base64 and not is_irregular:
+    # Compat path: manual candidate white-bg base64 submitted directly on API-018
+    if req.candidate_white_bg_base64:
         cand_bytes = _decode_base64_image(req.candidate_white_bg_base64)
-        cand_key = f"white_bg/{spu.spu_code}/v{pkg.package_version}_{hashlib.sha256(cand_bytes).hexdigest()[:12]}.png"
-        up_wb = await mgr.put_biz_asset(cand_key, cand_bytes, content_type="image/png")
-        wb_urls["800x800"] = {"url": f"s3://{up_wb['bucket']}/{cand_key}", "bg_white_ok": True}
+        cand_key = (
+            f"white-bg/{spu.spu_code}/v{pkg.package_version}_"
+            f"{hashlib.sha256(cand_bytes).hexdigest()[:12]}_candidate.png"
+        )
+        measured_de = pkg.measured_delta_e
+        measured_ssim = pkg.texture_ssim_score
+        degraded = False
+        ssim_broken = False
+        route_db: Literal["AI_BATCH", "MANUAL_DESIGNER"] = "AI_BATCH"
+        route_api_val: Literal["AI_BATCH", "MANUAL_QUEUE"] = "AI_BATCH"
+        p_status: Literal["COMPLETED", "DEGRADED_MANUAL"] = "COMPLETED"
+        reason_text = "常规款手动候选白底图已完成量化复核并入库 biz-assets"
+        checklist: list[str] = []
 
-        raw_key = _extract_s3_key(raw_entries[-1], mgr._settings.S3_BUCKET_RAW_VAULT) if raw_entries else None
         if raw_key:
             raw_bytes = await mgr.get_raw_vault_object(raw_key)
             m = await measure_color_fidelity_with_timeout(
@@ -403,6 +668,387 @@ async def execute_white_bg_pipeline(
             measured_de = m.measured_delta_e
             measured_ssim = m.texture_ssim_score
             degraded = m.degraded_to_manual
+            if degraded:
+                route_db = "MANUAL_DESIGNER"
+                route_api_val = "MANUAL_QUEUE"
+                p_status = "DEGRADED_MANUAL"
+                reason_text = m.degraded_reason
+                checklist = list(m.manual_checklist)
+            elif measured_ssim is not None and measured_ssim < min_ssim:
+                ssim_broken = True
+                degraded = True
+                route_db = "MANUAL_DESIGNER"
+                route_api_val = "MANUAL_QUEUE"
+                p_status = "DEGRADED_MANUAL"
+                reason_text = (
+                    f"高频面料纹理 SSIM={measured_ssim:.4f} 低于门禁阈值 {min_ssim}，"
+                    "已自动中止输出并熔断转入人工设计师精修队列"
+                )
+                checklist = list(MANUAL_WHITE_BG_CHECKLIST)
+
+        if not degraded:
+            up_wb = await mgr.put_biz_asset(cand_key, cand_bytes, content_type="image/png")
+            wb_urls["aligned_master"] = {
+                "url": f"s3://{up_wb['bucket']}/{cand_key}",
+                "key": cand_key,
+                "bg_white_ok": True,
+                "is_aligned_master": True,
+            }
+
+        bench["white_bg_pipeline_meta"] = {
+            "pipeline_status": p_status,
+            "craft_complexity_tag": effective_craft_tag,
+            "routing_reason": reason_text,
+            "ssim_circuit_broken": ssim_broken,
+            "degraded_to_manual": degraded,
+            "bg_pure_white_ok": not degraded,
+            "bg_corner_rgb": [255, 255, 255] if not degraded else None,
+            "updated_at": current_iso,
+        }
+        updated = await update_with_version(
+            session,
+            VisAssetPackage,
+            entity_id=pkg.id,
+            expected_version=ver_to_check,
+            values={
+                "white_bg_route_mode": route_db,
+                "white_bg_urls_json": wb_urls,
+                "measured_delta_e": measured_de,
+                "texture_ssim_score": measured_ssim,
+                "lighting_benchmark_json": bench,
+            },
+            updated_by=user_ctx.user_id,
+        )
+        assert updated is not None
+        audit_row = await write_audit_log(
+            session,
+            module_code="M03_VISUAL_FIDELITY",
+            action_code="WHITE_BG_SSIM_CIRCUIT_BROKEN" if ssim_broken else "WHITE_BG_PIPELINE_ROUTED",
+            entity_type="vis_asset_package",
+            entity_id=spu.spu_code,
+            before_snapshot=before_snap,
+            after_snapshot={
+                "white_bg_route_mode": route_db,
+                "ssim_circuit_broken": ssim_broken,
+                "measured_delta_e": str(measured_de) if measured_de is not None else None,
+                "texture_ssim_score": str(measured_ssim) if measured_ssim is not None else None,
+            },
+            user_ctx=user_ctx,
+            client_ip=client_ip,
+            flush=True,
+        )
+        await session.commit()
+        return WhiteBgPipelineResponse(
+            action="RUN_WHITE_BG",
+            pipeline_status=p_status,
+            package_id=updated.id,
+            spu_code=spu.spu_code,
+            raw_version=updated.package_version,
+            raw_sha256=updated.raw_sha256_hash,
+            raw_vault_url=latest_raw_url,
+            raw_archive_urls_json=raw_entries,
+            craft_complexity_tag=effective_craft_tag,
+            route_mode=route_api_val,
+            white_bg_route_mode=route_db,
+            routing_reason=reason_text,
+            output_white_bg_urls=wb_urls,
+            aligned_master_preview_path=(
+                _preview_path_for_crop(spu.spu_code, "aligned_master") if not degraded else None
+            ),
+            bg_corner_rgb=[255, 255, 255] if not degraded else None,
+            bg_pure_white_ok=not degraded,
+            color_delta_e=(
+                f"{updated.measured_delta_e:.2f}" if updated.measured_delta_e is not None else None
+            ),
+            texture_ssim=(
+                f"{updated.texture_ssim_score:.4f}"
+                if updated.texture_ssim_score is not None
+                else None
+            ),
+            max_delta_e=str(max_de),
+            min_texture_ssim=str(min_ssim),
+            delta_e_exceeded=(measured_de is not None and measured_de > max_de),
+            ssim_circuit_broken=ssim_broken,
+            degraded_to_manual=degraded,
+            manual_checklist=checklist,
+            version=updated.version,
+            audit_log_id=audit_row.id,
+            operated_at=current_iso,
+        )
+
+    # =====================================================================
+    # Step 2~4: Deterministic Locked-Texture Zero-Repaint AI White-BG Pipeline
+    # =====================================================================
+    if not raw_key:
+        raise BizError(
+            ErrorCode.RAW_PHOTO_REQUIRED_BEFORE_WHITE_BG,
+            f"货号 {spu.spu_code} 原图归档索引缺失，无法从 raw-vault 读取实拍原图",
+        )
+    raw_bytes = await mgr.get_raw_vault_object(raw_key)
+    eff_exposure_ev = _parse_exposure_ev(req.exposure_ev, bench)
+
+    pipe_out = await run_white_bg_pipeline_with_timeout(
+        raw_bytes,
+        exposure_ev=eff_exposure_ev,
+        crop_keys=requested_crop_keys,
+        measure_callable=measure_callable,
+        pipeline_callable=pipeline_callable,
+    )
+
+    # Case A: Timeout / corrupt decode / low edge confidence -> graceful degradation to MANUAL_DESIGNER
+    if pipe_out.degraded_to_manual or pipe_out.aligned_master_bytes is None:
+        degraded_reason = (
+            pipe_out.degraded_reason
+            or "AI白底图流水线异常降级，已自动转入人工设计师精修队列"
+        )
+        bench["white_bg_pipeline_meta"] = {
+            "pipeline_status": "DEGRADED_MANUAL",
+            "craft_complexity_tag": effective_craft_tag,
+            "routing_reason": degraded_reason,
+            "ssim_circuit_broken": False,
+            "degraded_to_manual": True,
+            "bg_pure_white_ok": False,
+            "bg_corner_rgb": None,
+            "updated_at": current_iso,
+        }
+        updated = await update_with_version(
+            session,
+            VisAssetPackage,
+            entity_id=pkg.id,
+            expected_version=ver_to_check,
+            values={
+                "white_bg_route_mode": "MANUAL_DESIGNER",
+                "lighting_benchmark_json": bench,
+            },
+            updated_by=user_ctx.user_id,
+        )
+        assert updated is not None
+        audit_row = await write_audit_log(
+            session,
+            module_code="M03_VISUAL_FIDELITY",
+            action_code="WHITE_BG_PIPELINE_DEGRADED",
+            entity_type="vis_asset_package",
+            entity_id=spu.spu_code,
+            before_snapshot=before_snap,
+            after_snapshot={
+                "white_bg_route_mode": "MANUAL_DESIGNER",
+                "degraded_to_manual": True,
+                "routing_reason": degraded_reason,
+            },
+            user_ctx=user_ctx,
+            client_ip=client_ip,
+            flush=True,
+        )
+        await session.commit()
+        return WhiteBgPipelineResponse(
+            action="RUN_WHITE_BG",
+            pipeline_status="DEGRADED_MANUAL",
+            package_id=updated.id,
+            spu_code=spu.spu_code,
+            raw_version=updated.package_version,
+            raw_sha256=updated.raw_sha256_hash,
+            raw_vault_url=latest_raw_url,
+            raw_archive_urls_json=raw_entries,
+            craft_complexity_tag=effective_craft_tag,
+            route_mode="MANUAL_QUEUE",
+            white_bg_route_mode="MANUAL_DESIGNER",
+            routing_reason=degraded_reason,
+            output_white_bg_urls=wb_urls,
+            color_delta_e=(
+                f"{updated.measured_delta_e:.2f}" if updated.measured_delta_e is not None else None
+            ),
+            texture_ssim=(
+                f"{updated.texture_ssim_score:.4f}"
+                if updated.texture_ssim_score is not None
+                else None
+            ),
+            max_delta_e=str(max_de),
+            min_texture_ssim=str(min_ssim),
+            ssim_circuit_broken=False,
+            degraded_to_manual=True,
+            manual_checklist=list(pipe_out.manual_checklist or MANUAL_WHITE_BG_CHECKLIST),
+            version=updated.version,
+            audit_log_id=audit_row.id,
+            operated_at=current_iso,
+        )
+
+    # Case B: Dual Quantitative Gate — SSIM < min_texture_ssim -> ABORT & circuit-break to MANUAL_DESIGNER
+    measured_de = pipe_out.measured_delta_e
+    measured_ssim = pipe_out.texture_ssim_score
+    de_exceeded = measured_de is not None and measured_de > max_de
+    ssim_broken = measured_ssim is not None and measured_ssim < min_ssim
+
+    if ssim_broken:
+        assert measured_ssim is not None
+        cb_reason = (
+            f"高频面料纹理 SSIM={measured_ssim:.4f} 低于门禁阈值 {min_ssim}（疑似纹理受损/边缘异常），"
+            "已自动中止 AI 成品输出并熔断转入人工设计师精修队列"
+        )
+        bench["white_bg_pipeline_meta"] = {
+            "pipeline_status": "DEGRADED_MANUAL",
+            "craft_complexity_tag": effective_craft_tag,
+            "routing_reason": cb_reason,
+            "ssim_circuit_broken": True,
+            "degraded_to_manual": True,
+            "bg_pure_white_ok": pipe_out.bg_pure_white_ok,
+            "bg_corner_rgb": list(pipe_out.bg_corner_rgb) if pipe_out.bg_corner_rgb else None,
+            "updated_at": current_iso,
+        }
+        updated = await update_with_version(
+            session,
+            VisAssetPackage,
+            entity_id=pkg.id,
+            expected_version=ver_to_check,
+            values={
+                "white_bg_route_mode": "MANUAL_DESIGNER",
+                "measured_delta_e": measured_de,
+                "texture_ssim_score": measured_ssim,
+                "lighting_benchmark_json": bench,
+            },
+            updated_by=user_ctx.user_id,
+        )
+        assert updated is not None
+        audit_row = await write_audit_log(
+            session,
+            module_code="M03_VISUAL_FIDELITY",
+            action_code="WHITE_BG_SSIM_CIRCUIT_BROKEN",
+            entity_type="vis_asset_package",
+            entity_id=spu.spu_code,
+            before_snapshot=before_snap,
+            after_snapshot={
+                "white_bg_route_mode": "MANUAL_DESIGNER",
+                "ssim_circuit_broken": True,
+                "measured_delta_e": str(measured_de) if measured_de is not None else None,
+                "texture_ssim_score": str(measured_ssim),
+                "min_texture_ssim": str(min_ssim),
+                "routing_reason": cb_reason,
+            },
+            user_ctx=user_ctx,
+            client_ip=client_ip,
+            flush=True,
+        )
+        await session.commit()
+        return WhiteBgPipelineResponse(
+            action="RUN_WHITE_BG",
+            pipeline_status="DEGRADED_MANUAL",
+            package_id=updated.id,
+            spu_code=spu.spu_code,
+            raw_version=updated.package_version,
+            raw_sha256=updated.raw_sha256_hash,
+            raw_vault_url=latest_raw_url,
+            raw_archive_urls_json=raw_entries,
+            craft_complexity_tag=effective_craft_tag,
+            route_mode="MANUAL_QUEUE",
+            white_bg_route_mode="MANUAL_DESIGNER",
+            routing_reason=cb_reason,
+            output_white_bg_urls=wb_urls,
+            bg_corner_rgb=list(pipe_out.bg_corner_rgb) if pipe_out.bg_corner_rgb else None,
+            bg_pure_white_ok=pipe_out.bg_pure_white_ok,
+            color_delta_e=f"{measured_de:.2f}" if measured_de is not None else None,
+            texture_ssim=f"{measured_ssim:.4f}",
+            max_delta_e=str(max_de),
+            min_texture_ssim=str(min_ssim),
+            delta_e_exceeded=de_exceeded,
+            ssim_circuit_broken=True,
+            degraded_to_manual=True,
+            manual_checklist=list(MANUAL_WHITE_BG_CHECKLIST),
+            version=updated.version,
+            audit_log_id=audit_row.id,
+            operated_at=current_iso,
+        )
+
+    # Case C: Gate Passed -> Upload aligned_master + multi-platform crops to MinIO `biz-assets`
+    sha_prefix = (pkg.raw_sha256_hash or "")[:12]
+    master_key = f"white-bg/{spu.spu_code}/v{pkg.package_version}_{sha_prefix}_aligned_master.png"
+    up_master = await mgr.put_biz_asset(
+        master_key,
+        pipe_out.aligned_master_bytes,
+        content_type="image/png",
+    )
+    master_corner = list(pipe_out.bg_corner_rgb) if pipe_out.bg_corner_rgb else [255, 255, 255]
+    new_wb_urls: dict[str, Any] = {
+        "aligned_master": {
+            "url": f"s3://{up_master['bucket']}/{master_key}",
+            "key": master_key,
+            "label": "原比例锁纹理白底母版",
+            "platform_hint": "API-019 原图叠影色差/纹理比对母版",
+            "width": pipe_out.aligned_master_width,
+            "height": pipe_out.aligned_master_height,
+            "bg_white_ok": pipe_out.bg_pure_white_ok,
+            "bg_corner_rgb": master_corner,
+            "size_bytes": up_master["size_bytes"],
+            "is_aligned_master": True,
+        }
+    }
+
+    generated_crop_items: list[WhiteBgCropItem] = []
+    for crop in pipe_out.crops:
+        crop_s3_key = f"white-bg/{spu.spu_code}/v{pkg.package_version}_{sha_prefix}_{crop.crop_key}.png"
+        up_crop = await mgr.put_biz_asset(
+            crop_s3_key,
+            crop.png_bytes,
+            content_type="image/png",
+        )
+        crop_url = f"s3://{up_crop['bucket']}/{crop_s3_key}"
+        crop_corner = list(crop.bg_corner_rgb)
+        new_wb_urls[crop.crop_key] = {
+            "url": crop_url,
+            "key": crop_s3_key,
+            "label": crop.label,
+            "platform_hint": crop.platform_hint,
+            "width": crop.width,
+            "height": crop.height,
+            "bg_white_ok": crop.bg_pure_white_ok,
+            "bg_corner_rgb": crop_corner,
+            "size_bytes": crop.size_bytes,
+        }
+        generated_crop_items.append(
+            WhiteBgCropItem(
+                crop_key=crop.crop_key,
+                label=crop.label,
+                platform_hint=crop.platform_hint,
+                width=crop.width,
+                height=crop.height,
+                url=crop_url,
+                preview_path=_preview_path_for_crop(spu.spu_code, crop.crop_key),
+                bg_corner_rgb=crop_corner,
+                bg_pure_white_ok=crop.bg_pure_white_ok,
+                size_bytes=crop.size_bytes,
+            )
+        )
+
+    # Re-evaluate 5-slot completeness so white_bg slot completion is immediately reflected
+    skc_maps = await _load_required_skc_maps(session, [spu.id])
+    chk025_cfg = await RuleLoader.get_rule(session, "CHK-025")
+    slot_eval = evaluate_five_slot_package(
+        main_1x1=list(pkg.main_1x1_urls_json or []),
+        main_3x4=list(pkg.main_3x4_urls_json or []),
+        white_bg=new_wb_urls,
+        skc_color_imgs=dict(pkg.skc_color_imgs_json or {}),
+        detail_slices=list(pkg.detail_slices_json or []),
+        required_skc_map=skc_maps.get(spu.id, {}),
+        rule_cfg=chk025_cfg,
+    )
+
+    ok_reason = (
+        f"常规款 4 步锁纹理白底图生成完成（纯白角点 RGB(255,255,255)，"
+        f"ΔE={measured_de:.2f}，SSIM={measured_ssim:.4f}，输出 {len(generated_crop_items)} 组平台规格图）"
+        if measured_de is not None and measured_ssim is not None
+        else f"常规款 4 步锁纹理白底图生成完成（输出 {len(generated_crop_items)} 组平台规格图）"
+    )
+    bench["white_bg_pipeline_meta"] = {
+        "pipeline_status": "COMPLETED",
+        "craft_complexity_tag": effective_craft_tag,
+        "routing_reason": ok_reason,
+        "ssim_circuit_broken": False,
+        "degraded_to_manual": False,
+        "bg_pure_white_ok": pipe_out.bg_pure_white_ok,
+        "bg_corner_rgb": master_corner,
+        "fg_coverage_ratio": str(pipe_out.fg_coverage_ratio),
+        "exposure_ev_applied": str(eff_exposure_ev),
+        "crop_count": len(generated_crop_items),
+        "updated_at": current_iso,
+    }
 
     updated = await update_with_version(
         session,
@@ -410,10 +1056,12 @@ async def execute_white_bg_pipeline(
         entity_id=pkg.id,
         expected_version=ver_to_check,
         values={
-            "white_bg_route_mode": db_route_mode,
-            "white_bg_urls_json": wb_urls,
+            "white_bg_route_mode": "AI_BATCH",
+            "white_bg_urls_json": new_wb_urls,
             "measured_delta_e": measured_de,
             "texture_ssim_score": measured_ssim,
+            "lighting_benchmark_json": bench,
+            "package_complete_status": str(slot_eval["package_complete_status"]),
         },
         updated_by=user_ctx.user_id,
     )
@@ -422,15 +1070,18 @@ async def execute_white_bg_pipeline(
     audit_row = await write_audit_log(
         session,
         module_code="M03_VISUAL_FIDELITY",
-        action_code="WHITE_BG_PIPELINE_ROUTED",
+        action_code="WHITE_BG_PIPELINE_COMPLETED",
         entity_type="vis_asset_package",
         entity_id=spu.spu_code,
         before_snapshot=before_snap,
         after_snapshot={
-            "white_bg_route_mode": db_route_mode,
-            "craft_tags": list(req.craft_tags),
+            "white_bg_route_mode": "AI_BATCH",
+            "craft_complexity_tag": effective_craft_tag,
             "measured_delta_e": str(measured_de) if measured_de is not None else None,
             "texture_ssim_score": str(measured_ssim) if measured_ssim is not None else None,
+            "bg_corner_rgb": master_corner,
+            "bg_pure_white_ok": pipe_out.bg_pure_white_ok,
+            "generated_crop_keys": [c.crop_key for c in generated_crop_items],
         },
         user_ctx=user_ctx,
         client_ip=client_ip,
@@ -440,21 +1091,248 @@ async def execute_white_bg_pipeline(
 
     return WhiteBgPipelineResponse(
         action="RUN_WHITE_BG",
+        pipeline_status="COMPLETED",
         package_id=updated.id,
         spu_code=spu.spu_code,
         raw_version=updated.package_version,
         raw_sha256=updated.raw_sha256_hash,
         raw_vault_url=latest_raw_url,
         raw_archive_urls_json=raw_entries,
-        route_mode=api_route_mode,
-        white_bg_route_mode=db_route_mode,
-        output_white_bg_urls=wb_urls,
-        color_delta_e=f"{updated.measured_delta_e:.2f}" if updated.measured_delta_e is not None else None,
-        texture_ssim=f"{updated.texture_ssim_score:.4f}" if updated.texture_ssim_score is not None else None,
-        degraded_to_manual=degraded,
+        craft_complexity_tag=effective_craft_tag,
+        route_mode="AI_BATCH",
+        white_bg_route_mode="AI_BATCH",
+        routing_reason=ok_reason,
+        output_white_bg_urls=new_wb_urls,
+        aligned_master_preview_path=_preview_path_for_crop(spu.spu_code, "aligned_master"),
+        generated_crops=generated_crop_items,
+        bg_corner_rgb=master_corner,
+        bg_pure_white_ok=pipe_out.bg_pure_white_ok,
+        color_delta_e=f"{measured_de:.2f}" if measured_de is not None else None,
+        texture_ssim=f"{measured_ssim:.4f}" if measured_ssim is not None else None,
+        max_delta_e=str(max_de),
+        min_texture_ssim=str(min_ssim),
+        delta_e_exceeded=de_exceeded,
+        ssim_circuit_broken=False,
+        degraded_to_manual=False,
         version=updated.version,
         audit_log_id=audit_row.id,
         operated_at=current_iso,
+    )
+
+
+async def run_white_bg_batch(
+    session: AsyncSession,
+    user_ctx: UserContext,
+    req: WhiteBgBatchRunRequest,
+    *,
+    client_ip: str = "",
+    storage: StorageManager | None = None,
+    measure_callable: MeasureCallable | None = None,
+    pipeline_callable: PipelineCallable | None = None,
+    async_dispatcher: AsyncWhiteBgDispatcher | None = None,
+    now: datetime | None = None,
+) -> WhiteBgBatchRunResponse:
+    """Batch execute API-018 RUN_WHITE_BG across multiple SPUs with per-SPU fault isolation."""
+    current = _to_shanghai(now)
+    seen: set[str] = set()
+    ordered_codes: list[str] = []
+    for raw_c in req.spu_codes:
+        c = raw_c.strip().upper()
+        if c and c not in seen:
+            seen.add(c)
+            ordered_codes.append(c)
+
+    overrides_upper = {k.strip().upper(): v for k, v in req.craft_tag_overrides.items()}
+    results: list[WhiteBgBatchItemResult] = []
+    ai_done = 0
+    routed_manual = 0
+    degraded_manual = 0
+    queued_async = 0
+    blocked = 0
+
+    for code in ordered_codes:
+        item_req = WhiteBgPipelineRequest(
+            action="RUN_WHITE_BG",
+            spu_code=code,
+            craft_tags=list(overrides_upper.get(code, [])),
+            exposure_ev=req.exposure_ev,
+            crop_keys=list(req.crop_keys) if req.crop_keys else None,
+            async_mode=req.async_mode,
+        )
+        try:
+            res = await execute_white_bg_pipeline(
+                session,
+                user_ctx,
+                item_req,
+                client_ip=client_ip,
+                storage=storage,
+                measure_callable=measure_callable,
+                pipeline_callable=pipeline_callable,
+                async_dispatcher=async_dispatcher,
+                now=current,
+            )
+            if res.pipeline_status == "COMPLETED":
+                ai_done += 1
+            elif res.pipeline_status == "ROUTED_MANUAL":
+                routed_manual += 1
+            elif res.pipeline_status == "DEGRADED_MANUAL":
+                degraded_manual += 1
+            elif res.pipeline_status == "QUEUED_ASYNC":
+                queued_async += 1
+
+            results.append(
+                WhiteBgBatchItemResult(
+                    spu_code=code,
+                    ok=True,
+                    pipeline_status=res.pipeline_status,
+                    route_mode=res.route_mode,
+                    white_bg_route_mode=res.white_bg_route_mode,
+                    craft_complexity_tag=res.craft_complexity_tag,
+                    routing_reason=res.routing_reason,
+                    color_delta_e=res.color_delta_e,
+                    texture_ssim=res.texture_ssim,
+                    ssim_circuit_broken=res.ssim_circuit_broken,
+                    bg_pure_white_ok=res.bg_pure_white_ok,
+                    generated_crop_count=len(res.generated_crops),
+                    async_task_id=res.async_task_id,
+                    version=res.version,
+                )
+            )
+        except BizError as exc:
+            blocked += 1
+            results.append(
+                WhiteBgBatchItemResult(
+                    spu_code=code,
+                    ok=False,
+                    error_code=int(exc.code),
+                    error_msg=exc.message,
+                )
+            )
+
+    return WhiteBgBatchRunResponse(
+        total_count=len(results),
+        ai_completed_count=ai_done,
+        routed_manual_count=routed_manual,
+        degraded_manual_count=degraded_manual,
+        queued_async_count=queued_async,
+        blocked_count=blocked,
+        results=results,
+        operated_at=to_shanghai_iso(current),
+    )
+
+
+async def list_manual_designer_queue(
+    session: AsyncSession,
+    *,
+    keyword: str | None = None,
+    craft_tag: str | None = None,
+    only_circuit_broken: bool = False,
+    page: int = 1,
+    page_size: int = 20,
+) -> ManualDesignerQueueResponse:
+    """List current packages routed to MANUAL_DESIGNER + 80/20 routing telemetry for PAGE-008."""
+    all_current = (
+        await session.execute(
+            select(VisAssetPackage, ProdSpuMaster)
+            .join(ProdSpuMaster, VisAssetPackage.spu_id == ProdSpuMaster.id)
+            .where(
+                VisAssetPackage.is_deleted.is_(False),
+                VisAssetPackage.is_current.is_(True),
+                ProdSpuMaster.is_deleted.is_(False),
+            )
+            .order_by(VisAssetPackage.updated_at.desc(), VisAssetPackage.id.desc())
+        )
+    ).all()
+
+    chk032_rule = await RuleLoader.get_rule(session, "CHK-032")
+
+    regular_cnt = 0
+    non_regular_cnt = 0
+    ai_batch_cnt = 0
+    manual_cnt = 0
+    cb_cnt = 0
+    filtered_items: list[ManualDesignerQueueItem] = []
+
+    kw_lower = keyword.strip().lower() if keyword and keyword.strip() else None
+    norm_filter_tag = _normalize_craft_tag_to_db(craft_tag) if craft_tag and craft_tag.strip() else None
+
+    for pkg, spu in all_current:
+        bench = dict(pkg.lighting_benchmark_json or {})
+        meta = bench.get("white_bg_pipeline_meta")
+        meta_dict = meta if isinstance(meta, dict) else {}
+        eff_tag = str(meta_dict.get("craft_complexity_tag") or spu.craft_complexity_tag or "REGULAR")
+        is_cb = bool(meta_dict.get("ssim_circuit_broken", False))
+        is_deg = bool(meta_dict.get("degraded_to_manual", False))
+
+        if eff_tag == "REGULAR":
+            regular_cnt += 1
+        else:
+            non_regular_cnt += 1
+        if pkg.white_bg_route_mode == "AI_BATCH":
+            ai_batch_cnt += 1
+        if pkg.white_bg_route_mode == "MANUAL_DESIGNER":
+            manual_cnt += 1
+            if is_cb:
+                cb_cnt += 1
+
+        if pkg.white_bg_route_mode != "MANUAL_DESIGNER":
+            continue
+        if kw_lower and kw_lower not in spu.spu_code.lower() and kw_lower not in spu.spu_name.lower():
+            continue
+        if norm_filter_tag and eff_tag != norm_filter_tag:
+            continue
+        if only_circuit_broken and not is_cb:
+            continue
+
+        reason = str(meta_dict.get("routing_reason") or "")
+        if not reason:
+            zh = _CRAFT_LABEL_ZH.get(eff_tag, eff_tag)
+            reason = f"非常规工艺款[{zh}]或异常降级，已转人工设计师精修队列"
+
+        eff_max_de, eff_min_ssim = resolve_chk032_thresholds(bench, chk032_rule)
+        filtered_items.append(
+            ManualDesignerQueueItem(
+                package_id=pkg.id,
+                spu_id=pkg.spu_id,
+                spu_code=spu.spu_code,
+                spu_name=spu.spu_name,
+                craft_complexity_tag=eff_tag,
+                white_bg_route_mode=pkg.white_bg_route_mode,
+                routing_reason=reason,
+                ssim_circuit_broken=is_cb,
+                degraded_to_manual=is_deg,
+                measured_delta_e=(
+                    f"{pkg.measured_delta_e:.2f}" if pkg.measured_delta_e is not None else None
+                ),
+                texture_ssim_score=(
+                    f"{pkg.texture_ssim_score:.4f}" if pkg.texture_ssim_score is not None else None
+                ),
+                max_delta_e=f"{eff_max_de:.2f}",
+                min_texture_ssim=f"{eff_min_ssim:.4f}",
+                raw_sha256_hash=pkg.raw_sha256_hash,
+                raw_preview_path=(
+                    f"/api/v1/visual/packages/{spu.spu_code}/raw-preview"
+                    if pkg.raw_sha256_hash
+                    else None
+                ),
+                color_audit_status=pkg.color_audit_status,
+                version=pkg.version,
+                updated_at=to_shanghai_iso(pkg.updated_at),
+            )
+        )
+
+    total = len(filtered_items)
+    page_items = filtered_items[(page - 1) * page_size : page * page_size]
+    return ManualDesignerQueueResponse(
+        total=total,
+        page=page,
+        page_size=page_size,
+        regular_craft_count=regular_cnt,
+        non_regular_craft_count=non_regular_cnt,
+        ai_batch_count=ai_batch_cnt,
+        manual_designer_count=manual_cnt,
+        ssim_circuit_broken_count=cb_cnt,
+        records=page_items,
     )
 
 
@@ -463,18 +1341,7 @@ async def _load_chk032_thresholds(
     pkg: VisAssetPackage,
 ) -> tuple[Decimal, Decimal]:
     rule = await RuleLoader.get_rule(session, "CHK-032")
-    rule_de = rule.get_decimal("max_delta_e", _DEFAULT_MAX_DELTA_E) if rule else _DEFAULT_MAX_DELTA_E
-    rule_ssim = rule.get_decimal("min_texture_ssim", _DEFAULT_MIN_SSIM) if rule else _DEFAULT_MIN_SSIM
-
-    bench = dict(pkg.lighting_benchmark_json or {})
-    pkg_de = rule_de
-    if bench.get("max_delta_e") is not None:
-        pkg_de = Decimal(str(bench["max_delta_e"])).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
-    pkg_ssim = rule_ssim
-    if bench.get("min_texture_ssim") is not None:
-        pkg_ssim = Decimal(str(bench["min_texture_ssim"])).quantize(_FOUR_DP, rounding=ROUND_HALF_UP)
-
-    return pkg_de.quantize(_TWO_DP, rounding=ROUND_HALF_UP), pkg_ssim.quantize(_FOUR_DP, rounding=ROUND_HALF_UP)
+    return resolve_chk032_thresholds(dict(pkg.lighting_benchmark_json or {}), rule)
 
 
 async def execute_color_audit_and_benchmark(
@@ -635,8 +1502,9 @@ async def execute_color_audit_and_benchmark(
     if wb_bytes is None and req.white_bg_image_base64:
         wb_bytes = _decode_base64_image(req.white_bg_image_base64)
     if wb_bytes is None and (pkg.white_bg_urls_json or {}):
-        first_wb = next(iter(pkg.white_bg_urls_json.values()), None)
-        wb_key = _extract_s3_key(first_wb, mgr._settings.S3_BUCKET_BIZ_ASSETS)
+        wb_map = dict(pkg.white_bg_urls_json or {})
+        preferred_wb = wb_map.get("aligned_master") or next(iter(wb_map.values()), None)
+        wb_key = _extract_s3_key(preferred_wb, mgr._settings.S3_BUCKET_BIZ_ASSETS)
         if wb_key:
             try:
                 wb_bytes = await mgr.get_biz_asset(wb_key)
@@ -818,3 +1686,37 @@ async def get_archived_raw_preview_bytes(
     ctype = str(last.get("content_type") or "image/png") if isinstance(last, dict) else "image/png"
     data = await mgr.get_raw_vault_object(key)
     return data, ctype
+
+
+async def get_white_bg_crop_preview_bytes(
+    session: AsyncSession,
+    spu_code: str,
+    crop_key: str,
+    *,
+    storage: StorageManager | None = None,
+) -> tuple[bytes, str]:
+    """Read-only proxy streaming generated pure-white PNG crop from MinIO `biz-assets`."""
+    _spu, pkg = await _load_or_create_current_pkg(
+        session,
+        spu_code,
+        actor_id=0,
+        create_if_missing=False,
+    )
+    wb_map = dict(pkg.white_bg_urls_json or {})
+    entry = wb_map.get(crop_key)
+    if entry is None:
+        raise BizError(
+            ErrorCode.INVALID_PARAM_OR_ENUM,
+            f"货号 {spu_code} 尚未生成白底图规格: {crop_key}",
+            http_status=status.HTTP_404_NOT_FOUND,
+        )
+    mgr = storage if storage is not None else get_storage()
+    s3_key = _extract_s3_key(entry, mgr._settings.S3_BUCKET_BIZ_ASSETS)
+    if not s3_key:
+        raise BizError(
+            ErrorCode.INVALID_PARAM_OR_ENUM,
+            f"白底图对象键格式非法: {crop_key}",
+            http_status=status.HTTP_404_NOT_FOUND,
+        )
+    data = await mgr.get_biz_asset(s3_key)
+    return data, "image/png"

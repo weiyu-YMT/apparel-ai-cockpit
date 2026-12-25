@@ -11,6 +11,7 @@ from app.core.idempotency import idempotent
 from app.core.security import UserContext, get_current_user, record_security_audit, require_perms
 from app.schemas.common import ApiResponse, PaginatedData
 from app.schemas.visual_listing import (
+    ManualDesignerQueueResponse,
     VisualAuditDecision,
     VisualColorAuditRequest,
     VisualColorAuditResponse,
@@ -18,6 +19,8 @@ from app.schemas.visual_listing import (
     VisualPackageCollectResponse,
     VisualPackageDetail,
     VisualPackageSummary,
+    WhiteBgBatchRunRequest,
+    WhiteBgBatchRunResponse,
     WhiteBgPipelineRequest,
     WhiteBgPipelineResponse,
 )
@@ -26,6 +29,9 @@ from app.services.visual_fidelity_service import (
     execute_color_audit_and_benchmark,
     execute_white_bg_pipeline,
     get_archived_raw_preview_bytes,
+    get_white_bg_crop_preview_bytes,
+    list_manual_designer_queue,
+    run_white_bg_batch,
 )
 from app.services.visual_package_service import (
     collect_visual_packages,
@@ -95,6 +101,22 @@ async def api_get_visual_raw_preview(
     )
 
 
+@router.get("/packages/{spu_code}/white-bg-preview/{crop_key}")
+async def api_get_visual_white_bg_preview(
+    spu_code: str,
+    crop_key: str,
+    _user_ctx: UserContext = Depends(require_perms("visual:package:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Read-only proxy streaming generated pure-white PNG crop from MinIO `biz-assets`."""
+    wb_bytes, ctype = await get_white_bg_crop_preview_bytes(session, spu_code, crop_key)
+    return Response(
+        content=wb_bytes,
+        media_type=ctype,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300"},
+    )
+
+
 @router.get("/packages/{spu_code}", response_model=ApiResponse[VisualPackageDetail])
 async def api_get_visual_package_detail(
     spu_code: str,
@@ -147,6 +169,42 @@ async def api_018_archive_raw_multipart(
         client_ip=client_ip,
     )
     return ApiResponse[WhiteBgPipelineResponse](data=data)
+
+
+@router.get("/white-bg/manual-queue", response_model=ApiResponse[ManualDesignerQueueResponse])
+async def api_018_list_manual_designer_queue(
+    keyword: str | None = Query(default=None, description="按货号或款名模糊检索"),
+    craft_tag: str | None = Query(default=None, description="按非常规工艺标签筛选"),
+    only_circuit_broken: bool = Query(default=False, description="仅看纹理SSIM熔断项"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    _user_ctx: UserContext = Depends(require_perms("visual:package:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[ManualDesignerQueueResponse]:
+    """List MANUAL_DESIGNER white-bg queue & 80/20 routing telemetry for PAGE-008."""
+    data = await list_manual_designer_queue(
+        session,
+        keyword=keyword,
+        craft_tag=craft_tag,
+        only_circuit_broken=only_circuit_broken,
+        page=page,
+        page_size=page_size,
+    )
+    return ApiResponse[ManualDesignerQueueResponse](data=data)
+
+
+@router.post("/white-bg/batch-run", response_model=ApiResponse[WhiteBgBatchRunResponse])
+@idempotent(api_code="API-018-BATCH", required=False)
+async def api_018_white_bg_batch_run(
+    body: WhiteBgBatchRunRequest,
+    request: Request,
+    user_ctx: UserContext = Depends(_require_raw_or_white_bg_perm),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[WhiteBgBatchRunResponse]:
+    """Batch execute API-018 RUN_WHITE_BG across multiple SPUs with 80/20 craft routing."""
+    client_ip = request.client.host if request.client else ""
+    data = await run_white_bg_batch(session, user_ctx, body, client_ip=client_ip)
+    return ApiResponse[WhiteBgBatchRunResponse](data=data)
 
 
 @router.post("/white-bg/pipeline", response_model=ApiResponse[WhiteBgPipelineResponse])

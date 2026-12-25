@@ -14,6 +14,9 @@ import {
   extractDeltaEExceededError,
   extractMissingRawVaultError,
   fetchRawPreviewBlobUrl,
+  fetchWhiteBgPreviewBlobUrl,
+  formatCraftTagLabel,
+  isNonRegularCraftTag,
   measureUploadWhiteBg,
   runVisualColorAudit,
   runWhiteBgPipeline,
@@ -21,6 +24,7 @@ import {
   type VisualColorAuditDecision,
   type VisualColorAuditResponse,
   type VisualPackageDetail,
+  type WhiteBgGeneratedCrop,
   type WhiteBgPipelineResponse,
 } from '@/api/visualPackages'
 import ImageOverlayCompare from '@/components/ImageOverlayCompare.vue'
@@ -42,12 +46,36 @@ const canRunWhiteBg = computed<boolean>(() =>
 const canAuditColor = computed<boolean>(() => authStore.hasPerm('visual:white_bg:audit'))
 
 const CRAFT_TAG_OPTIONS: { code: CraftTag; label: string }[] = [
-  { code: 'REGULAR', label: '常规款 (80% AI 白底)' },
+  { code: 'REGULAR', label: '常规款 (80% AI 锁纹理白底)' },
   { code: 'HOLLOW_LACE', label: '镂空蕾丝 (转人工精修)' },
-  { code: 'SHEER', label: '透明薄纱 (转人工精修)' },
-  { code: 'SEQUIN', label: '强反光珠片 (转人工精修)' },
-  { code: 'FUR', label: '复杂毛领 (转人工精修)' },
+  { code: 'SHEER_MESH', label: '透明薄纱/网纱 (转人工精修)' },
+  { code: 'SEQUIN_REFLECT', label: '强反光珠片/亮片 (转人工精修)' },
+  { code: 'FUR_COMPLEX', label: '复杂毛领/皮草 (转人工精修)' },
 ]
+
+const STANDARD_CROP_LABELS: Record<string, { label: string; platform_hint: string }> = {
+  tmall_white_bg_800: { label: '天猫白底主图', platform_hint: '天猫 / 800×800' },
+  square_1_1_800: { label: '通用 1:1 方形白底', platform_hint: '全渠道 / 800×800' },
+  portrait_3_4_900x1200: { label: '竖版 3:4 白底主图', platform_hint: '小红书·抖音 / 900×1200' },
+  douyin_card_800: { label: '抖音商品卡白底', platform_hint: '抖音商城 / 800×800' },
+}
+
+function normalizeCraftTagForSelect(rawTag?: string | null): CraftTag {
+  const upper = (rawTag || 'REGULAR').trim().toUpperCase()
+  if (upper === 'SHEER' || upper === 'SHEER_MESH') {
+    return 'SHEER_MESH'
+  }
+  if (upper === 'SEQUIN' || upper === 'SEQUIN_REFLECT') {
+    return 'SEQUIN_REFLECT'
+  }
+  if (upper === 'FUR' || upper === 'FUR_COMPLEX') {
+    return 'FUR_COMPLEX'
+  }
+  if (upper === 'HOLLOW_LACE') {
+    return 'HOLLOW_LACE'
+  }
+  return 'REGULAR'
+}
 
 // 实时响应状态（合并 detail 与最新接口返回值）
 const lastPipelineResp = ref<WhiteBgPipelineResponse | null>(null)
@@ -63,9 +91,15 @@ const selectedWhiteBgFile = ref<File | null>(null)
 const localRawBlobUrl = ref<string>('')
 const remoteRawBlobUrl = ref<string>('')
 const localWhiteBgBlobUrl = ref<string>('')
+const cropBlobUrls = ref<Record<string, string>>({})
+const selectedCompareBlobUrl = ref<string>('')
+const selectedCompareLabel = ref<string>('')
+const loadingCompareCropKey = ref<string>('')
 const archivingRaw = ref<boolean>(false)
 const runningPipeline = ref<boolean>(false)
 const selectedCraftTags = ref<CraftTag[]>(['REGULAR'])
+const whiteBgAsyncMode = ref<boolean>(false)
+const whiteBgExposureEv = ref<string>('')
 
 // 光影基准参数配置表单 (SET_BENCHMARK)
 const benchmarkOpen = ref<boolean>(false)
@@ -100,10 +134,24 @@ function revokeBlob(url: string): void {
   }
 }
 
+const isUnmounted = ref<boolean>(false)
+
+function revokeAllCropBlobs(): void {
+  for (const url of Object.values(cropBlobUrls.value)) {
+    revokeBlob(url)
+  }
+  cropBlobUrls.value = {}
+  revokeBlob(selectedCompareBlobUrl.value)
+  selectedCompareBlobUrl.value = ''
+  selectedCompareLabel.value = ''
+}
+
 onBeforeUnmount(() => {
+  isUnmounted.value = true
   revokeBlob(localRawBlobUrl.value)
   revokeBlob(remoteRawBlobUrl.value)
   revokeBlob(localWhiteBgBlobUrl.value)
+  revokeAllCropBlobs()
 })
 
 async function loadAuthenticatedRawPreview(spuCode: string): Promise<void> {
@@ -157,6 +205,10 @@ watch(
     actionSuccess.value = ''
     auditComment.value = ''
     manualChecklistChecked.value = {}
+    whiteBgAsyncMode.value = false
+    whiteBgExposureEv.value = ''
+    selectedCraftTags.value = [normalizeCraftTagForSelect(props.detail?.craft_complexity_tag)]
+    revokeAllCropBlobs()
     syncFromDetail(props.detail)
   },
   { immediate: true },
@@ -270,12 +322,172 @@ const candidateDisplayUrl = computed<string>(() => {
   if (localWhiteBgBlobUrl.value) {
     return localWhiteBgBlobUrl.value
   }
+  if (selectedCompareBlobUrl.value) {
+    return selectedCompareBlobUrl.value
+  }
   const fromPipeline = extractFirstUrlFromWhiteBg(activePipelineResp.value?.output_white_bg_urls)
   if (fromPipeline) {
     return fromPipeline
   }
   return extractFirstUrlFromWhiteBg(props.detail?.white_bg_urls_json)
 })
+
+const candidateDisplayLabel = computed<string>(
+  () => selectedCompareLabel.value || '白底图候选成品',
+)
+
+const currentCraftTag = computed<string>(
+  () =>
+    activePipelineResp.value?.craft_complexity_tag ??
+    props.detail?.craft_complexity_tag ??
+    selectedCraftTags.value[0] ??
+    'REGULAR',
+)
+
+const isCurrentCraftNonRegular = computed<boolean>(() =>
+  isNonRegularCraftTag(currentCraftTag.value),
+)
+
+const currentRouteMode = computed<string>(
+  () => activePipelineResp.value?.white_bg_route_mode ?? props.detail?.white_bg_route_mode ?? 'PENDING',
+)
+
+const currentRoutingReason = computed<string>(
+  () => activePipelineResp.value?.routing_reason ?? props.detail?.routing_reason ?? '',
+)
+
+const isSsimCircuitBroken = computed<boolean>(() =>
+  activePipelineResp.value
+    ? Boolean(activePipelineResp.value.ssim_circuit_broken)
+    : Boolean(props.detail?.ssim_circuit_broken),
+)
+
+const currentBgCornerRgb = computed<number[] | null>(
+  () => activePipelineResp.value?.bg_corner_rgb ?? props.detail?.bg_corner_rgb ?? null,
+)
+
+const currentBgPureWhiteOk = computed<boolean | null>(() => {
+  const resp = activePipelineResp.value
+  if (resp) {
+    const measured =
+      resp.pipeline_status === 'COMPLETED' ||
+      resp.bg_corner_rgb != null ||
+      resp.bg_pure_white_ok === true
+    return measured ? Boolean(resp.bg_pure_white_ok) : null
+  }
+  const d = props.detail
+  if (!d) {
+    return null
+  }
+  const detailMeasured = d.bg_pure_white_ok === true || d.bg_corner_rgb != null
+  return detailMeasured ? Boolean(d.bg_pure_white_ok) : null
+})
+
+const formattedBgCornerRgb = computed<string>(() => {
+  const rgb = currentBgCornerRgb.value
+  if (Array.isArray(rgb) && rgb.length >= 3) {
+    return `RGB(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`
+  }
+  return currentBgPureWhiteOk.value === true ? 'RGB(255, 255, 255)' : '底色未测算'
+})
+
+const currentAsyncTaskId = computed<string | null>(() =>
+  activePipelineResp.value?.pipeline_status === 'QUEUED_ASYNC'
+    ? (activePipelineResp.value.async_task_id ?? null)
+    : null,
+)
+
+const generatedCrops = computed<WhiteBgGeneratedCrop[]>(() => {
+  if (activePipelineResp.value?.generated_crops?.length) {
+    return activePipelineResp.value.generated_crops
+  }
+  if (
+    lastPipelineResp.value &&
+    lastPipelineResp.value.spu_code === props.detail?.spu_code &&
+    lastPipelineResp.value.generated_crops?.length
+  ) {
+    return lastPipelineResp.value.generated_crops
+  }
+  const map = props.detail?.white_bg_urls_json
+  if (!map || typeof map !== 'object') {
+    return []
+  }
+  const crops: WhiteBgGeneratedCrop[] = []
+  for (const [key, val] of Object.entries(map)) {
+    if (key === 'aligned_master') {
+      continue
+    }
+    const stdMeta = STANDARD_CROP_LABELS[key]
+    if (val && typeof val === 'object') {
+      const obj = val as Record<string, unknown>
+      const cropKey = typeof obj.crop_key === 'string' ? obj.crop_key : key
+      if (!stdMeta && typeof obj.crop_key !== 'string' && typeof obj.preview_path !== 'string') {
+        continue
+      }
+      const url = typeof obj.url === 'string' ? obj.url : ''
+      crops.push({
+        crop_key: cropKey,
+        label: typeof obj.label === 'string' ? obj.label : (stdMeta?.label ?? cropKey),
+        platform_hint:
+          typeof obj.platform_hint === 'string' ? obj.platform_hint : (stdMeta?.platform_hint ?? '多平台白底图'),
+        width: typeof obj.width === 'number' ? obj.width : 800,
+        height: typeof obj.height === 'number' ? obj.height : 800,
+        url,
+        preview_path: typeof obj.preview_path === 'string' ? obj.preview_path : '',
+        bg_corner_rgb: Array.isArray(obj.bg_corner_rgb) ? (obj.bg_corner_rgb as number[]) : null,
+        bg_pure_white_ok:
+          typeof obj.bg_pure_white_ok === 'boolean'
+            ? obj.bg_pure_white_ok
+            : typeof obj.bg_white_ok === 'boolean'
+              ? obj.bg_white_ok
+              : true,
+        size_bytes: typeof obj.size_bytes === 'number' ? obj.size_bytes : 0,
+      })
+    } else if (stdMeta && typeof val === 'string' && val.trim()) {
+      crops.push({
+        crop_key: key,
+        label: stdMeta.label,
+        platform_hint: stdMeta.platform_hint,
+        width: key.includes('900x1200') ? 900 : 800,
+        height: key.includes('900x1200') ? 1200 : 800,
+        url: val.trim(),
+        preview_path: '',
+        bg_corner_rgb: [255, 255, 255],
+        bg_pure_white_ok: true,
+        size_bytes: 0,
+      })
+    }
+  }
+  return crops
+})
+
+const alignedMasterPreviewPath = computed<string | null>(
+  () =>
+    activePipelineResp.value?.aligned_master_preview_path ??
+    props.detail?.aligned_master_preview_path ??
+    null,
+)
+
+const preferredOverlayCropKey = computed<string>(() => {
+  const previewPath = alignedMasterPreviewPath.value?.trim()
+  if (previewPath) {
+    const marker = '/white-bg-preview/'
+    const idx = previewPath.lastIndexOf(marker)
+    if (idx >= 0) {
+      const derived = decodeURIComponent(
+        (previewPath.slice(idx + marker.length).split('?')[0] || '').trim(),
+      )
+      if (derived) {
+        return derived
+      }
+    }
+  }
+  return generatedCrops.value[0]?.crop_key || 'aligned_master'
+})
+
+const canLoadAlignedOverlay = computed<boolean>(
+  () => Boolean(alignedMasterPreviewPath.value) || generatedCrops.value.length > 0,
+)
 
 const effectiveMaxDeltaE = computed<string>(
   () =>
@@ -333,7 +545,9 @@ const ssimBelowMin = computed<boolean>(() => {
   return Number(currentSsim.value) < Number(effectiveMinSsim.value)
 })
 
-const isViolation = computed<boolean>(() => deltaEExceeded.value || ssimBelowMin.value)
+const isViolation = computed<boolean>(
+  () => deltaEExceeded.value || ssimBelowMin.value || isSsimCircuitBroken.value,
+)
 
 const fastPassLocked = computed<boolean>(() => {
   if (!currentRawSha256.value) {
@@ -352,9 +566,13 @@ const isDegradedToManual = computed<boolean>(
 )
 
 const manualChecklistItems = computed<string[]>(() => {
-  const fromResp = activeAuditResp.value?.manual_checklist ?? []
-  if (fromResp.length > 0) {
-    return fromResp
+  const fromAudit = activeAuditResp.value?.manual_checklist ?? []
+  if (fromAudit.length > 0) {
+    return fromAudit
+  }
+  const fromPipeline = activePipelineResp.value?.manual_checklist ?? []
+  if (fromPipeline.length > 0) {
+    return fromPipeline
   }
   if (isDegradedToManual.value) {
     return [
@@ -395,6 +613,9 @@ function handleWhiteBgFileChange(ev: Event): void {
     file && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
       ? URL.createObjectURL(file)
       : ''
+  if (file) {
+    selectedCompareLabel.value = `本地待测白底图 (${file.name})`
+  }
 }
 
 async function handleArchiveRawUpload(): Promise<void> {
@@ -432,6 +653,112 @@ async function handleArchiveRawUpload(): Promise<void> {
   }
 }
 
+const cropHydrationToken = ref<number>(0)
+
+async function loadCropGalleryBlobs(spuCode: string, crops: WhiteBgGeneratedCrop[]): Promise<void> {
+  if (!spuCode || crops.length === 0) {
+    return
+  }
+  const runToken = ++cropHydrationToken.value
+  const validKeys = new Set(crops.map((c) => c.crop_key))
+  // 清理当前列表中已移除裁切的旧 Blob
+  const nextUrls: Record<string, string> = {}
+  for (const [k, url] of Object.entries(cropBlobUrls.value)) {
+    if (validKeys.has(k)) {
+      nextUrls[k] = url
+    } else {
+      revokeBlob(url)
+    }
+  }
+  cropBlobUrls.value = nextUrls
+
+  for (const crop of crops) {
+    if (cropBlobUrls.value[crop.crop_key]) {
+      continue
+    }
+    try {
+      const blobUrl = await fetchWhiteBgPreviewBlobUrl(spuCode, crop.crop_key)
+      if (!blobUrl) {
+        continue
+      }
+      if (
+        isUnmounted.value ||
+        props.detail?.spu_code !== spuCode ||
+        cropHydrationToken.value !== runToken
+      ) {
+        revokeBlob(blobUrl)
+        return
+      }
+      const old = cropBlobUrls.value[crop.crop_key]
+      if (old) {
+        revokeBlob(old)
+      }
+      cropBlobUrls.value = {
+        ...cropBlobUrls.value,
+        [crop.crop_key]: blobUrl,
+      }
+    } catch {
+      // 忽略单张缩略图预览拉取失败，仍展示元信息卡片
+    }
+  }
+}
+
+watch(
+  [() => props.detail?.spu_code, generatedCrops],
+  ([spuCode, crops], [prevSpu]) => {
+    if (prevSpu && prevSpu !== spuCode) {
+      cropHydrationToken.value += 1
+      revokeAllCropBlobs()
+    }
+    if (spuCode && crops.length > 0) {
+      void loadCropGalleryBlobs(spuCode, crops)
+    }
+  },
+  { immediate: true },
+)
+
+async function loadCropIntoOverlayCompare(cropKey?: string, label?: string): Promise<void> {
+  if (!props.detail) {
+    return
+  }
+  const spuCode = props.detail.spu_code
+  const targetKey = cropKey || preferredOverlayCropKey.value
+  const matchedCrop = generatedCrops.value.find((c) => c.crop_key === targetKey)
+  const targetLabel =
+    label ||
+    (targetKey === 'aligned_master'
+      ? '锁纹理白底成品 (aligned_master 像素对齐)'
+      : matchedCrop
+        ? `${matchedCrop.label} (${matchedCrop.width}×${matchedCrop.height})`
+        : `白底图成品 (${targetKey})`)
+
+  loadingCompareCropKey.value = targetKey
+  try {
+    const blobUrl = await fetchWhiteBgPreviewBlobUrl(spuCode, targetKey)
+    if (isUnmounted.value || props.detail?.spu_code !== spuCode) {
+      if (blobUrl) {
+        revokeBlob(blobUrl)
+      }
+      return
+    }
+    if (blobUrl) {
+      revokeBlob(localWhiteBgBlobUrl.value)
+      localWhiteBgBlobUrl.value = ''
+      revokeBlob(selectedCompareBlobUrl.value)
+      selectedCompareBlobUrl.value = blobUrl
+      selectedCompareLabel.value = targetLabel
+      actionSuccess.value = `已将 ${targetLabel} 载入右侧叠影/卷帘色差审核窗 (API-019)`
+      ElMessage.success(actionSuccess.value)
+    } else if (matchedCrop?.url) {
+      selectedCompareLabel.value = targetLabel
+    }
+  } catch (err: unknown) {
+    generalError.value = err instanceof Error ? err.message : '拉取白底图预览失败'
+  } finally {
+    loadingCompareCropKey.value = ''
+  }
+}
+
 async function handleRunWhiteBgPipeline(): Promise<void> {
   if (!props.detail) {
     return
@@ -440,32 +767,58 @@ async function handleRunWhiteBgPipeline(): Promise<void> {
   runningPipeline.value = true
   const spuCode = props.detail.spu_code
   try {
-    const res = await runWhiteBgPipeline(
-      {
-        action: 'RUN_WHITE_BG',
-        spu_code: spuCode,
-        craft_tags: selectedCraftTags.value.length > 0 ? selectedCraftTags.value : ['REGULAR'],
-        version: currentVersion.value,
+    const payload: Parameters<typeof runWhiteBgPipeline>[0] = {
+      action: 'RUN_WHITE_BG',
+      spu_code: spuCode,
+      craft_tags: selectedCraftTags.value.length > 0 ? selectedCraftTags.value : ['REGULAR'],
+      async_mode: whiteBgAsyncMode.value,
+      version: currentVersion.value,
+    }
+    if (whiteBgExposureEv.value.trim()) {
+      payload.exposure_ev = whiteBgExposureEv.value.trim()
+    }
+    const res = await runWhiteBgPipeline(payload, {
+      onConflictResolved: (resolved) => {
+        if (lastAuditResp.value && resolved.version > lastAuditResp.value.version) {
+          lastAuditResp.value = null
+        }
+        lastPipelineResp.value = resolved
+        emit('updated', spuCode)
       },
-      {
-        onConflictResolved: (resolved) => {
-          if (lastAuditResp.value && resolved.version > lastAuditResp.value.version) {
-            lastAuditResp.value = null
-          }
-          lastPipelineResp.value = resolved
-          emit('updated', spuCode)
-        },
+      onConflictAdopted: () => {
+        lastPipelineResp.value = null
+        lastAuditResp.value = null
+        emit('updated', spuCode)
       },
-    )
+    })
     if (lastAuditResp.value && res.version > lastAuditResp.value.version) {
       lastAuditResp.value = null
     }
+    if (res.generated_crops && res.generated_crops.length > 0) {
+      for (const url of Object.values(cropBlobUrls.value)) {
+        revokeBlob(url)
+      }
+      cropBlobUrls.value = {}
+    }
     lastPipelineResp.value = res
-    actionSuccess.value =
-      res.route_mode === 'MANUAL_QUEUE'
-        ? '检测到特殊工艺标签，已自动分流至人工设计师精修队列 (MANUAL_DESIGNER)'
-        : 'AI 白底图流水线执行完成，已输出色差与纹理保真度初测值'
-    ElMessage.success(actionSuccess.value)
+    if (res.pipeline_status === 'QUEUED_ASYNC') {
+      actionSuccess.value = `已提交 Celery 异步白底图流水线队列 (Task ID: ${res.async_task_id ?? '已入队'})`
+      ElMessage.success(actionSuccess.value)
+    } else if (res.ssim_circuit_broken) {
+      ElMessage.warning(
+        `SSIM (${res.texture_ssim ?? '—'}) 低于保真阈值，已自动熔断并转入设计师人工精修队列 (MANUAL_DESIGNER)`,
+      )
+    } else if (res.degraded_to_manual) {
+      ElMessage.warning('白底图 AI 处理触发 10s 超时保护，已安全降级转人工精修队列并展开核对清单')
+    } else if (res.route_mode === 'MANUAL_QUEUE') {
+      actionSuccess.value =
+        res.routing_reason || '检测到非常规工艺标签，已自动分流至设计师人工精修队列 (MANUAL_DESIGNER)'
+      ElMessage.warning(actionSuccess.value)
+    } else {
+      const cropCount = res.generated_crops?.length ?? 0
+      actionSuccess.value = `锁纹理零重绘白底图流水线完成：已生成 ${cropCount || 4} 组四平台纯白底裁切，ΔE2000=${res.color_delta_e ?? '—'} · SSIM=${res.texture_ssim ?? '—'}`
+      ElMessage.success(actionSuccess.value)
+    }
     emit('updated', spuCode)
   } catch (err: unknown) {
     const rawErr = extractMissingRawVaultError(err)
@@ -596,6 +949,11 @@ async function handleAuditDecision(decision: VisualColorAuditDecision): Promise<
           lastAuditResp.value = resolved
           emit('updated', spuCode)
         },
+        onConflictAdopted: () => {
+          lastPipelineResp.value = null
+          lastAuditResp.value = null
+          emit('updated', spuCode)
+        },
       },
     )
     lastAuditResp.value = res
@@ -645,11 +1003,15 @@ defineExpose({
   lastAuditResp,
   selectedRawFile,
   selectedWhiteBgFile,
+  selectedCraftTags,
+  whiteBgAsyncMode,
+  whiteBgExposureEv,
   handleArchiveRawUpload,
   handleRunWhiteBgPipeline,
   handleSaveBenchmark,
   handleMeasureUploadWhiteBg,
   handleAuditDecision,
+  loadCropIntoOverlayCompare,
 })
 </script>
 
@@ -754,6 +1116,20 @@ defineExpose({
             :value="tag.code"
           />
         </el-select>
+        <el-input
+          v-model="whiteBgExposureEv"
+          size="small"
+          placeholder="曝光微调 EV (如 0.15)"
+          style="width: 145px"
+          data-testid="white-bg-exposure-ev-input"
+        />
+        <el-checkbox
+          v-model="whiteBgAsyncMode"
+          size="small"
+          data-testid="white-bg-async-checkbox"
+        >
+          异步 Celery 队列
+        </el-checkbox>
         <el-button
           size="small"
           type="primary"
@@ -762,8 +1138,182 @@ defineExpose({
           data-testid="run-white-bg-btn"
           @click="handleRunWhiteBgPipeline"
         >
-          执行白底图分流流水线 (API-018)
+          生成锁纹理白底图与四平台裁切 (API-018)
         </el-button>
+      </div>
+
+      <!-- DEV-030 工艺路由标签与锁纹理白底图遥测条 -->
+      <div class="craft-route-row" data-testid="craft-route-banner">
+        <el-tag
+          :type="isCurrentCraftNonRegular ? 'warning' : 'primary'"
+          effect="dark"
+          size="small"
+          data-testid="craft-complexity-badge"
+        >
+          {{ formatCraftTagLabel(currentCraftTag) }}
+        </el-tag>
+        <el-tag
+          :type="
+            currentRouteMode === 'AI_BATCH'
+              ? 'success'
+              : currentRouteMode === 'MANUAL_DESIGNER'
+                ? 'warning'
+                : 'info'
+          "
+          size="small"
+          effect="plain"
+          data-testid="white-bg-route-mode-badge"
+        >
+          当前分流：{{
+            currentRouteMode === 'AI_BATCH'
+              ? 'AI 锁纹理批处理 (AI_BATCH)'
+              : currentRouteMode === 'MANUAL_DESIGNER'
+                ? '设计师人工精修队列 (MANUAL_DESIGNER)'
+                : '待触发 (PENDING)'
+          }}
+        </el-tag>
+        <span
+          v-if="currentRoutingReason"
+          class="routing-reason-text"
+          data-testid="routing-reason-text"
+        >
+          分流依据：{{ currentRoutingReason }}
+        </span>
+      </div>
+
+      <!-- 遥测结果徽标：纯白底 RGB(255,255,255) / 核心纹理零重绘 SSIM / ΔE2000 -->
+      <div
+        v-if="currentBgPureWhiteOk !== null || currentSsim !== null || currentDeltaE !== null"
+        class="telemetry-bar"
+        data-testid="white-bg-telemetry-bar"
+      >
+        <el-tag
+          v-if="currentBgPureWhiteOk !== null"
+          :type="currentBgPureWhiteOk ? 'success' : 'danger'"
+          size="small"
+          effect="dark"
+          data-testid="bg-pure-white-badge"
+        >
+          {{
+            currentBgPureWhiteOk
+              ? `纯白底校验通过 · ${formattedBgCornerRgb}`
+              : `纯白底未达标 · ${formattedBgCornerRgb}`
+          }}
+        </el-tag>
+        <el-tag
+          v-if="currentSsim !== null && !isSsimCircuitBroken && !ssimBelowMin"
+          type="success"
+          size="small"
+          effect="plain"
+          data-testid="texture-lock-badge"
+        >
+          核心纹理零重绘锁定 · SSIM {{ currentSsim }} ≥ {{ effectiveMinSsim }}
+        </el-tag>
+        <el-tag
+          v-if="currentDeltaE !== null"
+          :type="deltaEExceeded ? 'danger' : 'success'"
+          size="small"
+          effect="plain"
+          data-testid="pipeline-delta-e-badge"
+        >
+          CIELAB ΔE2000: {{ currentDeltaE }} (≤ {{ effectiveMaxDeltaE }})
+        </el-tag>
+      </div>
+
+      <!-- SSIM < 0.9800 纹理保真熔断转人工红框 -->
+      <div
+        v-if="isSsimCircuitBroken"
+        class="banner-danger"
+        data-testid="ssim-circuit-broken-banner"
+      >
+        <el-icon><WarningFilled /></el-icon>
+        <div>
+          <strong>SSIM 纹理保真熔断转人工 (MANUAL_DESIGNER)</strong>
+          <div>
+            核心面料高频纹理 SSIM={{ currentSsim ?? '—' }} 低于保真门限 {{ effectiveMinSsim }}，系统已自动阻断 AI 输出并分流至设计师人工精修队列！
+          </div>
+        </div>
+      </div>
+
+      <!-- 异步 Celery 任务入队提示 -->
+      <div
+        v-if="currentAsyncTaskId"
+        class="banner-info"
+        data-testid="white-bg-async-queued-banner"
+      >
+        异步白底图流水线已提交至 Celery 队列（<code>queue_ai_patrol</code>），Task ID：
+        <code class="mono">{{ currentAsyncTaskId }}</code>
+      </div>
+
+      <!-- 四平台多尺寸锁纹理白底成品画廊 + 一键载入 API-019 叠影比对 -->
+      <div
+        v-if="generatedCrops.length > 0"
+        class="crop-gallery-box"
+        data-testid="white-bg-crop-gallery"
+      >
+        <div class="crop-gallery-head">
+          <strong>四平台多尺寸纯白底成品（严禁修改 raw-vault · 存入 biz-assets/white-bg/）</strong>
+          <el-button
+            v-if="canLoadAlignedOverlay"
+            size="small"
+            type="success"
+            plain
+            :loading="loadingCompareCropKey === preferredOverlayCropKey"
+            data-testid="load-aligned-overlay-btn"
+            @click="loadCropIntoOverlayCompare()"
+          >
+            载入右侧叠影色差审核 (API-019)
+          </el-button>
+        </div>
+        <div class="crop-grid">
+          <article
+            v-for="crop in generatedCrops"
+            :key="crop.crop_key"
+            class="crop-card"
+            :data-testid="`white-bg-crop-card-${crop.crop_key}`"
+          >
+            <div class="crop-thumb">
+              <img
+                v-if="cropBlobUrls[crop.crop_key]"
+                :src="cropBlobUrls[crop.crop_key]"
+                :alt="crop.label"
+                class="crop-thumb-img"
+              />
+              <div v-else class="crop-thumb-placeholder">
+                <span>{{ crop.width }}×{{ crop.height }}</span>
+                <small>{{ crop.platform_hint }}</small>
+              </div>
+            </div>
+            <div class="crop-meta">
+              <div class="crop-title">{{ crop.label }}</div>
+              <div class="crop-sub">
+                {{ crop.platform_hint }} · {{ crop.width }}×{{ crop.height }}
+                <template v-if="crop.size_bytes > 0">
+                  · {{ Math.max(1, Math.round(crop.size_bytes / 1024)) }}KB
+                </template>
+              </div>
+              <div class="crop-footer">
+                <el-tag
+                  :type="crop.bg_pure_white_ok ? 'success' : 'danger'"
+                  size="small"
+                  effect="plain"
+                >
+                  {{ crop.bg_pure_white_ok ? 'RGB(255,255,255)' : '底色待复核' }}
+                </el-tag>
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :loading="loadingCompareCropKey === crop.crop_key"
+                  :data-testid="`load-crop-compare-btn-${crop.crop_key}`"
+                  @click="loadCropIntoOverlayCompare(crop.crop_key, `${crop.label} (${crop.width}×${crop.height})`)"
+                >
+                  载入叠影比对
+                </el-button>
+              </div>
+            </div>
+          </article>
+        </div>
       </div>
     </div>
 
@@ -836,6 +1386,7 @@ defineExpose({
     <ImageOverlayCompare
       :raw-url="rawDisplayUrl"
       :candidate-url="candidateDisplayUrl"
+      :candidate-label="candidateDisplayLabel"
       :raw-sha256="currentRawSha256"
     />
 
@@ -1184,5 +1735,120 @@ defineExpose({
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.craft-route-row,
+.telemetry-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.routing-reason-text {
+  font-size: 12px;
+  color: #475569;
+}
+
+.banner-info {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #eff6ff;
+  border: 1px solid #93c5fd;
+  color: #1e40af;
+  font-size: 12px;
+}
+
+.crop-gallery-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+}
+
+.crop-gallery-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.crop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.crop-card {
+  display: flex;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.crop-thumb {
+  width: 68px;
+  height: 68px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.crop-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.crop-thumb-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  text-align: center;
+  font-size: 10px;
+  color: #64748b;
+  padding: 4px;
+}
+
+.crop-meta {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+}
+
+.crop-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.crop-sub {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.crop-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 </style>

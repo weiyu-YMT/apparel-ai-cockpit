@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import status
@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import serialize_audit_snapshot, write_audit_log
+from app.core.config import get_settings
 from app.core.exceptions import BizError, ErrorCode
 from app.core.logging import SHANGHAI_TZ
 from app.core.optimistic_lock import assert_version_match, update_with_version
@@ -35,7 +36,58 @@ from app.schemas.visual_listing import (
 _HUNDRED = Decimal("100")
 _RATIO_1_1 = Decimal("1")
 _RATIO_3_4 = Decimal("0.75")
+_TWO_DP = Decimal("0.01")
+_FOUR_DP = Decimal("0.0001")
+_DEFAULT_CHK032_MAX_DELTA_E = Decimal("2.50")
+_DEFAULT_CHK032_MIN_SSIM = Decimal("0.9800")
 _IMAGE_EXTS: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".webp")
+_CUSTOM_BENCHMARK_KEYS: frozenset[str] = frozenset(
+    {"updated_at", "updated_by_name", "color_temp_k", "exposure_ev", "color_family", "min_texture_ssim"}
+)
+
+
+def resolve_chk032_thresholds(
+    bench: dict[str, Any] | None,
+    chk032_cfg: RuleConfig | None,
+) -> tuple[Decimal, Decimal]:
+    """Resolve dynamic CHK-032 (max_delta_e, min_texture_ssim) with custom benchmark override.
+
+    An untouched DDL column default (`{"max_delta_e": 2.5}` with no designer customization keys)
+    defers to the live `cfg_check_rule_dict(CHK-032)` threshold so dynamic rule updates take
+    effect immediately across all uncustomized visual packages.
+    """
+    rule_de = (
+        chk032_cfg.get_decimal("max_delta_e", _DEFAULT_CHK032_MAX_DELTA_E)
+        if chk032_cfg
+        else _DEFAULT_CHK032_MAX_DELTA_E
+    ).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+    rule_ssim = (
+        chk032_cfg.get_decimal("min_texture_ssim", _DEFAULT_CHK032_MIN_SSIM)
+        if chk032_cfg
+        else _DEFAULT_CHK032_MIN_SSIM
+    ).quantize(_FOUR_DP, rounding=ROUND_HALF_UP)
+
+    if not bench:
+        return rule_de, rule_ssim
+
+    is_customized = bool(set(bench.keys()) & _CUSTOM_BENCHMARK_KEYS)
+    raw_de = bench.get("max_delta_e")
+    eff_de = rule_de
+    if raw_de is not None and (is_customized or str(raw_de) not in ("2.5", "2.50")):
+        try:
+            eff_de = Decimal(str(raw_de)).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            eff_de = rule_de
+
+    raw_ssim = bench.get("min_texture_ssim")
+    eff_ssim = rule_ssim
+    if raw_ssim is not None:
+        try:
+            eff_ssim = Decimal(str(raw_ssim)).quantize(_FOUR_DP, rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            eff_ssim = rule_ssim
+
+    return eff_de, eff_ssim
 
 
 def _normalize_asset_entry(item: VisualAssetMeta | str | dict[str, Any]) -> dict[str, Any]:
@@ -272,11 +324,41 @@ async def _load_required_skc_maps(
     return maps
 
 
+def _is_biz_asset_s3_entry(entry: Any, biz_bucket: str) -> bool:
+    """Return True only when white-bg entry points to a real MinIO biz-assets S3 object."""
+    prefix = f"s3://{biz_bucket}/"
+    if isinstance(entry, dict):
+        key_val = entry.get("key")
+        if isinstance(key_val, str) and key_val.strip():
+            return True
+        url_val = str(entry.get("url") or "")
+        return url_val.startswith(prefix)
+    return isinstance(entry, str) and entry.startswith(prefix)
+
+
+def _resolve_white_bg_preview_path(
+    spu_code: str,
+    wb_urls: dict[str, Any],
+    biz_bucket: str,
+) -> str | None:
+    if not wb_urls:
+        return None
+    if "aligned_master" in wb_urls and _is_biz_asset_s3_entry(
+        wb_urls["aligned_master"], biz_bucket
+    ):
+        return f"/api/v1/visual/packages/{spu_code}/white-bg-preview/aligned_master"
+    for crop_key, entry in wb_urls.items():
+        if _is_biz_asset_s3_entry(entry, biz_bucket):
+            return f"/api/v1/visual/packages/{spu_code}/white-bg-preview/{crop_key}"
+    return None
+
+
 def _pkg_to_summary(
     pkg: VisAssetPackage,
     spu: ProdSpuMaster,
     required_skc_map: dict[str, str],
     rule_cfg: RuleConfig | None,
+    chk032_cfg: RuleConfig | None = None,
 ) -> VisualPackageSummary:
     ev = evaluate_five_slot_package(
         main_1x1=list(pkg.main_1x1_urls_json or []),
@@ -289,6 +371,19 @@ def _pkg_to_summary(
     )
     comp_status: PackageCompleteStatus = (
         "COMPLETE" if pkg.package_complete_status == "COMPLETE" else "INCOMPLETE"
+    )
+    bench = dict(pkg.lighting_benchmark_json or {})
+    wb_meta = bench.get("white_bg_pipeline_meta")
+    meta_dict = wb_meta if isinstance(wb_meta, dict) else {}
+    wb_urls = dict(pkg.white_bg_urls_json or {})
+    biz_bucket = get_settings().S3_BUCKET_BIZ_ASSETS
+    aligned_preview = _resolve_white_bg_preview_path(spu.spu_code, wb_urls, biz_bucket)
+    eff_max_de, eff_min_ssim = resolve_chk032_thresholds(bench, chk032_cfg)
+    corner_raw = meta_dict.get("bg_corner_rgb")
+    corner_rgb = (
+        [int(x) for x in corner_raw[:3]]
+        if isinstance(corner_raw, list) and len(corner_raw) >= 3
+        else None
     )
     return VisualPackageSummary(
         package_id=pkg.id,
@@ -323,10 +418,16 @@ def _pkg_to_summary(
         texture_ssim_score=(
             f"{pkg.texture_ssim_score:.4f}" if pkg.texture_ssim_score is not None else None
         ),
-        max_delta_e=str((pkg.lighting_benchmark_json or {}).get("max_delta_e", "2.50")),
-        min_texture_ssim=str((pkg.lighting_benchmark_json or {}).get("min_texture_ssim", "0.9800")),
+        max_delta_e=f"{eff_max_de:.2f}",
+        min_texture_ssim=f"{eff_min_ssim:.4f}",
         color_audit_status=pkg.color_audit_status,
         white_bg_route_mode=pkg.white_bg_route_mode,
+        craft_complexity_tag=spu.craft_complexity_tag,
+        routing_reason=str(meta_dict.get("routing_reason") or ""),
+        ssim_circuit_broken=bool(meta_dict.get("ssim_circuit_broken", False)),
+        bg_pure_white_ok=bool(meta_dict.get("bg_pure_white_ok", False)),
+        bg_corner_rgb=corner_rgb,
+        aligned_master_preview_path=aligned_preview,
         version=pkg.version,
         updated_at=to_shanghai_iso(pkg.updated_at),
     )
@@ -370,9 +471,10 @@ async def list_visual_packages(
     spu_ids = [int(spu.id) for _, spu in page_rows]
     skc_maps = await _load_required_skc_maps(session, spu_ids)
     rule_cfg = await RuleLoader.get_rule(session, "CHK-025")
+    chk032_cfg = await RuleLoader.get_rule(session, "CHK-032")
 
     records = [
-        _pkg_to_summary(pkg, spu, skc_maps.get(spu.id, {}), rule_cfg)
+        _pkg_to_summary(pkg, spu, skc_maps.get(spu.id, {}), rule_cfg, chk032_cfg)
         for pkg, spu in page_rows
     ]
     return PaginatedData[VisualPackageSummary](
@@ -413,7 +515,8 @@ async def get_visual_package_detail(
     skc_maps = await _load_required_skc_maps(session, [spu.id])
     req_skc = skc_maps.get(spu.id, {})
     rule_cfg = await RuleLoader.get_rule(session, "CHK-025")
-    base = _pkg_to_summary(pkg, spu, req_skc, rule_cfg)
+    chk032_cfg = await RuleLoader.get_rule(session, "CHK-032")
+    base = _pkg_to_summary(pkg, spu, req_skc, rule_cfg, chk032_cfg)
     return VisualPackageDetail(
         **base.model_dump(),
         raw_archive_urls_json=list(pkg.raw_archive_urls_json or []),
