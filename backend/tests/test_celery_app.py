@@ -28,6 +28,11 @@ def test_celery_configuration_matches_spec_07() -> None:
     for queue in celery_app.conf.task_queues:
         assert queue.routing_key == queue.name
 
+    assert "job-001-po-delivery-scan-daily" in celery_app.conf.beat_schedule
+    job_001 = celery_app.conf.beat_schedule["job-001-po-delivery-scan-daily"]
+    assert job_001["task"] == "app.tasks.patrol.scan_po_delivery_deadlines"
+    assert job_001["options"]["queue"] == "queue_patrol"
+
     assert "job-002-sample-overdue-escalation-daily" in celery_app.conf.beat_schedule
     job_002 = celery_app.conf.beat_schedule["job-002-sample-overdue-escalation-daily"]
     assert job_002["task"] == "app.tasks.patrol.scan_sample_overdue_and_escalate"
@@ -57,6 +62,11 @@ def test_celery_configuration_matches_spec_07() -> None:
     job_008 = celery_app.conf.beat_schedule["job-008-daily-compliance-patrol"]
     assert job_008["task"] == "app.tasks.ai_patrol.run_daily_compliance_patrol"
     assert job_008["options"]["queue"] == "queue_ai_patrol"
+
+    assert "job-009-wms-po-reconcile-daily" in celery_app.conf.beat_schedule
+    job_009 = celery_app.conf.beat_schedule["job-009-wms-po-reconcile-daily"]
+    assert job_009["task"] == "app.tasks.integration.run_wms_po_inbound_reconcile"
+    assert job_009["options"]["queue"] == "queue_integration"
 
     assert "job-010-sla-overdue-escalation-15m" in celery_app.conf.beat_schedule
     job_010 = celery_app.conf.beat_schedule["job-010-sla-overdue-escalation-15m"]

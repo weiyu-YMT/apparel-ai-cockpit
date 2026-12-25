@@ -198,6 +198,7 @@ ROLE_BASE_PERMISSIONS: dict[RoleCode, frozenset[str]] = {
             "ops:inventory:report_abnormal",
             "ops:orders:read",
             "ops:orders:urge",
+            "proc:po:read",
             "proc:inbound:reconcile",
             "cs:assistant:use",
             "cs:qc_defect:warehouse_sign",
@@ -291,6 +292,7 @@ DEPT_HEAD_EXTRA_PERMISSIONS: dict[str, frozenset[str]] = {
             "supplier:profile:read",
             "supplier:profile:write",
             "supplier:incident:dept_approve",
+            "proc:po:read",
             "proc:cost:view",
             "cs:assistant:use",
         }

@@ -27,6 +27,7 @@ celery_app = Celery(
         "app.tasks.erp_tasks",
         "app.tasks.inventory_tasks",
         "app.tasks.live_schedule_tasks",
+        "app.tasks.procurement_tasks",
         "app.tasks.risk_patrol_tasks",
         "app.tasks.supplier_sample_tasks",
     ],
@@ -56,6 +57,11 @@ celery_app.conf.update(
     broker_connection_retry_on_startup=True,
     # JOB-002 (DEV-010), JOB-004 (DEV-008), JOB-010 (DEV-006) & Monday supplier patrol registered
     beat_schedule={
+        "job-001-po-delivery-scan-daily": {
+            "task": "app.tasks.patrol.scan_po_delivery_deadlines",
+            "schedule": crontab(hour=8, minute=30),
+            "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
+        },
         "job-002-sample-overdue-escalation-daily": {
             "task": "app.tasks.patrol.scan_sample_overdue_and_escalate",
             "schedule": crontab(hour=9, minute=0),
@@ -85,6 +91,11 @@ celery_app.conf.update(
             "task": "app.tasks.ai_patrol.run_daily_compliance_patrol",
             "schedule": crontab(hour="10,18", minute=0),
             "options": {"queue": "queue_ai_patrol", "routing_key": "queue_ai_patrol"},
+        },
+        "job-009-wms-po-reconcile-daily": {
+            "task": "app.tasks.integration.run_wms_po_inbound_reconcile",
+            "schedule": crontab(hour=21, minute=0),
+            "options": {"queue": "queue_integration", "routing_key": "queue_integration"},
         },
         "job-010-sla-overdue-escalation-15m": {
             "task": "app.tasks.patrol.scan_overdue_alerts_and_escalate",
