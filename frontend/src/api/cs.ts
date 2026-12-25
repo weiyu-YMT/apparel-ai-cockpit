@@ -9,6 +9,7 @@ import http, {
 
 export type CsActionType =
   | 'GET_SPU_CARD'
+  | 'IMAGE_SEARCH'
   | 'QA_ASK'
   | 'QA_DRAFT'
   | 'QA_PUBLISH'
@@ -137,7 +138,74 @@ export interface CsAssistantResponse {
   focus_channel: CsChannelCode | null
   candidate_spus: CsSpuSearchCandidate[]
   spu_param_card: CsSpuParamCard
+  image_search_result?: CsImageSearchResponse | null
+  top_matches?: CsImageSearchMatchItem[]
+  degraded_to_manual?: boolean
   operated_at: string
+}
+
+// =====================================================================
+// DEV-031: API-032 IMAGE_SEARCH (pgvector HNSW Local-Detail Search <=3s)
+// =====================================================================
+
+export type CsImageSalesStatus = 'ON_SALE' | 'PROMO_PAUSED' | 'OUT_OF_STOCK' | 'DRAFT'
+
+export interface CsImageSearchMatchItem {
+  rank: number
+  spu_code: string
+  spu_name: string
+  standard_title: string
+  category_name: string
+  main_image_url: string | null
+  matched_slice_type: string
+  matched_slice_label: string
+  similarity_score: string
+  similarity_pct: string
+  total_available_stock: number
+  in_stock_qty: number
+  channel_stocks: Record<CsChannelCode, number>
+  stock_status: CsStockStatus
+  sales_status: CsImageSalesStatus | string
+  master_status: string
+  promotion_paused: boolean
+  default_ship_window: string
+  is_low_confidence: boolean
+}
+
+export interface CsImageSearchResponse {
+  api_id: string
+  action: 'IMAGE_SEARCH'
+  elapsed_ms: number
+  sla_ms: number
+  within_sla: boolean
+  low_confidence_threshold: string
+  low_confidence_warning: boolean
+  manual_guidance_tip: string
+  degraded_to_manual: boolean
+  degraded_reason: string
+  indexed_spu_count: number
+  top_matches: CsImageSearchMatchItem[]
+  operated_at: string
+}
+
+export interface CsImageSearchStatsResponse {
+  indexed_spu_count: number
+  indexed_vector_count: number
+  embedding_dim: number
+  index_type: string
+  sla_ms: number
+}
+
+export interface CsImageIndexRequest {
+  spu_code: string
+  package_id?: number | null
+  images?: Array<{
+    slice_type: string
+    slice_label?: string
+    source_url?: string
+    image_base64: string
+  }>
+  include_storage_assets?: boolean
 }
 
 // =====================================================================
@@ -632,4 +700,109 @@ export async function getCsMonthlyDefectComparison(
     { params },
   )
   return response.data.data
+}
+
+export async function searchCsByImage(
+  file: File,
+  options: {
+    top_k?: number
+    channel_code?: CsChannelCode | null
+    signal?: AbortSignal
+  } = {},
+): Promise<CsImageSearchResponse> {
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('top_k', String(options.top_k ?? 5))
+  if (options.channel_code) {
+    formData.append('channel_code', options.channel_code)
+  }
+  const response = await http.post<ApiResponse<CsImageSearchResponse>>(
+    '/v1/cs/image-search',
+    formData,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 15000,
+      signal: options.signal,
+      meta: { skipErrorToast: true },
+    },
+  )
+  return response.data.data
+}
+
+export async function searchCsByImageBase64(payload: {
+  image_base64: string
+  top_k?: number
+  channel_code?: CsChannelCode | null
+  signal?: AbortSignal
+}): Promise<CsImageSearchResponse> {
+  const response = await http.post<ApiResponse<CsAssistantResponse>>(
+    '/v1/cs/assistant-and-qc-loop',
+    {
+      action: 'IMAGE_SEARCH',
+      image_base64: payload.image_base64,
+      top_k: payload.top_k ?? 5,
+      channel_code: payload.channel_code ?? null,
+    },
+    {
+      timeout: 15000,
+      signal: payload.signal,
+      meta: { skipErrorToast: true },
+    },
+  )
+  const data = response.data.data
+  if (data.image_search_result) {
+    return data.image_search_result
+  }
+  return {
+    api_id: data.api_id || 'API-032',
+    action: 'IMAGE_SEARCH',
+    elapsed_ms: data.query_ms ?? 0,
+    sla_ms: 3000,
+    within_sla: (data.query_ms ?? 0) <= 3000,
+    low_confidence_threshold: '0.6500',
+    low_confidence_warning: (data.top_matches ?? []).length === 0,
+    manual_guidance_tip: '',
+    degraded_to_manual: Boolean(data.degraded_to_manual),
+    degraded_reason: '',
+    indexed_spu_count: 0,
+    top_matches: data.top_matches ?? [],
+    operated_at: data.operated_at,
+  }
+}
+
+export async function getCsImageSearchStats(): Promise<CsImageSearchStatsResponse> {
+  const response = await http.get<ApiResponse<CsImageSearchStatsResponse>>(
+    '/v1/cs/image-search/stats',
+    {
+      meta: { skipErrorToast: true },
+    },
+  )
+  return response.data.data
+}
+
+export async function indexCsVisualVectors(
+  payload: CsImageIndexRequest,
+): Promise<Record<string, unknown>> {
+  const response = await http.post<ApiResponse<Record<string, unknown>>>(
+    '/v1/cs/image-search/index',
+    payload,
+    { timeout: 30000 },
+  )
+  return response.data.data
+}
+
+export async function fetchCsAuthorizedPreviewBlobUrl(path: string): Promise<string | null> {
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return null
+  }
+  const trimmed = path.trim()
+  if (!trimmed) {
+    return null
+  }
+  const relativePath = trimmed.startsWith('/api/') ? trimmed.slice(4) : trimmed
+  const response = await http.get<Blob>(relativePath, {
+    responseType: 'blob',
+    meta: { skipErrorToast: true },
+  })
+  return response.data ? URL.createObjectURL(response.data) : null
 }

@@ -21,6 +21,8 @@ from app.schemas.ops_insight_progress import PiiRedactionSummary
 
 CsActionType = Literal[
     "GET_SPU_CARD",
+    "IMAGE_SEARCH",
+    "INDEX_VISUAL_VECTORS",
     "QA_ASK",
     "QA_DRAFT",
     "QA_PUBLISH",
@@ -30,6 +32,17 @@ CsActionType = Literal[
     "SIGN_WAREHOUSE_WARN",
     "CLOSE_DEFECT_LOOP",
 ]
+CsVisualSliceType = Literal[
+    "FULL_GARMENT",
+    "WHITE_BG",
+    "DETAIL_SLICE",
+    "CROP_UPPER_COLLAR",
+    "CROP_CENTER_FABRIC",
+    "CROP_LOWER_CUFF",
+    "CROP_LEFT_SLEEVE",
+    "CROP_RIGHT_SLEEVE",
+]
+CsSalesStatus = Literal["ON_SALE", "PROMO_PAUSED", "OUT_OF_STOCK", "DRAFT"]
 CsChannelCode = Literal["DOUYIN", "TMALL", "WECHAT_VIDEO", "XIAOHONGSHU"]
 CsMatchedBy = Literal["EXACT_SPU_CODE", "SKU_CODE", "PLATFORM_ITEM_ID", "KEYWORD_MATCH"]
 CsStockStatus = Literal["IN_STOCK", "LOW_STOCK", "OUT_OF_STOCK"]
@@ -60,11 +73,29 @@ class CsDefectRowInput(BaseModel):
     supplier_batch_hint: str | None = Field(default=None, max_length=64)
 
 
+class CsVisualIndexImageInput(BaseModel):
+    """Direct base64 image slice submitted for sync pgvector HNSW indexing."""
+
+    slice_type: CsVisualSliceType = "FULL_GARMENT"
+    slice_label: str | None = Field(default=None, max_length=64)
+    source_url: str | None = Field(default=None, max_length=512)
+    image_base64: str = Field(..., min_length=8)
+
+
+class CsVisualVectorIndexRequest(BaseModel):
+    """Explicit sync pgvector HNSW indexing payload (`POST /api/v1/cs/image-search/index`)."""
+
+    spu_code: str = Field(..., min_length=3, max_length=32)
+    package_id: int | None = Field(default=None, ge=1)
+    images: list[CsVisualIndexImageInput] = Field(default_factory=list, max_length=12)
+    include_storage_assets: bool = True
+
+
 class CsAssistantActionRequest(BaseModel):
     """API-032 POST /api/v1/cs/assistant-and-qc-loop request payload (Mode A + Mode B)."""
 
     action: CsActionType = "GET_SPU_CARD"
-    # Mode A (GET_SPU_CARD — 100% DEV-012 backward compatible)
+    # Mode A (GET_SPU_CARD & IMAGE_SEARCH — 100% DEV-012 backward compatible)
     spu_code: str | None = Field(default=None, max_length=64, description="精确标准货号")
     keyword: str | None = Field(
         default=None,
@@ -79,6 +110,11 @@ class CsAssistantActionRequest(BaseModel):
         default=True,
         description="是否同时返回全店通用已审核标准话术（spu_id IS NULL）",
     )
+    # DEV-031 IMAGE_SEARCH & INDEX_VISUAL_VECTORS fields
+    image_base64: str | None = Field(default=None, description="买家局部图 Base64（支持 DataURL）")
+    top_k: int = Field(default=5, ge=1, le=20, description="以图搜款召回候选款数量（默认 TOP5）")
+    index_images_base64: list[CsVisualIndexImageInput] = Field(default_factory=list, max_length=12)
+    include_storage_assets: bool = True
     # Mode B shared fields (REQ-014 / REQ-056 / REQ-057)
     entry_id: int | None = Field(default=None, ge=1)
     issue_theme_tag: str | None = Field(default=None, max_length=64)
@@ -356,6 +392,71 @@ class CsMonthlyQualityComparisonResponse(DesensitizedBaseModel):
     generated_at: str
 
 
+class CsImageSearchMatchItem(DesensitizedBaseModel):
+    """One TOP5 pgvector HNSW visual match candidate (strict CS allowlist: 0 cost/supplier fields)."""
+
+    rank: int = Field(..., ge=1)
+    spu_code: str
+    spu_name: str
+    standard_title: str = ""
+    category_name: str = ""
+    main_image_url: str | None = None
+    matched_slice_type: str = "FULL_GARMENT"
+    matched_slice_label: str = "全衣主图"
+    similarity_score: str = "0.0000"
+    similarity_pct: str = "0.0"
+    total_available_stock: int = Field(default=0, ge=0)
+    in_stock_qty: int = Field(default=0, ge=0)
+    channel_stocks: dict[str, int] = Field(default_factory=dict)
+    stock_status: CsStockStatus = "OUT_OF_STOCK"
+    sales_status: CsSalesStatus = "ON_SALE"
+    master_status: str = "VALIDATED_ACTIVE"
+    promotion_paused: bool = False
+    default_ship_window: str = "48H"
+    is_low_confidence: bool = False
+
+
+class CsImageSearchResponse(DesensitizedBaseModel):
+    """Response for `POST /api/v1/cs/image-search` & `API-032 IMAGE_SEARCH` (REQ-054 / TC-029)."""
+
+    api_id: str = "API-032"
+    action: Literal["IMAGE_SEARCH"] = "IMAGE_SEARCH"
+    elapsed_ms: int = Field(default=0, ge=0)
+    sla_ms: int = 3000
+    within_sla: bool = True
+    low_confidence_threshold: str = "0.6500"
+    low_confidence_warning: bool = False
+    manual_guidance_tip: str = ""
+    degraded_to_manual: bool = False
+    degraded_reason: str = ""
+    indexed_spu_count: int = 0
+    top_matches: list[CsImageSearchMatchItem] = Field(default_factory=list)
+    operated_at: str
+
+
+class CsImageSearchStatsResponse(DesensitizedBaseModel):
+    """Readiness stats for PG16 pgvector HNSW visual search index (`GET /api/v1/cs/image-search/stats`)."""
+
+    indexed_spu_count: int = 0
+    indexed_vector_count: int = 0
+    embedding_dim: int = 512
+    index_type: str = "HNSW_COSINE"
+    sla_ms: int = 3000
+
+
+class CsVisualVectorIndexResponse(DesensitizedBaseModel):
+    """Result payload after indexing multi-scale garment slices into pgvector HNSW."""
+
+    spu_code: str
+    package_id: int
+    embedding_dim: int = 512
+    embedding_model: str = "apparel-multiscale-512-v1"
+    indexed_slice_count: int = 0
+    slice_keys: list[str] = Field(default_factory=list)
+    audit_log_id: int | None = None
+    operated_at: str
+
+
 class CsAssistantResponse(DesensitizedBaseModel):
     """API-032 POST /api/v1/cs/assistant-and-qc-loop unified response (Mode A + Mode B)."""
 
@@ -367,6 +468,10 @@ class CsAssistantResponse(DesensitizedBaseModel):
     focus_channel: CsChannelCode | None = None
     candidate_spus: list[CsSpuSearchCandidate] = Field(default_factory=list)
     spu_param_card: CsSpuParamCard | None = None
+    # DEV-031 Image Search & Vector Index payloads
+    image_search_result: CsImageSearchResponse | None = None
+    top_matches: list[CsImageSearchMatchItem] = Field(default_factory=list)
+    vector_index_result: CsVisualVectorIndexResponse | None = None
     # Mode B structured payloads
     qa_item: CsQaScriptItem | None = None
     script_item: CsQaScriptItem | None = None

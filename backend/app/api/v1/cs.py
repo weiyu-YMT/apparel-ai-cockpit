@@ -17,9 +17,20 @@ from app.schemas.cs import (
     CsComplaintExcelImportResponse,
     CsDefectImportResponse,
     CsDefectReviewListResponse,
+    CsImageSearchResponse,
+    CsImageSearchStatsResponse,
     CsMonthlyQualityComparisonResponse,
     CsQaScriptItem,
     CsSpuSearchCandidate,
+    CsVisualVectorIndexRequest,
+    CsVisualVectorIndexResponse,
+)
+from app.services.cs_image_search_service import (
+    MAX_QUERY_IMAGE_BYTES,
+    decode_cs_image_base64,
+    get_image_search_stats,
+    index_visual_package_vectors,
+    search_similar_styles_by_image,
 )
 from app.services.cs_qc_service import (
     build_complaints_template_xlsx,
@@ -95,6 +106,66 @@ async def api_032_cs_assistant_and_qc_loop(
             include_general_scripts=body.include_general_scripts,
         )
         return ApiResponse[CsAssistantResponse](data=data)
+
+    if body.action == "IMAGE_SEARCH":
+        await _require_any_cs_perm(
+            session,
+            request,
+            user_ctx,
+            {"cs:assistant:use"},
+            action_label="IMAGE_SEARCH",
+            denied_msg="缺少客服以图搜款权限(cs:assistant:use)，操作已拦截",
+        )
+        if not body.image_base64:
+            raise BizError(ErrorCode.INVALID_PARAM_OR_ENUM, "IMAGE_SEARCH 必须传入 image_base64 截图数据")
+        img_bytes = decode_cs_image_base64(body.image_base64)
+        img_res = await search_similar_styles_by_image(
+            session,
+            image_bytes=img_bytes,
+            top_k=body.top_k,
+            channel_code=body.channel_code,
+        )
+        return ApiResponse[CsAssistantResponse](
+            data=CsAssistantResponse(
+                action="IMAGE_SEARCH",
+                query_ms=img_res.elapsed_ms,
+                focus_channel=body.channel_code,
+                image_search_result=img_res,
+                top_matches=img_res.top_matches,
+                degraded_to_manual=img_res.degraded_to_manual,
+                operated_at=img_res.operated_at,
+            )
+        )
+
+    if body.action == "INDEX_VISUAL_VECTORS":
+        await _require_any_cs_perm(
+            session,
+            request,
+            user_ctx,
+            {"visual:package:write", "visual:white_bg:run", "cs:script:approve"},
+            action_label="INDEX_VISUAL_VECTORS",
+            denied_msg="缺少视觉向量索引构建权限，操作已拦截",
+        )
+        if not body.spu_code:
+            raise BizError(ErrorCode.INVALID_PARAM_OR_ENUM, "INDEX_VISUAL_VECTORS 必须指定 spu_code")
+        idx_res = await index_visual_package_vectors(
+            session,
+            user_ctx,
+            CsVisualVectorIndexRequest(
+                spu_code=body.spu_code,
+                images=list(body.index_images_base64),
+                include_storage_assets=body.include_storage_assets,
+            ),
+            client_ip=client_ip,
+        )
+        return ApiResponse[CsAssistantResponse](
+            data=CsAssistantResponse(
+                action="INDEX_VISUAL_VECTORS",
+                vector_index_result=idx_res,
+                audit_log_id=idx_res.audit_log_id,
+                operated_at=idx_res.operated_at,
+            )
+        )
 
     if body.action in ("QA_ASK", "COMPLAINT_POLISH"):
         req_any = {"cs:assistant:use"}
@@ -284,6 +355,57 @@ async def api_get_monthly_quality_comparison(
         spu_code=spu_code,
     )
     return ApiResponse[CsMonthlyQualityComparisonResponse](data=data)
+
+
+@router.get("/image-search/stats", response_model=ApiResponse[CsImageSearchStatsResponse])
+async def api_get_cs_image_search_stats(
+    _user_ctx: UserContext = Depends(require_perms("cs:assistant:use")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[CsImageSearchStatsResponse]:
+    """Return PG16 pgvector HNSW visual search index readiness stats for PAGE-014."""
+    stats = await get_image_search_stats(session)
+    return ApiResponse[CsImageSearchStatsResponse](data=stats)
+
+
+@router.post("/image-search", response_model=ApiResponse[CsImageSearchResponse])
+async def api_cs_image_search_multipart(
+    file: UploadFile = File(...),
+    top_k: int = Form(default=5, ge=1, le=20),
+    channel_code: CsChannelCode | None = Form(default=None),
+    _user_ctx: UserContext = Depends(require_perms("cs:assistant:use")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[CsImageSearchResponse]:
+    """Multipart Ctrl+V screenshot / local detail image search (REQ-054 / <=3s pgvector HNSW TOP5)."""
+    file_bytes = await file.read(MAX_QUERY_IMAGE_BYTES + 1)
+    data = await search_similar_styles_by_image(
+        session,
+        image_bytes=file_bytes,
+        top_k=top_k,
+        channel_code=channel_code,
+    )
+    return ApiResponse[CsImageSearchResponse](data=data)
+
+
+@router.post("/image-search/index", response_model=ApiResponse[CsVisualVectorIndexResponse])
+@idempotent(api_code="API-032-VECTOR-INDEX", required=False)
+async def api_cs_index_visual_vectors(
+    body: CsVisualVectorIndexRequest,
+    request: Request,
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[CsVisualVectorIndexResponse]:
+    """Explicit sync pgvector HNSW multi-scale indexing for a visual package."""
+    await _require_any_cs_perm(
+        session,
+        request,
+        user_ctx,
+        {"visual:package:write", "visual:white_bg:run", "cs:script:approve"},
+        action_label="INDEX_VISUAL_VECTORS",
+        denied_msg="缺少视觉向量索引构建权限，操作已拦截",
+    )
+    client_ip = request.client.host if request.client else ""
+    data = await index_visual_package_vectors(session, user_ctx, body, client_ip=client_ip)
+    return ApiResponse[CsVisualVectorIndexResponse](data=data)
 
 
 @router.get("/spu-cards/search", response_model=ApiResponse[list[CsSpuSearchCandidate]])

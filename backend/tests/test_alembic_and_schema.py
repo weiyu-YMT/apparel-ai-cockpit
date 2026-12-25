@@ -28,10 +28,11 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import get_settings
 from app.models import ALL_ORM_MODELS, Base, GovAuditLog
+from app.models.visual import PgVector
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 TEMP_DB_NAME = "apparel_cockpit_alembic_test"
-EXPECTED_HEAD_REV = "20261225_0002"
+EXPECTED_HEAD_REV = "20261226_0003"
 
 
 def _replace_db_name(url: str, new_db: str) -> str:
@@ -60,6 +61,8 @@ def _normalize_sql_type(sa_type: Any) -> str:
     """Normalize SQLAlchemy / reflected PG column types for 1:1 structural parity assertions."""
     if isinstance(sa_type, JSONB):
         return "JSONB"
+    if isinstance(sa_type, PgVector):
+        return f"VECTOR({sa_type.dimensions})"
     if isinstance(sa_type, Numeric):
         return f"NUMERIC({sa_type.precision},{sa_type.scale})"
     if isinstance(sa_type, String):
@@ -81,9 +84,9 @@ def _normalize_sql_type(sa_type: Any) -> str:
 
 @pytest.mark.unit
 def test_all_22_models_registered_and_version_id_col_configured() -> None:
-    """Verify all 22 tables are registered on Base.metadata and optimistic locking is wired."""
-    assert len(ALL_ORM_MODELS) == 22
-    assert len(Base.metadata.tables) == 22
+    """Verify all 23 domain tables (22 V1.0 baseline + 1 V1.2 pgvector HNSW) are registered."""
+    assert len(ALL_ORM_MODELS) == 23
+    assert len(Base.metadata.tables) == 23
 
     for model in ALL_ORM_MODELS:
         mapper = inspect(model)
@@ -148,7 +151,7 @@ async def test_orm_metadata_matches_live_postgresql_schema_1_to_1() -> None:
     expected_tables = set(Base.metadata.tables.keys())
     live_domain_tables = live["tables"] - {"alembic_version"}
     assert live_domain_tables == expected_tables
-    assert len(live_domain_tables) == 22
+    assert len(live_domain_tables) == 23
 
     explicit_index_count = 0
     for tname, orm_table in Base.metadata.tables.items():
@@ -190,7 +193,7 @@ async def test_orm_metadata_matches_live_postgresql_schema_1_to_1() -> None:
             assert bool(pg_idx["unique"]) == bool(orm_idx.unique)
             explicit_index_count += 1
 
-    assert explicit_index_count == 12
+    assert explicit_index_count == 14
 
 
 @pytest.mark.integration
@@ -238,7 +241,7 @@ async def test_fresh_db_alembic_upgrade_downgrade_roundtrip_and_prod_guard() -> 
                         )
                     )
                 ).scalar_one()
-                assert table_count == 22
+                assert table_count == 23
 
                 idx_count = (
                     await conn.execute(
@@ -249,7 +252,7 @@ async def test_fresh_db_alembic_upgrade_downgrade_roundtrip_and_prod_guard() -> 
                         )
                     )
                 ).scalar_one()
-                assert idx_count == 12
+                assert idx_count == 14
 
                 total_rules = (
                     await conn.execute(text("SELECT COUNT(*) FROM cfg_check_rule_dict"))
@@ -413,7 +416,7 @@ async def test_fresh_db_alembic_upgrade_downgrade_roundtrip_and_prod_guard() -> 
                 restored_rules = (
                     await conn.execute(text("SELECT COUNT(*) FROM cfg_check_rule_dict"))
                 ).scalar_one()
-                assert restored_tables == 22
+                assert restored_tables == 23
                 assert restored_rules == 60
         finally:
             await admin_engine.dispose()

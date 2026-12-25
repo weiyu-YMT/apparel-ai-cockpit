@@ -27,7 +27,7 @@ from app.models.product import (
     ProdSpuMaster,
 )
 from app.models.supplier import SupFulfillmentIncident, SupSupplierProfile
-from app.models.visual import VisAssetPackage, VisShopBannerPatrol
+from app.models.visual import VisAssetPackage, VisImageVectorIndex, VisShopBannerPatrol
 
 ALL_ORM_MODELS: tuple[type[Base], ...] = (
     SysUser,
@@ -50,6 +50,7 @@ ALL_ORM_MODELS: tuple[type[Base], ...] = (
     GovAlertTicket,
     GovAuditLog,
     VisShopBannerPatrol,
+    VisImageVectorIndex,
     OpsPendingOrderAging,
     OpsChannelMetricDaily,
 )
@@ -79,5 +80,6 @@ __all__ = [
     "SupSupplierProfile",
     "SysUser",
     "VisAssetPackage",
+    "VisImageVectorIndex",
     "VisShopBannerPatrol",
 ]

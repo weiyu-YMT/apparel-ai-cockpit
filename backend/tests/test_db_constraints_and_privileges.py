@@ -150,7 +150,7 @@ async def test_app_rw_user_append_only_tables_and_alembic_version_lockdown() -> 
                 ver = (
                     await conn.execute(text("SELECT version_num FROM alembic_version"))
                 ).scalar_one()
-                assert ver == "20261225_0002"
+                assert ver == "20261226_0003"
 
                 for stmt in (
                     "INSERT INTO alembic_version (version_num) VALUES ('bad_rev')",

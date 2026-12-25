@@ -12,6 +12,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -19,9 +20,30 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql.base import ischema_names
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import UserDefinedType
 
 from app.models.base import AuditVersionMixin, Base, version_check_constraint
+
+
+class PgVector(UserDefinedType[str]):
+    """PostgreSQL pgvector `vector(dim)` column type with clean Alembic reflection parity."""
+
+    cache_ok = True
+
+    def __init__(self, dimensions: int = 512) -> None:
+        self.dimensions = int(dimensions)
+
+    def get_col_spec(self, **kw: Any) -> str:
+        return f"vector({self.dimensions})"
+
+    def __repr__(self) -> str:
+        return f"PgVector({self.dimensions})"
+
+
+# Register `vector` in SQLAlchemy's PostgreSQL reflection registry so `alembic check` has 0 warnings/drift.
+ischema_names["vector"] = PgVector
 
 
 class VisAssetPackage(AuditVersionMixin, Base):
@@ -159,3 +181,67 @@ class VisShopBannerPatrol(AuditVersionMixin, Base):
         String(24), nullable=False, default="OK", server_default=text("'OK'")
     )
     last_patrol_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class VisImageVectorIndex(AuditVersionMixin, Base):
+    """表 23 (DEV-031 V1.2 增量): vis_image_vector_index (pgvector 512 维 HNSW 局部细节以图搜款索引表)."""
+
+    __tablename__ = "vis_image_vector_index"
+    __table_args__ = (
+        CheckConstraint(
+            "slice_type IN ('FULL_GARMENT','WHITE_BG','DETAIL_SLICE','CROP_UPPER_COLLAR',"
+            "'CROP_CENTER_FABRIC','CROP_LOWER_CUFF','CROP_LEFT_SLEEVE','CROP_RIGHT_SLEEVE')",
+            name="slice_type",
+        ),
+        version_check_constraint(),
+        UniqueConstraint("package_id", "slice_key", name="uk_vis_vec_pkg_slice"),
+        Index("idx_vis_vec_spu_active", "spu_id", "is_deleted"),
+        Index(
+            "idx_vis_vec_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+            postgresql_with={"m": 16, "ef_construction": 64},
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    package_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "vis_asset_package.id",
+            name="fk_vis_vec_package_id",
+            onupdate="RESTRICT",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    spu_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "prod_spu_master.id",
+            name="fk_vis_vec_spu_id",
+            onupdate="RESTRICT",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    spu_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    slice_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    slice_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    slice_label: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=text("''")
+    )
+    source_url: Mapped[str] = mapped_column(
+        String(512), nullable=False, default="", server_default=text("''")
+    )
+    source_sha256: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=text("''")
+    )
+    embedding_model: Mapped[str] = mapped_column(
+        String(48),
+        nullable=False,
+        default="apparel-multiscale-512-v1",
+        server_default=text("'apparel-multiscale-512-v1'"),
+    )
+    embedding: Mapped[str] = mapped_column(PgVector(512), nullable=False)

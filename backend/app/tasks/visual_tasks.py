@@ -1,8 +1,11 @@
-"""Celery async tasks for DEV-030 AI white-bg locked-texture pipeline (`queue_ai_patrol`)."""
+"""Celery async tasks for DEV-030 AI white-bg pipeline & DEV-031 pgvector visual indexing."""
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
@@ -11,11 +14,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
 from app.core.database import create_app_engine
+from app.core.exceptions import BizError
 from app.core.security import RoleCode, UserContext, WorkbenchTier, build_user_context
 from app.models.governance import SysUser
+from app.schemas.cs import CsVisualVectorIndexRequest
 from app.schemas.visual_listing import CraftComplexityTag, WhiteBgPipelineRequest
-from app.services.visual_fidelity_service import execute_white_bg_pipeline
 from app.tasks.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
+
+VectorIndexDispatcher = Callable[[str, int, int], str | None]
 
 
 def _build_worker_user_context(user: SysUser | None, actor_user_id: int) -> UserContext:
@@ -24,7 +32,7 @@ def _build_worker_user_context(user: SysUser | None, actor_user_id: int) -> User
     return UserContext(
         user_id=actor_user_id,
         username="system_ai_worker",
-        real_name="AI白底图流水线工作节点",
+        real_name="AI视觉处理工作节点",
         dept_code="VISUAL",
         dept_name="视觉组",
         tier_level=WorkbenchTier.EMP,
@@ -47,6 +55,8 @@ async def run_white_bg_pipeline_async(
     version: int | None = None,
 ) -> dict[str, Any]:
     """Execute one locked-texture white-bg pipeline job inside an isolated async DB session."""
+    from app.services.visual_fidelity_service import execute_white_bg_pipeline
+
     settings = get_settings()
     engine = create_app_engine(settings)
     factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
@@ -96,6 +106,75 @@ async def run_white_bg_pipeline_async(
         await engine.dispose()
 
 
+async def index_visual_package_vectors_async(
+    *,
+    spu_code: str,
+    package_id: int | None = None,
+    actor_user_id: int = 0,
+    session: AsyncSession | None = None,
+) -> dict[str, Any]:
+    """Extract multi-scale 512-dim visual vectors & upsert into PG16 pgvector HNSW (REQ-054)."""
+    from app.services.cs_image_search_service import index_visual_package_vectors
+
+    async def _run_with_session(db: AsyncSession) -> dict[str, Any]:
+        actor: SysUser | None = None
+        if actor_user_id > 0:
+            actor = (
+                await db.execute(
+                    select(SysUser).where(
+                        SysUser.id == actor_user_id,
+                        SysUser.is_deleted.is_(False),
+                    )
+                )
+            ).scalar_one_or_none()
+        user_ctx = _build_worker_user_context(actor, actor_user_id)
+        req = CsVisualVectorIndexRequest(
+            spu_code=spu_code,
+            package_id=package_id,
+            images=[],
+            include_storage_assets=True,
+        )
+        try:
+            resp = await index_visual_package_vectors(
+                db,
+                user_ctx,
+                req,
+                client_ip="celery-worker",
+            )
+        except BizError as exc:
+            logger.info(
+                "Skipped async pgvector indexing for %s (pkg=%s): %s",
+                spu_code,
+                package_id,
+                exc.message,
+            )
+            return {
+                "status": "SKIPPED",
+                "spu_code": spu_code,
+                "package_id": package_id,
+                "reason": exc.message,
+            }
+        return {
+            "status": "COMPLETED",
+            "spu_code": resp.spu_code,
+            "package_id": resp.package_id,
+            "indexed_slice_count": resp.indexed_slice_count,
+            "embedding_dim": resp.embedding_dim,
+        }
+
+    if session is not None:
+        return await _run_with_session(session)
+
+    settings = get_settings()
+    engine = create_app_engine(settings)
+    factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with factory() as db_session:
+            return await _run_with_session(db_session)
+    finally:
+        await engine.dispose()
+
+
 @celery_app.task(
     name="app.tasks.ai_patrol.run_white_bg_pipeline_task",
     queue="queue_ai_patrol",
@@ -121,3 +200,58 @@ def run_white_bg_pipeline_task(
             version=version,
         )
     )
+
+
+@celery_app.task(
+    name="app.tasks.ai_patrol.index_visual_package_vectors_task",
+    queue="queue_ai_patrol",
+    routing_key="queue_ai_patrol",
+)
+def index_visual_package_vectors_task(
+    *,
+    spu_code: str,
+    package_id: int | None = None,
+    actor_user_id: int = 0,
+) -> dict[str, Any]:
+    """Celery task (`queue_ai_patrol`) indexing multi-scale garment embeddings on COMPLETE packages."""
+    return asyncio.run(
+        index_visual_package_vectors_async(
+            spu_code=spu_code,
+            package_id=package_id,
+            actor_user_id=actor_user_id,
+        )
+    )
+
+
+def dispatch_visual_vector_indexing(
+    spu_code: str,
+    package_id: int,
+    actor_user_id: int,
+    *,
+    dispatcher: VectorIndexDispatcher | None = None,
+) -> str | None:
+    """Trigger async pgvector HNSW indexing after a visual package reaches COMPLETE status."""
+    if dispatcher is not None:
+        return dispatcher(spu_code, package_id, actor_user_id)
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        # Avoid pushing rolled-back pytest transactions onto live Docker Celery worker queue
+        return None
+    try:
+        async_res = index_visual_package_vectors_task.apply_async(
+            kwargs={
+                "spu_code": spu_code,
+                "package_id": package_id,
+                "actor_user_id": actor_user_id,
+            },
+            queue="queue_ai_patrol",
+            routing_key="queue_ai_patrol",
+        )
+        return str(async_res.id)
+    except Exception as exc:
+        logger.warning(
+            "Async pgvector indexing dispatch skipped for %s (pkg=%s): %s",
+            spu_code,
+            package_id,
+            exc,
+        )
+        return None

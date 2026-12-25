@@ -32,6 +32,7 @@ from app.schemas.visual_listing import (
     VisualPackageItemInput,
     VisualPackageSummary,
 )
+from app.tasks.visual_tasks import VectorIndexDispatcher, dispatch_visual_vector_indexing
 
 _HUNDRED = Decimal("100")
 _RATIO_1_1 = Decimal("1")
@@ -537,6 +538,7 @@ async def collect_visual_packages(
     *,
     client_ip: str = "",
     storage: StorageManager | None = None,
+    vector_index_dispatcher: VectorIndexDispatcher | None = None,
 ) -> VisualPackageCollectResponse:
     """API-017: Collect & evaluate five-slot media completeness (REQ-020 / RULE-018 / TC-018)."""
     if not req.items and not req.spu_codes:
@@ -756,6 +758,16 @@ async def collect_visual_packages(
         flush=True,
     )
     await session.commit()
+
+    # REQ-054: Auto-dispatch async pgvector HNSW indexing for every COMPLETE package post-commit
+    for res_item in results:
+        if res_item.is_complete:
+            dispatch_visual_vector_indexing(
+                res_item.spu_code,
+                res_item.package_id,
+                user_ctx.user_id,
+                dispatcher=vector_index_dispatcher,
+            )
 
     return VisualPackageCollectResponse(
         batch_no=req.batch_no,

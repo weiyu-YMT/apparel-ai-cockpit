@@ -42,6 +42,27 @@ from app.services.visual_package_service import (
 router = APIRouter(prefix="/visual", tags=["visual-packages"])
 
 _RAW_WRITE_PERMS: frozenset[str] = frozenset({"visual:package:write", "visual:white_bg:run"})
+_VISUAL_PREVIEW_PERMS: frozenset[str] = frozenset({"visual:package:read", "cs:assistant:use"})
+
+
+async def _require_visual_preview_perm(
+    request: Request,
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> UserContext:
+    if not (set(user_ctx.perm_codes) & _VISUAL_PREVIEW_PERMS):
+        client_ip = request.client.host if request.client else ""
+        await record_security_audit(
+            session,
+            action_code="RBAC_FORBIDDEN",
+            entity_type="api_endpoint",
+            entity_id=f"{request.method} {request.url.path}",
+            user_ctx=user_ctx,
+            detail={"required_any_perm": sorted(_VISUAL_PREVIEW_PERMS)},
+            client_ip=client_ip,
+        )
+        raise BizError(ErrorCode.RBAC_FORBIDDEN, "缺少商品视觉预览图读取权限")
+    return user_ctx
 
 
 async def _require_raw_or_white_bg_perm(
@@ -89,7 +110,7 @@ async def api_list_visual_packages(
 @router.get("/packages/{spu_code}/raw-preview")
 async def api_get_visual_raw_preview(
     spu_code: str,
-    _user_ctx: UserContext = Depends(require_perms("visual:package:read")),
+    _user_ctx: UserContext = Depends(_require_visual_preview_perm),
     session: AsyncSession = Depends(get_db_session),
 ) -> Response:
     """Read-only proxy returning latest archived studio raw photo from MinIO `raw-vault`."""
@@ -105,7 +126,7 @@ async def api_get_visual_raw_preview(
 async def api_get_visual_white_bg_preview(
     spu_code: str,
     crop_key: str,
-    _user_ctx: UserContext = Depends(require_perms("visual:package:read")),
+    _user_ctx: UserContext = Depends(_require_visual_preview_perm),
     session: AsyncSession = Depends(get_db_session),
 ) -> Response:
     """Read-only proxy streaming generated pure-white PNG crop from MinIO `biz-assets`."""

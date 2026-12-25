@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Check, CopyDocument, Picture, Search, Timer, WarningFilled } from '@element-plus/icons-vue'
+import { Check, CopyDocument, Search, Timer, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { ApiBizError } from '@/api/http'
 import {
@@ -16,6 +16,7 @@ import {
   type CsSpuSearchCandidate,
   type CsStockStatus,
 } from '@/api/cs'
+import CsImageSearchPanel from '@/components/CsImageSearchPanel.vue'
 import CsModeBWorkbench from '@/components/CsModeBWorkbench.vue'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -429,10 +430,10 @@ defineExpose({
       <div>
         <div class="cs-hero__title-row">
           <h1 class="cs-hero__title">一线客服款号参数秒查与标准话术助手</h1>
-          <el-tag size="small" type="primary" effect="plain">PAGE-014 · API-032 V1.0</el-tag>
+          <el-tag size="small" type="primary" effect="plain">PAGE-014 · API-032</el-tag>
         </div>
         <p class="cs-hero__subtitle">
-          输入货号、SKU、平台商品 ID 或商品简称秒级展示吊牌成分、实测尺码表、洗护说明、实时可售库存与已审核标准话术（仅含公开接待参数）
+          支持 Ctrl+V 局部细节图秒搜 TOP5 相似款，或输入货号、SKU、平台商品 ID、商品简称秒级展示吊牌成分、实测尺码表、洗护说明、实时可售库存与已审核标准话术（仅含公开接待参数）
         </p>
       </div>
 
@@ -575,21 +576,12 @@ defineExpose({
           </div>
         </el-card>
 
-        <!-- V1.2 DEV-031 以图搜款预留规划卡（无伪造交互） -->
-        <el-card shadow="never" class="cs-card v12-slot-card">
-          <div class="v12-slot">
-            <el-icon class="v12-slot__icon"><Picture /></el-icon>
-            <div>
-              <div class="v12-slot__title">
-                局部细节 Ctrl+V 以图搜款
-                <el-tag size="small" type="info" effect="plain">V1.2 · DEV-031 规划位</el-tag>
-              </div>
-              <p class="v12-slot__desc">
-                V1.2 将接入 pgvector 视觉特征索引，支持粘贴领口/袖口截图 3 秒召回 TOP5 相似款并联动右侧参数卡。
-              </p>
-            </div>
-          </div>
-        </el-card>
+        <!-- DEV-031 V1.2: 局部细节 Ctrl+V 以图搜款 TOP5 联动右侧参数卡 -->
+        <CsImageSearchPanel
+          :active-spu-code="card?.spu_code ?? ''"
+          :focus-channel="focusChannel"
+          @select-spu="handleSelectSpuCode"
+        />
       </aside>
 
       <!-- 右栏：一屏通参数卡与一键复制话术面板 -->

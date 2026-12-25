@@ -65,6 +65,7 @@ from app.services.visual_package_service import (
     evaluate_five_slot_package,
     resolve_chk032_thresholds,
 )
+from app.tasks.visual_tasks import VectorIndexDispatcher, dispatch_visual_vector_indexing
 
 _TWO_DP = Decimal("0.01")
 _FOUR_DP = Decimal("0.0001")
@@ -427,6 +428,7 @@ async def execute_white_bg_pipeline(
     measure_callable: MeasureCallable | None = None,
     pipeline_callable: PipelineCallable | None = None,
     async_dispatcher: AsyncWhiteBgDispatcher | None = None,
+    vector_index_dispatcher: VectorIndexDispatcher | None = None,
     now: datetime | None = None,
 ) -> WhiteBgPipelineResponse:
     """API-018: ARCHIVE_RAW (SHA-256 WORM) or RUN_WHITE_BG (4-step locked-texture pipeline)."""
@@ -1088,6 +1090,15 @@ async def execute_white_bg_pipeline(
         flush=True,
     )
     await session.commit()
+
+    # REQ-054: If white-bg completion brought package to COMPLETE, dispatch async pgvector indexing
+    if updated.package_complete_status == "COMPLETE":
+        dispatch_visual_vector_indexing(
+            spu.spu_code,
+            updated.id,
+            user_ctx.user_id,
+            dispatcher=vector_index_dispatcher,
+        )
 
     return WhiteBgPipelineResponse(
         action="RUN_WHITE_BG",
