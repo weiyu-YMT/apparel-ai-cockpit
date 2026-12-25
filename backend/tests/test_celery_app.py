@@ -38,6 +38,16 @@ def test_celery_configuration_matches_spec_07() -> None:
     assert job_004["task"] == "app.tasks.integration.run_daily_erp_sync_patrol"
     assert job_004["options"]["queue"] == "queue_integration"
 
+    assert "job-005-inventory-recalc-6x" in celery_app.conf.beat_schedule
+    job_005 = celery_app.conf.beat_schedule["job-005-inventory-recalc-6x"]
+    assert job_005["task"] == "app.tasks.inventory.run_sellable_inventory_recalc"
+    assert job_005["options"]["queue"] == "queue_inventory"
+
+    assert "job-006-order-aging-2h" in celery_app.conf.beat_schedule
+    job_006 = celery_app.conf.beat_schedule["job-006-order-aging-2h"]
+    assert job_006["task"] == "app.tasks.integration.run_pending_order_aging_patrol"
+    assert job_006["options"]["queue"] == "queue_integration"
+
     assert "job-007-promo-price-guard-15m" in celery_app.conf.beat_schedule
     job_007 = celery_app.conf.beat_schedule["job-007-promo-price-guard-15m"]
     assert job_007["task"] == "app.tasks.ai_patrol.run_promo_and_price_guard"

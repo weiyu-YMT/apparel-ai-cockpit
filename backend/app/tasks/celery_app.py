@@ -25,6 +25,7 @@ celery_app = Celery(
     include=[
         "app.tasks.alert_tasks",
         "app.tasks.erp_tasks",
+        "app.tasks.inventory_tasks",
         "app.tasks.live_schedule_tasks",
         "app.tasks.risk_patrol_tasks",
         "app.tasks.supplier_sample_tasks",
@@ -63,6 +64,16 @@ celery_app.conf.update(
         "job-004-erp-sync-patrol-daily": {
             "task": "app.tasks.integration.run_daily_erp_sync_patrol",
             "schedule": crontab(hour=9, minute=30),
+            "options": {"queue": "queue_integration", "routing_key": "queue_integration"},
+        },
+        "job-005-inventory-recalc-6x": {
+            "task": "app.tasks.inventory.run_sellable_inventory_recalc",
+            "schedule": crontab(hour="8,11,14,17,20,23", minute=0),
+            "options": {"queue": "queue_inventory", "routing_key": "queue_inventory"},
+        },
+        "job-006-order-aging-2h": {
+            "task": "app.tasks.integration.run_pending_order_aging_patrol",
+            "schedule": crontab(hour="8-22/2", minute=15),
             "options": {"queue": "queue_integration", "routing_key": "queue_integration"},
         },
         "job-007-promo-price-guard-15m": {

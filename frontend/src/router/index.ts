@@ -213,6 +213,18 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'ops/inventory-orders',
+        name: 'InventoryAndOrders',
+        component: () => import('@/views/InventoryAndOrdersView.vue'),
+        meta: {
+          title: '四渠道可售库存与待发订单超时催发台',
+          pageId: 'PAGE-011',
+          requiresAuth: true,
+          tierLevels: ['EMP', 'MGMT', 'GM'],
+          permCode: ['ops:inventory:read', 'ops:orders:read'],
+        },
+      },
+      {
         path: 'procurement',
         name: 'ProcurementCenter',
         component: () => import('@/views/WorkbenchLandingView.vue'),
