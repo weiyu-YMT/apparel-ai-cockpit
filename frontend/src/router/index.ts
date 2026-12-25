@@ -176,15 +176,28 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
-        path: 'visual',
-        name: 'VisualCenter',
-        component: () => import('@/views/WorkbenchLandingView.vue'),
+        path: 'visual/packages',
+        alias: '/visual',
+        name: 'VisualPackages',
+        component: () => import('@/views/VisualPackageView.vue'),
         meta: {
-          title: '视觉素材齐套库与白底图流水线',
+          title: '五槽位视觉素材齐套库',
           pageId: 'PAGE-008',
           requiresAuth: true,
-          tierLevels: ['EMP', 'MGMT'],
+          tierLevels: ['EMP', 'MGMT', 'GM'],
           permCode: 'visual:package:read',
+        },
+      },
+      {
+        path: 'listings/pipeline',
+        name: 'ChannelListings',
+        component: () => import('@/views/ChannelListingView.vue'),
+        meta: {
+          title: '四渠道上架与前置双检拦截流水线',
+          pageId: 'PAGE-009',
+          requiresAuth: true,
+          tierLevels: ['EMP', 'MGMT', 'GM'],
+          permCode: 'ops:listing:read',
         },
       },
       {
