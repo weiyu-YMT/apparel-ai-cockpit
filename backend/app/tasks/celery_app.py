@@ -67,6 +67,11 @@ celery_app.conf.update(
             "schedule": crontab(hour=9, minute=0),
             "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
         },
+        "job-003-banner-deadlink-patrol-daily": {
+            "task": "app.tasks.ai_patrol.run_banner_deadlink_patrol",
+            "schedule": crontab(hour=9, minute=5),
+            "options": {"queue": "queue_ai_patrol", "routing_key": "queue_ai_patrol"},
+        },
         "job-004-erp-sync-patrol-daily": {
             "task": "app.tasks.integration.run_daily_erp_sync_patrol",
             "schedule": crontab(hour=9, minute=30),

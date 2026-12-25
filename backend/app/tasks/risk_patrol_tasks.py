@@ -22,6 +22,7 @@ from app.models.product import ProdSkuMaster
 from app.rules.alert_engine import AlertEngine
 from app.rules.rule_loader import RuleLoader
 from app.schemas.risk_compliance import PatrolScanRequest, PriceLedgerRequest
+from app.services.banner_patrol_service import BannerProbeCallable
 from app.services.risk_compliance_service import (
     execute_price_ledger_action,
     run_compliance_patrol_scan,
@@ -30,6 +31,7 @@ from app.tasks.celery_app import celery_app
 
 PROMO_PRICE_GUARD_LOCK_NAME = "promo_price_guard"
 DAILY_COMPLIANCE_PATROL_LOCK_NAME = "daily_compliance_health"
+BANNER_PATROL_LOCK_NAME = "banner_patrol"
 
 _LUA_RELEASE_JOB_LOCK = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
@@ -268,6 +270,92 @@ def run_daily_compliance_patrol() -> dict[str, Any]:
         try:
             async with session_factory() as session:
                 return await run_daily_compliance_patrol_job(session, redis_client=redis_client)
+        finally:
+            await redis_client.aclose()
+            await engine.dispose()
+
+    return asyncio.run(_run())
+
+
+async def run_banner_deadlink_patrol_job(
+    session: AsyncSession,
+    *,
+    redis_client: Redis | None = None,
+    probe_callable: BannerProbeCallable | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """JOB-003: Daily 09:05 Asia/Shanghai 4-channel homepage banner dead-link & SPU-match patrol."""
+    client = redis_client if redis_client is not None else get_redis()
+    lock_key = RedisKeys.job_lock_key(BANNER_PATROL_LOCK_NAME)
+    lock_token = uuid.uuid4().hex
+
+    acquired = await client.set(
+        lock_key,
+        lock_token,
+        nx=True,
+        ex=RedisKeys.JOB_LOCK_DEFAULT_TTL_SEC,
+    )
+    if not acquired:
+        return {
+            "status": "SKIPPED_LOCKED",
+            "lock_key": lock_key,
+            "scanned_cnt": 0,
+            "tickets": [],
+            "degraded_to_manual": False,
+        }
+
+    try:
+        res = await run_compliance_patrol_scan(
+            session,
+            None,
+            PatrolScanRequest(
+                scan_scopes=["BANNER_LINK"],
+                probe_live_urls=True,
+                is_full_shop_scan=False,
+            ),
+            redis_client=client,
+            banner_probe_callable=probe_callable,
+            now=now,
+        )
+        return {
+            "status": "COMPLETED",
+            "job_id": res.job_id,
+            "scanned_cnt": res.scanned_cnt,
+            "medium_hits": res.hit_summary.MEDIUM,
+            "tickets": [h.ticket_no for h in res.hit_details if h.ticket_no],
+            "degraded_to_manual": res.banner_degraded_to_manual,
+            "manual_checklist_cnt": len(res.manual_banner_checklist),
+        }
+    finally:
+        await cast(
+            Awaitable[Any],
+            client.eval(_LUA_RELEASE_JOB_LOCK, 1, lock_key, lock_token),
+        )
+
+
+@celery_app.task(name="app.tasks.ai_patrol.run_banner_deadlink_patrol")
+def run_banner_deadlink_patrol() -> dict[str, Any]:
+    """JOB-003 Celery task on `queue_ai_patrol` (09:05 daily Asia/Shanghai)."""
+
+    async def _run() -> dict[str, Any]:
+        cfg = get_settings()
+        engine = create_app_engine(cfg)
+        redis_client = aioredis.from_url(
+            cfg.REDIS_URL,
+            encoding="utf-8",
+            decode_responses=True,
+            socket_connect_timeout=cfg.HEALTH_PROBE_TIMEOUT_SEC,
+            socket_timeout=cfg.HEALTH_PROBE_TIMEOUT_SEC,
+        )
+        session_factory = async_sessionmaker(
+            bind=engine,
+            class_=AsyncSession,
+            expire_on_commit=False,
+            autoflush=False,
+        )
+        try:
+            async with session_factory() as session:
+                return await run_banner_deadlink_patrol_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
             await engine.dispose()

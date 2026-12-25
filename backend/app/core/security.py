@@ -251,6 +251,7 @@ ROLE_BASE_PERMISSIONS: dict[RoleCode, frozenset[str]] = {
             "product:live:read",
             "product:live:audit",
             "visual:package:read",
+            "visual:banner:patrol",
             "ops:listing:read",
             "ops:listing:draft",
             "ops:listing:precheck",

@@ -11,6 +11,8 @@ from app.core.idempotency import idempotent
 from app.core.security import UserContext, get_current_user, record_security_audit, require_perms
 from app.schemas.common import ApiResponse, PaginatedData
 from app.schemas.risk_compliance import (
+    BannerPatrolItem,
+    BannerRegisterRequest,
     PatrolScanRequest,
     PatrolScanResponse,
     PriceLedgerRequest,
@@ -19,6 +21,7 @@ from app.schemas.risk_compliance import (
     PromoRecalcPatrolRequest,
     PromoRecalcPatrolResponse,
 )
+from app.services.banner_patrol_service import list_shop_banners, upsert_shop_banner
 from app.services.risk_compliance_service import (
     execute_price_ledger_action,
     list_price_ledger,
@@ -118,3 +121,65 @@ async def api_025_compliance_patrol_scan(
     client_ip = request.client.host if request.client else ""
     result = await run_compliance_patrol_scan(session, user_ctx, body, client_ip=client_ip)
     return ApiResponse[PatrolScanResponse](data=result)
+
+
+@router.get("/banners", response_model=ApiResponse[PaginatedData[BannerPatrolItem]])
+async def api_list_shop_banners(
+    request: Request,
+    channel_code: str | None = Query(default=None, description="DOUYIN/TMALL/WECHAT_VIDEO/XIAOHONGSHU"),
+    patrol_result: str | None = Query(default=None, description="OK/DEAD_LINK/TARGET_MISMATCH"),
+    is_online: bool | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[PaginatedData[BannerPatrolItem]]:
+    """List registered homepage banner slots & last dead-link patrol results (`REQ-026`)."""
+    if not (set(user_ctx.perm_codes) & {"ops:patrol:scan", "visual:banner:patrol"}):
+        client_ip = request.client.host if request.client else ""
+        await record_security_audit(
+            session,
+            action_code="RBAC_FORBIDDEN",
+            entity_type="api_endpoint",
+            entity_id=f"{request.method} {request.url.path}",
+            user_ctx=user_ctx,
+            detail={"required_any_perm": ["ops:patrol:scan", "visual:banner:patrol"]},
+            client_ip=client_ip,
+        )
+        raise BizError(ErrorCode.RBAC_FORBIDDEN, "无权查看首页海报死链巡检台账")
+
+    data = await list_shop_banners(
+        session,
+        channel_code=channel_code,
+        patrol_result=patrol_result,
+        is_online=is_online,
+        page=page,
+        page_size=page_size,
+    )
+    return ApiResponse[PaginatedData[BannerPatrolItem]](data=data)
+
+
+@router.post("/banners", response_model=ApiResponse[BannerPatrolItem])
+@idempotent(api_code="API-025-BANNER", required=False)
+async def api_upsert_shop_banner(
+    body: BannerRegisterRequest,
+    request: Request,
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[BannerPatrolItem]:
+    """Register or update a shop homepage banner jump-link target (`REQ-026`)."""
+    client_ip = request.client.host if request.client else ""
+    if not (set(user_ctx.perm_codes) & {"ops:patrol:scan", "visual:banner:patrol"}):
+        await record_security_audit(
+            session,
+            action_code="RBAC_FORBIDDEN",
+            entity_type="api_endpoint",
+            entity_id=f"{request.method} {request.url.path}",
+            user_ctx=user_ctx,
+            detail={"required_any_perm": ["ops:patrol:scan", "visual:banner:patrol"]},
+            client_ip=client_ip,
+        )
+        raise BizError(ErrorCode.RBAC_FORBIDDEN, "无权维护首页海报巡检映射配置")
+
+    item = await upsert_shop_banner(session, user_ctx, body, client_ip=client_ip)
+    return ApiResponse[BannerPatrolItem](data=item)

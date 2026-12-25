@@ -38,6 +38,11 @@ def test_celery_configuration_matches_spec_07() -> None:
     assert job_002["task"] == "app.tasks.patrol.scan_sample_overdue_and_escalate"
     assert job_002["options"]["queue"] == "queue_patrol"
 
+    assert "job-003-banner-deadlink-patrol-daily" in celery_app.conf.beat_schedule
+    job_003 = celery_app.conf.beat_schedule["job-003-banner-deadlink-patrol-daily"]
+    assert job_003["task"] == "app.tasks.ai_patrol.run_banner_deadlink_patrol"
+    assert job_003["options"]["queue"] == "queue_ai_patrol"
+
     assert "job-004-erp-sync-patrol-daily" in celery_app.conf.beat_schedule
     job_004 = celery_app.conf.beat_schedule["job-004-erp-sync-patrol-daily"]
     assert job_004["task"] == "app.tasks.integration.run_daily_erp_sync_patrol"

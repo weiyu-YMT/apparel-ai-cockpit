@@ -1,19 +1,31 @@
-"""Five-slot visual media package routes (API-017 / PAGE-008 / DEV-014)."""
+"""Visual media package, raw WORM vault & CIELAB/SSIM fidelity routes (API-017/018/019)."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db_session
+from app.core.exceptions import BizError, ErrorCode
 from app.core.idempotency import idempotent
-from app.core.security import UserContext, require_perms
+from app.core.security import UserContext, get_current_user, record_security_audit, require_perms
 from app.schemas.common import ApiResponse, PaginatedData
 from app.schemas.visual_listing import (
+    VisualAuditDecision,
+    VisualColorAuditRequest,
+    VisualColorAuditResponse,
     VisualPackageCollectRequest,
     VisualPackageCollectResponse,
     VisualPackageDetail,
     VisualPackageSummary,
+    WhiteBgPipelineRequest,
+    WhiteBgPipelineResponse,
+)
+from app.services.visual_fidelity_service import (
+    archive_raw_photo_bytes,
+    execute_color_audit_and_benchmark,
+    execute_white_bg_pipeline,
+    get_archived_raw_preview_bytes,
 )
 from app.services.visual_package_service import (
     collect_visual_packages,
@@ -21,10 +33,32 @@ from app.services.visual_package_service import (
     list_visual_packages,
 )
 
-router = APIRouter(prefix="/visual/packages", tags=["visual-packages"])
+router = APIRouter(prefix="/visual", tags=["visual-packages"])
+
+_RAW_WRITE_PERMS: frozenset[str] = frozenset({"visual:package:write", "visual:white_bg:run"})
 
 
-@router.get("", response_model=ApiResponse[PaginatedData[VisualPackageSummary]])
+async def _require_raw_or_white_bg_perm(
+    request: Request,
+    user_ctx: UserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> UserContext:
+    if not (set(user_ctx.perm_codes) & _RAW_WRITE_PERMS):
+        client_ip = request.client.host if request.client else ""
+        await record_security_audit(
+            session,
+            action_code="RBAC_FORBIDDEN",
+            entity_type="api_endpoint",
+            entity_id=f"{request.method} {request.url.path}",
+            user_ctx=user_ctx,
+            detail={"required_any_perm": sorted(_RAW_WRITE_PERMS)},
+            client_ip=client_ip,
+        )
+        raise BizError(ErrorCode.RBAC_FORBIDDEN, "缺少实拍原图留档或白底图流水线权限")
+    return user_ctx
+
+
+@router.get("/packages", response_model=ApiResponse[PaginatedData[VisualPackageSummary]])
 async def api_list_visual_packages(
     keyword: str | None = Query(default=None, description="按货号或款名模糊检索"),
     package_complete_status: str | None = Query(
@@ -46,7 +80,22 @@ async def api_list_visual_packages(
     return ApiResponse[PaginatedData[VisualPackageSummary]](data=data)
 
 
-@router.get("/{spu_code}", response_model=ApiResponse[VisualPackageDetail])
+@router.get("/packages/{spu_code}/raw-preview")
+async def api_get_visual_raw_preview(
+    spu_code: str,
+    _user_ctx: UserContext = Depends(require_perms("visual:package:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Read-only proxy returning latest archived studio raw photo from MinIO `raw-vault`."""
+    raw_bytes, ctype = await get_archived_raw_preview_bytes(session, spu_code)
+    return Response(
+        content=raw_bytes,
+        media_type=ctype,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300"},
+    )
+
+
+@router.get("/packages/{spu_code}", response_model=ApiResponse[VisualPackageDetail])
 async def api_get_visual_package_detail(
     spu_code: str,
     _user_ctx: UserContext = Depends(require_perms("visual:package:read")),
@@ -57,7 +106,7 @@ async def api_get_visual_package_detail(
     return ApiResponse[VisualPackageDetail](data=detail)
 
 
-@router.post("/collect", response_model=ApiResponse[VisualPackageCollectResponse])
+@router.post("/packages/collect", response_model=ApiResponse[VisualPackageCollectResponse])
 @idempotent(api_code="API-017", required=True)
 async def api_017_collect_visual_packages(
     body: VisualPackageCollectRequest,
@@ -69,3 +118,113 @@ async def api_017_collect_visual_packages(
     client_ip = request.client.host if request.client else ""
     data = await collect_visual_packages(session, user_ctx, body, client_ip=client_ip)
     return ApiResponse[VisualPackageCollectResponse](data=data)
+
+
+# =====================================================================
+# DEV-026: API-018 Raw WORM Vault Archival & API-019 CIELAB/SSIM Audit
+# =====================================================================
+
+
+@router.post("/white-bg/archive-raw", response_model=ApiResponse[WhiteBgPipelineResponse])
+@idempotent(api_code="API-018-RAW", required=False)
+async def api_018_archive_raw_multipart(
+    request: Request,
+    spu_code: str = Form(..., min_length=6, max_length=32),
+    file: UploadFile = File(...),
+    version: int | None = Form(default=None),
+    user_ctx: UserContext = Depends(_require_raw_or_white_bg_perm),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[WhiteBgPipelineResponse]:
+    """Multipart upload archiving studio raw photo into MinIO WORM `raw-vault` with SHA-256."""
+    file_bytes = await file.read()
+    client_ip = request.client.host if request.client else ""
+    data = await archive_raw_photo_bytes(
+        session,
+        user_ctx,
+        spu_code=spu_code,
+        files=[(file.filename or "raw.png", file_bytes, file.content_type or "image/png")],
+        expected_version=version,
+        client_ip=client_ip,
+    )
+    return ApiResponse[WhiteBgPipelineResponse](data=data)
+
+
+@router.post("/white-bg/pipeline", response_model=ApiResponse[WhiteBgPipelineResponse])
+@idempotent(api_code="API-018", required=False)
+async def api_018_white_bg_pipeline(
+    body: WhiteBgPipelineRequest,
+    request: Request,
+    user_ctx: UserContext = Depends(_require_raw_or_white_bg_perm),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[WhiteBgPipelineResponse]:
+    """API-018: ARCHIVE_RAW (SHA-256 WORM) or RUN_WHITE_BG (42213 gate + craft routing)."""
+    client_ip = request.client.host if request.client else ""
+    data = await execute_white_bg_pipeline(session, user_ctx, body, client_ip=client_ip)
+    return ApiResponse[WhiteBgPipelineResponse](data=data)
+
+
+@router.post("/white-bg/audit-and-benchmark", response_model=ApiResponse[VisualColorAuditResponse])
+@idempotent(api_code="API-019", required=False)
+async def api_019_audit_and_benchmark(
+    body: VisualColorAuditRequest,
+    request: Request,
+    user_ctx: UserContext = Depends(require_perms("visual:white_bg:audit")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[VisualColorAuditResponse]:
+    """API-019: Maintain lighting benchmark & run CIELAB ΔE2000 / Laplacian SSIM fidelity audit."""
+    client_ip = request.client.host if request.client else ""
+    data = await execute_color_audit_and_benchmark(session, user_ctx, body, client_ip=client_ip)
+    return ApiResponse[VisualColorAuditResponse](data=data)
+
+
+@router.post("/white-bg/{package_id}/audit", response_model=ApiResponse[VisualColorAuditResponse])
+@idempotent(api_code="API-019-AUDIT", required=False)
+async def api_019_audit_by_package_id(
+    package_id: int,
+    body: VisualColorAuditRequest,
+    request: Request,
+    user_ctx: UserContext = Depends(require_perms("visual:white_bg:audit")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[VisualColorAuditResponse]:
+    """REST alias (`PAGE-008`) for API-019 color fidelity audit on a specific package_id."""
+    client_ip = request.client.host if request.client else ""
+    merged = body.model_copy(update={"package_id": package_id})
+    data = await execute_color_audit_and_benchmark(session, user_ctx, merged, client_ip=client_ip)
+    return ApiResponse[VisualColorAuditResponse](data=data)
+
+
+@router.post(
+    "/white-bg/{package_id}/measure-upload",
+    response_model=ApiResponse[VisualColorAuditResponse],
+)
+@idempotent(api_code="API-019-MEASURE", required=False)
+async def api_019_measure_upload(
+    package_id: int,
+    request: Request,
+    white_bg_file: UploadFile = File(...),
+    raw_file: UploadFile | None = File(default=None),
+    audit_decision: VisualAuditDecision = Form(default="AUTO_EVALUATE"),
+    audit_comment: str = Form(default=""),
+    version: int | None = Form(default=None),
+    user_ctx: UserContext = Depends(require_perms("visual:white_bg:audit")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ApiResponse[VisualColorAuditResponse]:
+    """Multipart pixel CIELAB ΔE2000 & Laplacian SSIM measurement against `raw-vault` archive."""
+    wb_bytes = await white_bg_file.read()
+    raw_bytes = await raw_file.read() if raw_file is not None else None
+    client_ip = request.client.host if request.client else ""
+    data = await execute_color_audit_and_benchmark(
+        session,
+        user_ctx,
+        VisualColorAuditRequest(
+            mode="AUDIT_IMAGE",
+            package_id=package_id,
+            audit_decision=audit_decision,
+            audit_comment=audit_comment,
+            version=version,
+        ),
+        raw_bytes_override=raw_bytes,
+        white_bg_bytes_override=wb_bytes,
+        client_ip=client_ip,
+    )
+    return ApiResponse[VisualColorAuditResponse](data=data)

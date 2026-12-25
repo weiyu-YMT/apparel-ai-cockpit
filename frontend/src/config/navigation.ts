@@ -218,8 +218,8 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
     pageId: 'PAGE-010',
     group: '风控与合规巡检',
     tiers: ['EMP', 'MGMT', 'GM'],
-    permCode: ['ops:patrol:scan', 'ops:price:read'],
-    description: '四级价格台账/福利款(CHK-008/020)、满减券后价复算(CHK-022)、防打假成分(CHK-021)与直播话术预检(CHK-011)',
+    permCode: ['ops:patrol:scan', 'ops:price:read', 'visual:banner:patrol'],
+    description: '四级价格台账(CHK-008/020)、券后价复算(CHK-022)、防打假成分(CHK-021)、直播话术(CHK-011)与首页海报死链巡检(CHK-017)',
     status: 'live',
   },
   {

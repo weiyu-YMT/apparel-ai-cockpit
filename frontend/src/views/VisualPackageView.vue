@@ -16,6 +16,7 @@ import {
   type VisualPackageSummary,
 } from '@/api/visualPackages'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import VisualColorFidelityPane from '@/components/VisualColorFidelityPane.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
@@ -496,6 +497,11 @@ function goToListingsPipeline(spuCode?: string): void {
   })
 }
 
+async function handleColorFidelityUpdated(spuCode: string): Promise<void> {
+  await fetchPackages()
+  await selectSpu(spuCode)
+}
+
 onMounted(() => {
   void fetchPackages()
 })
@@ -864,6 +870,14 @@ onMounted(() => {
           <div class="slot-card-status">{{ detail.detail_slices_ok ? '校验通过' : '缺失详情切片' }}</div>
           <div class="slot-card-count">已归集 {{ detail.detail_slices_cnt }} 张</div>
         </div>
+      </div>
+
+      <!-- DEV-026 右栏：实拍原图 WORM 保险库、叠影比对与 CIELAB ΔE2000 / SSIM 保真审核工作台 -->
+      <div v-if="detail" class="fidelity-workspace-wrap">
+        <VisualColorFidelityPane
+          :detail="detail"
+          @updated="handleColorFidelityUpdated"
+        />
       </div>
     </section>
 
@@ -1328,6 +1342,10 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
+}
+
+.fidelity-workspace-wrap {
+  margin-top: 14px;
 }
 
 .slot-detail-card {

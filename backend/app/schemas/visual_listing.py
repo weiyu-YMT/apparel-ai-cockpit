@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -135,6 +136,12 @@ class VisualPackageSummary(DesensitizedBaseModel):
     skc_color_cnt: int = 0
     required_skc_cnt: int = 0
     detail_slices_cnt: int = 0
+    raw_sha256_hash: str | None = None
+    raw_archive_cnt: int = 0
+    measured_delta_e: str | None = None
+    texture_ssim_score: str | None = None
+    max_delta_e: str = "2.50"
+    min_texture_ssim: str = "0.9800"
     color_audit_status: str
     white_bg_route_mode: str
     version: int
@@ -144,12 +151,116 @@ class VisualPackageSummary(DesensitizedBaseModel):
 class VisualPackageDetail(VisualPackageSummary):
     """Full visual package detail including five-slot JSONB payloads."""
 
+    raw_archive_urls_json: list[Any] = Field(default_factory=list)
+    lighting_benchmark_json: dict[str, Any] = Field(default_factory=dict)
     main_1x1_urls_json: list[Any] = Field(default_factory=list)
     main_3x4_urls_json: list[Any] = Field(default_factory=list)
     white_bg_urls_json: dict[str, Any] = Field(default_factory=dict)
     skc_color_imgs_json: dict[str, Any] = Field(default_factory=dict)
     detail_slices_json: list[Any] = Field(default_factory=list)
     required_skc_map: dict[str, str] = Field(default_factory=dict)
+
+
+# =====================================================================
+# DEV-026: API-018 Raw WORM Vault Archive & API-019 CIELAB/SSIM Audit
+# =====================================================================
+
+CraftComplexityTag = Literal["REGULAR", "HOLLOW_LACE", "SHEER", "SEQUIN", "FUR"]
+WhiteBgPipelineAction = Literal["ARCHIVE_RAW", "RUN_WHITE_BG"]
+VisualAuditMode = Literal["SET_BENCHMARK", "AUDIT_IMAGE"]
+VisualAuditDecision = Literal[
+    "AUTO_EVALUATE",
+    "PASS",
+    "REJECT_RED_ALERT",
+    "FORCE_PASS_VIOLATION",
+]
+
+
+class RawArchiveFileInput(BaseModel):
+    """Single base64-encoded raw studio photo submitted via JSON API-018 ARCHIVE_RAW."""
+
+    filename: str = Field(..., min_length=1, max_length=128)
+    content_base64: str = Field(..., min_length=8)
+    content_type: str = Field(default="image/png", max_length=64)
+
+
+class WhiteBgPipelineRequest(BaseModel):
+    """API-018 POST /api/v1/visual/white-bg/pipeline request payload."""
+
+    action: WhiteBgPipelineAction = "ARCHIVE_RAW"
+    spu_code: str = Field(..., min_length=6, max_length=32)
+    raw_files: list[RawArchiveFileInput] = Field(default_factory=list, max_length=10)
+    craft_tags: list[CraftComplexityTag] = Field(default_factory=list)
+    candidate_white_bg_base64: str | None = None
+    version: int | None = Field(default=None, ge=1)
+
+
+class WhiteBgPipelineResponse(DesensitizedBaseModel):
+    """API-018 response data (zero cost fields)."""
+
+    api_id: str = "API-018"
+    action: WhiteBgPipelineAction
+    package_id: int
+    spu_code: str
+    raw_version: int
+    raw_sha256: str | None = None
+    raw_vault_url: str | None = None
+    raw_archive_urls_json: list[dict[str, Any]] = Field(default_factory=list)
+    route_mode: Literal["AI_BATCH", "MANUAL_QUEUE", "PENDING"] = "PENDING"
+    white_bg_route_mode: Literal["PENDING", "AI_BATCH", "MANUAL_DESIGNER"] = "PENDING"
+    output_white_bg_urls: dict[str, Any] = Field(default_factory=dict)
+    color_delta_e: str | None = None
+    texture_ssim: str | None = None
+    degraded_to_manual: bool = False
+    version: int
+    audit_log_id: int | None = None
+    operated_at: str
+
+
+class VisualColorAuditRequest(BaseModel):
+    """API-019 POST /api/v1/visual/white-bg/audit-and-benchmark request payload."""
+
+    mode: VisualAuditMode = "AUDIT_IMAGE"
+    package_id: int | None = Field(default=None, ge=1)
+    spu_code: str | None = Field(default=None, min_length=6, max_length=32)
+    # Lighting benchmark fields (SET_BENCHMARK)
+    max_delta_e: Decimal | None = Field(default=None, gt=Decimal("0"), le=Decimal("20.00"))
+    min_texture_ssim: Decimal | None = Field(default=None, ge=Decimal("0.5000"), le=Decimal("1.0000"))
+    color_temp_k: int | None = Field(default=None, ge=2500, le=9000)
+    exposure_ev: Decimal | None = Field(default=None, ge=Decimal("-3.00"), le=Decimal("3.00"))
+    color_family: str | None = Field(default=None, max_length=32)
+    # Pixel measurement / audit fields (AUDIT_IMAGE)
+    raw_image_base64: str | None = None
+    white_bg_image_base64: str | None = None
+    measured_delta_e: Decimal | None = Field(default=None, ge=Decimal("0"))
+    texture_ssim_score: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("1"))
+    audit_decision: VisualAuditDecision = "AUTO_EVALUATE"
+    audit_comment: str = Field(default="", max_length=500)
+    version: int | None = Field(default=None, ge=1)
+
+
+class VisualColorAuditResponse(DesensitizedBaseModel):
+    """API-019 response data (zero cost fields)."""
+
+    api_id: str = "API-019"
+    mode: VisualAuditMode
+    package_id: int
+    spu_code: str
+    color_audit_status: Literal["UNAUDITED", "APPROVED", "REJECTED_RED_ALERT"]
+    lighting_benchmark_json: dict[str, Any] = Field(default_factory=dict)
+    max_delta_e: str = "2.50"
+    min_texture_ssim: str = "0.9800"
+    delta_e_measured: str | None = None
+    texture_ssim_score: str | None = None
+    delta_e_exceeded: bool = False
+    ssim_below_min: bool = False
+    fast_pass_locked: bool = False
+    degraded_to_manual: bool = False
+    manual_checklist: list[str] = Field(default_factory=list)
+    alert_ticket_no: str | None = None
+    version: int
+    audit_log_id: int | None = None
+    operated_at: str
 
 
 # =====================================================================

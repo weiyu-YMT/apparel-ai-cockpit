@@ -239,11 +239,11 @@ export const routes: RouteRecordRaw[] = [
         name: 'RiskCompliance',
         component: () => import('@/views/RiskComplianceView.vue'),
         meta: {
-          title: '店铺合规巡检与价格/促销风控中心',
+          title: '店铺合规巡检与价格/促销/海报风控中心',
           pageId: 'PAGE-010',
           requiresAuth: true,
           tierLevels: ['EMP', 'MGMT', 'GM'],
-          permCode: ['ops:patrol:scan', 'ops:price:read'],
+          permCode: ['ops:patrol:scan', 'ops:price:read', 'visual:banner:patrol'],
         },
       },
       {

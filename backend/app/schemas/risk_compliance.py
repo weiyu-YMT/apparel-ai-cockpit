@@ -257,6 +257,62 @@ class PatrolScanRequest(BaseModel):
         description="可选：品牌注册商标白名单词条（免报 CHK-018 误伤）",
     )
     targets: list[PatrolScanTargetInput] = Field(default_factory=list)
+    probe_live_urls: bool = Field(
+        default=False,
+        description="为 true 时对 is_online=TRUE 首页海报执行实时 HTTP 可达性与落地页匹配探测",
+    )
+
+
+BannerPatrolResult = Literal["OK", "DEAD_LINK", "TARGET_MISMATCH"]
+
+
+class BannerRegisterRequest(BaseModel):
+    """Register or update a shop homepage banner slot for REQ-026 / JOB-003 dead-link patrol."""
+
+    banner_id: int | None = Field(default=None, ge=1)
+    channel_code: RiskChannelCode
+    shop_code: str = Field(default="MAIN_FLAGSHIP", min_length=1, max_length=32)
+    slot_code: str = Field(..., min_length=1, max_length=32)
+    banner_img_url: str = Field(..., min_length=1, max_length=512)
+    target_jump_url: str = Field(..., min_length=1, max_length=512)
+    expected_spu_code: str | None = Field(default=None, max_length=32)
+    expected_topic_keyword: str = Field(default="", max_length=128)
+    is_online: bool = True
+    version: int | None = Field(default=None, ge=1)
+
+
+class BannerPatrolItem(DesensitizedBaseModel):
+    """Single registered shop homepage banner patrol row (`vis_shop_banner_patrol`)."""
+
+    id: int
+    channel_code: RiskChannelCode
+    shop_code: str
+    slot_code: str
+    banner_img_url: str
+    target_jump_url: str
+    expected_spu_id: int | None = None
+    expected_spu_code: str | None = None
+    expected_topic_keyword: str = ""
+    is_online: bool
+    last_http_status: int
+    patrol_result: BannerPatrolResult
+    last_patrol_at: str | None = None
+    degraded_to_manual: bool = False
+    version: int
+    updated_at: str
+
+
+class BannerManualCheckItem(DesensitizedBaseModel):
+    """Fallback manual patrol checklist item when anti-bot/CAPTCHA/timeout hits (`JOB-003`)."""
+
+    banner_id: int
+    channel_code: RiskChannelCode
+    shop_code: str
+    slot_code: str
+    target_jump_url: str
+    expected_spu_code: str | None = None
+    reason: str
+    checklist_title: str = "视觉装修岗每日巡店打卡单"
 
 
 class PatrolHitSummary(DesensitizedBaseModel):
@@ -291,5 +347,8 @@ class PatrolScanResponse(DesensitizedBaseModel):
     hit_summary: PatrolHitSummary = Field(default_factory=PatrolHitSummary)
     hit_details: list[PatrolHitDetail] = Field(default_factory=list)
     sanitized_text: str | None = None
+    banner_degraded_to_manual: bool = False
+    banner_patrol_results: list[BannerPatrolItem] = Field(default_factory=list)
+    manual_banner_checklist: list[BannerManualCheckItem] = Field(default_factory=list)
     audit_log_id: int | None = None
     operated_at: str

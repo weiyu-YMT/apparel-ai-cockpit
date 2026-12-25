@@ -315,6 +315,16 @@ def _pkg_to_summary(
         skc_color_cnt=len(pkg.skc_color_imgs_json or {}),
         required_skc_cnt=len(required_skc_map),
         detail_slices_cnt=int(ev["detail_slices_cnt"]),
+        raw_sha256_hash=pkg.raw_sha256_hash,
+        raw_archive_cnt=len(pkg.raw_archive_urls_json or []),
+        measured_delta_e=(
+            f"{pkg.measured_delta_e:.2f}" if pkg.measured_delta_e is not None else None
+        ),
+        texture_ssim_score=(
+            f"{pkg.texture_ssim_score:.4f}" if pkg.texture_ssim_score is not None else None
+        ),
+        max_delta_e=str((pkg.lighting_benchmark_json or {}).get("max_delta_e", "2.50")),
+        min_texture_ssim=str((pkg.lighting_benchmark_json or {}).get("min_texture_ssim", "0.9800")),
         color_audit_status=pkg.color_audit_status,
         white_bg_route_mode=pkg.white_bg_route_mode,
         version=pkg.version,
@@ -406,6 +416,8 @@ async def get_visual_package_detail(
     base = _pkg_to_summary(pkg, spu, req_skc, rule_cfg)
     return VisualPackageDetail(
         **base.model_dump(),
+        raw_archive_urls_json=list(pkg.raw_archive_urls_json or []),
+        lighting_benchmark_json=dict(pkg.lighting_benchmark_json or {}),
         main_1x1_urls_json=list(pkg.main_1x1_urls_json or []),
         main_3x4_urls_json=list(pkg.main_3x4_urls_json or []),
         white_bg_urls_json=dict(pkg.white_bg_urls_json or {}),

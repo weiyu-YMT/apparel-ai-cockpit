@@ -207,6 +207,65 @@ export interface PatrolScanRequest {
   scan_text?: string | null
   trademark_whitelist?: string[]
   targets?: PatrolScanTargetInput[]
+  /** DEV-026 BANNER_LINK optional live HTTP probe flag (default false) */
+  probe_live_urls?: boolean
+}
+
+export type BannerPatrolResultStatus = 'OK' | 'DEAD_LINK' | 'TARGET_MISMATCH'
+
+export interface BannerPatrolItem {
+  id: number
+  channel_code: RiskChannelCode
+  shop_code: string
+  slot_code: string
+  banner_img_url: string
+  target_jump_url: string
+  expected_spu_id: number | null
+  expected_spu_code: string | null
+  expected_topic_keyword: string
+  is_online: boolean
+  last_http_status: number
+  patrol_result: BannerPatrolResultStatus
+  last_patrol_at: string | null
+  degraded_to_manual: boolean
+  version: number
+  updated_at: string
+}
+
+export interface BannerRegisterRequest {
+  banner_id?: number | null
+  channel_code: RiskChannelCode
+  shop_code?: string
+  slot_code: string
+  banner_img_url: string
+  target_jump_url: string
+  expected_spu_code?: string | null
+  expected_topic_keyword?: string
+  is_online?: boolean
+  version?: number | null
+}
+
+export interface ListBannersQuery extends PaginationQuery {
+  channel_code?: RiskChannelCode | ''
+  patrol_result?: BannerPatrolResultStatus | ''
+  is_online?: boolean
+}
+
+export interface BannerManualCheckItem {
+  banner_id: number
+  channel_code: RiskChannelCode
+  shop_code: string
+  slot_code: string
+  target_jump_url: string
+  expected_spu_code: string | null
+  reason: string
+  checklist_title: string
+}
+
+export interface BannerSaveOptions {
+  draftKey?: string
+  onConflictResolved?: (data: BannerPatrolItem) => void
+  onConflictAdopted?: (serverSnapshot: Record<string, unknown> | null, newVersion: number) => void
 }
 
 export interface PatrolHitSummary {
@@ -237,6 +296,10 @@ export interface PatrolScanResponse {
   hit_summary: PatrolHitSummary
   hit_details: PatrolHitDetail[]
   sanitized_text: string | null
+  /** DEV-026 REQ-026 BANNER_LINK patrol extension (optional for DEV-017 test compat) */
+  banner_degraded_to_manual?: boolean
+  banner_patrol_results?: BannerPatrolItem[]
+  manual_banner_checklist?: BannerManualCheckItem[]
   audit_log_id: number | null
   operated_at: string
 }
@@ -442,5 +505,72 @@ export async function runRiskPatrolScan(
       },
     },
   )
+  return response.data.data
+}
+
+// =====================================================================
+// DEV-026 REQ-026: Homepage Banner Dead-Link Patrol (API-025 BANNER_LINK)
+// =====================================================================
+
+export async function listRiskBanners(
+  query: ListBannersQuery = {},
+): Promise<PaginatedData<BannerPatrolItem>> {
+  const params: Record<string, unknown> = {
+    page: query.page ?? 1,
+    page_size: query.page_size ?? 20,
+  }
+  if (query.channel_code) {
+    params.channel_code = query.channel_code
+  }
+  if (query.patrol_result) {
+    params.patrol_result = query.patrol_result
+  }
+  if (typeof query.is_online === 'boolean') {
+    params.is_online = query.is_online
+  }
+  const response = await http.get<ApiResponse<PaginatedData<BannerPatrolItem>>>('/v1/risk/banners', {
+    params,
+  })
+  return response.data.data
+}
+
+export async function saveRiskBanner(
+  payload: BannerRegisterRequest,
+  options?: BannerSaveOptions,
+): Promise<BannerPatrolItem> {
+  const bannerId = payload.banner_id
+  const response = await http.post<ApiResponse<BannerPatrolItem>>('/v1/risk/banners', payload, {
+    meta: {
+      draftKey:
+        options?.draftKey ?? `page010:banner:${payload.channel_code}:${payload.slot_code || 'new'}`,
+      draftLabel: `首页海报坑位 ${payload.channel_code}/${payload.slot_code}`,
+      draftPayload: payload as unknown as Record<string, unknown>,
+      conflictEntityLabel: `首页海报坑位 ${payload.channel_code}/${payload.slot_code}`,
+      fetchLatest:
+        typeof bannerId === 'number'
+          ? async () => {
+              const res = await listRiskBanners({
+                channel_code: payload.channel_code,
+                page: 1,
+                page_size: 100,
+              })
+              const matched = res.records.find((b) => b.id === bannerId)
+              return {
+                version: matched?.version ?? 1,
+                record: (matched ?? {}) as unknown as Record<string, unknown>,
+              }
+            }
+          : undefined,
+      onConflictResolved: options?.onConflictResolved
+        ? (res: AxiosResponse) => {
+            const env = res.data as ApiResponse<BannerPatrolItem>
+            if (env?.data) {
+              options.onConflictResolved?.(env.data)
+            }
+          }
+        : undefined,
+      onConflictAdopted: options?.onConflictAdopted,
+    },
+  })
   return response.data.data
 }

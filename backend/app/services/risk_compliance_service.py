@@ -34,7 +34,6 @@ from app.core.redis_client import get_redis
 from app.core.security import UserContext, record_security_audit
 from app.models.channel import OpsChannelInventorySnap, OpsChannelListing
 from app.models.product import ProdSkuMaster, ProdSpuMaster
-from app.models.visual import VisShopBannerPatrol
 from app.rules.alert_engine import AlertEngine
 from app.rules.apparel_standards import FORBIDDEN_AD_WORDS, validate_composition_and_title
 from app.rules.calculators import (
@@ -47,6 +46,8 @@ from app.rules.calculators import (
 from app.rules.rule_loader import RuleLoader
 from app.schemas.common import PaginatedData, quantize_money, to_shanghai_iso
 from app.schemas.risk_compliance import (
+    BannerManualCheckItem,
+    BannerPatrolItem,
     PatrolHitDetail,
     PatrolHitSummary,
     PatrolScanRequest,
@@ -61,6 +62,7 @@ from app.schemas.risk_compliance import (
     PromoSkuCalcResult,
     RiskChannelCode,
 )
+from app.services.banner_patrol_service import BannerProbeCallable, execute_banner_link_patrol
 from app.services.cs_service import invalidate_cs_spu_card_cache
 
 logger = logging.getLogger(__name__)
@@ -917,6 +919,7 @@ async def run_compliance_patrol_scan(
     *,
     client_ip: str = "",
     redis_client: Redis | None = None,
+    banner_probe_callable: BannerProbeCallable | None = None,
     now: datetime | None = None,
 ) -> PatrolScanResponse:
     """API-025: Omnichannel compliance patrol (CHK-018, CHK-019, CHK-021, CHK-011) + 5m rate limit."""
@@ -925,12 +928,18 @@ async def run_compliance_patrol_scan(
     job_id = f"PATROL-{current.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
     scopes = set(req.scan_scopes)
 
-    # 1. 5-minute rate limit ONLY for unbounded full-store scans (422 / 42901)
+    # 1. 5-minute rate limit ONLY for unbounded full-store catalog scans (422 / 42901)
+    has_catalog_scope = bool(scopes - {"BANNER_LINK"})
     is_full_scan = (
         not req.dry_run
         and (
             req.is_full_shop_scan
-            or (not req.spu_codes and not req.targets and not (req.scan_text and req.scan_text.strip()))
+            or (
+                has_catalog_scope
+                and not req.spu_codes
+                and not req.targets
+                and not (req.scan_text and req.scan_text.strip())
+            )
         )
     )
     if is_full_scan:
@@ -1105,60 +1114,29 @@ async def run_compliance_patrol_scan(
         )
 
     banner_scanned_cnt = 0
+    banner_degraded = False
+    banner_results: list[BannerPatrolItem] = []
+    manual_banner_checklist: list[BannerManualCheckItem] = []
     if "BANNER_LINK" in scopes:
-        banner_stmt = select(VisShopBannerPatrol).where(
-            VisShopBannerPatrol.is_deleted.is_(False),
-            VisShopBannerPatrol.is_online.is_(True),
+        (
+            banner_scanned_cnt,
+            banner_hits,
+            banner_results,
+            banner_degraded,
+            manual_banner_checklist,
+        ) = await execute_banner_link_patrol(
+            session,
+            channel_code=req.channel_code,
+            probe_live_urls=req.probe_live_urls,
+            dry_run=req.dry_run,
+            actor_id=actor_id,
+            job_id=job_id,
+            now=current,
+            probe_callable=banner_probe_callable,
         )
-        if req.channel_code:
-            banner_stmt = banner_stmt.where(VisShopBannerPatrol.channel_code == req.channel_code)
-        online_banners = (
-            await session.execute(banner_stmt.order_by(VisShopBannerPatrol.id.asc()))
-        ).scalars().all()
-        banner_scanned_cnt = len(online_banners)
-        banner_spu_ids = [b.expected_spu_id for b in online_banners if b.expected_spu_id]
-        banner_spu_map: dict[int, ProdSpuMaster] = {}
-        if banner_spu_ids:
-            b_spus = (
-                await session.execute(
-                    select(ProdSpuMaster).where(
-                        ProdSpuMaster.id.in_(banner_spu_ids),
-                        ProdSpuMaster.is_deleted.is_(False),
-                    )
-                )
-            ).scalars().all()
-            banner_spu_map = {s.id: s for s in b_spus}
-
-        for banner in online_banners:
-            b_reasons: list[str] = []
-            b_spu = banner_spu_map.get(banner.expected_spu_id) if banner.expected_spu_id else None
-            if banner.patrol_result in ("DEAD_LINK", "TARGET_MISMATCH"):
-                b_reasons.append(f"展位 {banner.slot_code} 跳转链接巡检异常({banner.patrol_result})")
-            elif banner.last_http_status >= 400:
-                b_reasons.append(
-                    f"展位 {banner.slot_code} 跳转链接返回异常状态码 HTTP {banner.last_http_status}"
-                )
-            elif not banner.target_jump_url.startswith(("http://", "https://")):
-                b_reasons.append(f"展位 {banner.slot_code} 跳转链接格式非法")
-            if b_spu is not None and (
-                b_spu.promotion_paused or b_spu.master_status in ("ARCHIVED", "DRAFT")
-            ):
-                b_reasons.append(
-                    f"展位 {banner.slot_code} 目标款 {b_spu.spu_code} 当前已停推或未生效"
-                    f"({b_spu.master_status}/paused={b_spu.promotion_paused})"
-                )
-            if b_reasons:
-                await _record_hit(
-                    rule_code="CHK-017",
-                    severity="MEDIUM",
-                    scope="BANNER_LINK",
-                    spu_code=b_spu.spu_code if b_spu else banner.slot_code,
-                    channel_code=banner.channel_code,
-                    evidence_snippet="；".join(b_reasons),
-                    matched_terms=[banner.slot_code],
-                    suggested_fix="通知视觉装修岗核实并修复首页海报跳转链接与落地商品页",
-                    assignee_id=int(banner.updated_by or banner.created_by) or actor_id,
-                )
+        for bh in banner_hits:
+            medium_cnt += 1
+            hit_details.append(bh)
 
     for target in target_list:
         t_spu_code = target.spu_code.strip().upper() if target.spu_code else None
@@ -1377,6 +1355,9 @@ async def run_compliance_patrol_scan(
         hit_summary=PatrolHitSummary(HIGH=high_cnt, MEDIUM=medium_cnt, LOW=low_cnt),
         hit_details=hit_details,
         sanitized_text=sanitized_text,
+        banner_degraded_to_manual=banner_degraded,
+        banner_patrol_results=banner_results,
+        manual_banner_checklist=manual_banner_checklist,
         audit_log_id=audit_id,
         operated_at=to_shanghai_iso(current),
     )

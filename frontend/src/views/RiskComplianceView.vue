@@ -34,6 +34,7 @@ import {
   type RateLimitErrorDetail,
   type RiskChannelCode,
 } from '@/api/riskCompliance'
+import BannerLinkPatrolPanel from '@/components/BannerLinkPatrolPanel.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
@@ -63,9 +64,12 @@ const SCAN_SCOPE_OPTIONS: { code: PatrolScanScope; label: string; badge: string 
   { code: 'FABRIC_HANGTAG', label: '详情成分 vs 吊牌防打假', badge: 'CHK-021 红' },
   { code: 'LIVE_SCRIPT', label: '详情与直播话术违禁词', badge: 'CHK-011 红' },
   { code: 'SIZE_TABLE', label: '详情尺码表完整度', badge: 'CHK-019 蓝' },
+  { code: 'BANNER_LINK', label: '首页海报死链与货号匹配', badge: 'CHK-017 黄' },
 ]
 
-const activeTab = ref<'priceLedger' | 'promoCalc' | 'liveScript' | 'shopPatrol'>('priceLedger')
+const activeTab = ref<'priceLedger' | 'promoCalc' | 'liveScript' | 'shopPatrol' | 'bannerPatrol'>(
+  'priceLedger',
+)
 
 // =========================================================================
 // Tab 1: 四级价格台账与福利款报备 (API-023)
@@ -614,6 +618,10 @@ onMounted(() => {
   if (authStore.hasPerm(['ops:price:read', 'ops:price:apply', 'ops:price:approve'])) {
     void fetchPriceLedger()
   }
+})
+
+defineExpose({
+  activeTab,
 })
 </script>
 
@@ -1317,6 +1325,16 @@ onMounted(() => {
               </div>
             </div>
           </div>
+        </div>
+      </el-tab-pane>
+      <!-- ==================== Tab 5: 首页海报死链与货号匹配巡检 (REQ-026 / CHK-017) ==================== -->
+      <el-tab-pane
+        label="5. 首页海报死链与货号匹配巡检 (CHK-017)"
+        name="bannerPatrol"
+        lazy
+      >
+        <div class="tab-content" data-testid="tab-banner-patrol">
+          <BannerLinkPatrolPanel />
         </div>
       </el-tab-pane>
     </el-tabs>
