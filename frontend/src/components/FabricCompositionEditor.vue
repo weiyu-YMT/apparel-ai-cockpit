@@ -1,0 +1,483 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { Delete, Plus, WarningFilled } from '@element-plus/icons-vue'
+import {
+  ACADEMIC_FIBER_NAMES,
+  COLLOQUIAL_FIBER_ALIASES,
+  COMMON_FABRIC_PARTS,
+  evaluatePartComposition,
+  type FabricPartComposition,
+  type PartSumEvaluation,
+} from '@/utils/apparelStandards'
+
+const props = withDefaults(
+  defineProps<{
+    modelValue: FabricPartComposition[]
+    readonly?: boolean
+  }>(),
+  {
+    readonly: false,
+  },
+)
+
+const emit = defineEmits<{
+  'update:modelValue': [value: FabricPartComposition[]]
+}>()
+
+const partEvaluations = computed<PartSumEvaluation[]>(() =>
+  props.modelValue.map((part) => evaluatePartComposition(part)),
+)
+
+const allPartsValid = computed<boolean>(
+  () =>
+    props.modelValue.length > 0 &&
+    partEvaluations.value.every(
+      (evalItem) => evalItem.isExact100 && evalItem.colloquialWarnings.length === 0,
+    ),
+)
+
+function cloneModel(): FabricPartComposition[] {
+  return props.modelValue.map((part) => ({
+    part: part.part,
+    fibers: part.fibers.map((fiber) => ({
+      name: fiber.name,
+      pct: fiber.pct,
+    })),
+  }))
+}
+
+function emitNext(next: FabricPartComposition[]): void {
+  emit('update:modelValue', next)
+}
+
+function addPart(presetName = ''): void {
+  const existingNames = new Set(props.modelValue.map((p) => p.part))
+  const chosenName =
+    presetName ||
+    COMMON_FABRIC_PARTS.find((name) => !existingNames.has(name)) ||
+    `部位${props.modelValue.length + 1}`
+  const next = cloneModel()
+  next.push({
+    part: chosenName,
+    fibers: [{ name: '', pct: 100 }],
+  })
+  emitNext(next)
+}
+
+function removePart(partIndex: number): void {
+  const next = cloneModel()
+  next.splice(partIndex, 1)
+  emitNext(next)
+}
+
+function updatePartName(partIndex: number, name: string): void {
+  const next = cloneModel()
+  const target = next[partIndex]
+  if (target) {
+    target.part = name
+    emitNext(next)
+  }
+}
+
+function addFiber(partIndex: number): void {
+  const next = cloneModel()
+  const target = next[partIndex]
+  if (target) {
+    target.fibers.push({ name: '', pct: 0 })
+    emitNext(next)
+  }
+}
+
+function removeFiber(partIndex: number, fiberIndex: number): void {
+  const next = cloneModel()
+  const target = next[partIndex]
+  if (target && target.fibers.length > 1) {
+    target.fibers.splice(fiberIndex, 1)
+    emitNext(next)
+  }
+}
+
+function updateFiberName(partIndex: number, fiberIndex: number, name: string): void {
+  const next = cloneModel()
+  const fiber = next[partIndex]?.fibers[fiberIndex]
+  if (fiber) {
+    fiber.name = name
+    emitNext(next)
+  }
+}
+
+function updateFiberPct(partIndex: number, fiberIndex: number, rawVal: string | number): void {
+  const next = cloneModel()
+  const fiber = next[partIndex]?.fibers[fiberIndex]
+  if (fiber) {
+    fiber.pct = rawVal
+    emitNext(next)
+  }
+}
+
+function getColloquialHint(name: string): { suggestion: string; singleReplacement: string | null } | null {
+  const trimmed = name.trim()
+  if (!trimmed || !(trimmed in COLLOQUIAL_FIBER_ALIASES)) {
+    return null
+  }
+  const suggestion = COLLOQUIAL_FIBER_ALIASES[trimmed] ?? ''
+  const singleReplacement = ACADEMIC_FIBER_NAMES.includes(suggestion) ? suggestion : null
+  return { suggestion, singleReplacement }
+}
+
+defineExpose({
+  partEvaluations,
+  allPartsValid,
+})
+</script>
+
+<template>
+  <div class="fabric-editor" data-testid="fabric-composition-editor">
+    <div class="fabric-editor__header">
+      <div class="fabric-editor__title-group">
+        <span class="fabric-editor__title">分部位洗唛成分编辑器（GB/T 29862）</span>
+        <el-tag
+          size="small"
+          :type="allPartsValid ? 'success' : 'danger'"
+          effect="light"
+          data-testid="fabric-overall-status"
+        >
+          {{ allPartsValid ? '全部部位精确等于 100.0%' : '存在未满 100.0% 或非学名项' }}
+        </el-tag>
+      </div>
+
+      <div v-if="!readonly" class="fabric-editor__quick-adds">
+        <el-button size="small" plain :icon="Plus" data-testid="add-part-btn" @click="addPart()">
+          新增部位
+        </el-button>
+        <el-button size="small" text type="primary" @click="addPart('里料')">+ 里料</el-button>
+        <el-button size="small" text type="primary" @click="addPart('填充物')">+ 填充物</el-button>
+      </div>
+    </div>
+
+    <div v-if="modelValue.length === 0" class="fabric-editor__empty">
+      尚未录入任何部位纤维成分，请点击「新增部位」按水洗唛逐部位录入。
+    </div>
+
+    <div
+      v-for="(part, pIdx) in modelValue"
+      :key="`${part.part}-${pIdx}`"
+      class="part-card"
+      :class="{
+        'is-valid': partEvaluations[pIdx]?.isExact100,
+        'is-invalid': !partEvaluations[pIdx]?.isExact100,
+      }"
+      :data-testid="`fabric-part-${pIdx}`"
+    >
+      <div class="part-card__head">
+        <div class="part-card__name-wrap">
+          <el-input
+            :model-value="part.part"
+            :disabled="readonly"
+            size="small"
+            placeholder="部位名称（如：面料/里料/填充物）"
+            style="width: 150px"
+            :data-testid="`part-name-input-${pIdx}`"
+            @update:model-value="(val: string) => updatePartName(pIdx, val)"
+          />
+
+          <span
+            class="sum-pill"
+            :class="partEvaluations[pIdx]?.isExact100 ? 'is-ok' : 'is-err'"
+            :data-testid="`part-sum-badge-${pIdx}`"
+          >
+            合计 {{ partEvaluations[pIdx]?.formattedSum ?? '0.0' }}%
+            <template v-if="partEvaluations[pIdx]?.isExact100">
+              · 达标
+            </template>
+            <template v-else-if="(partEvaluations[pIdx]?.diffTenths ?? 0) > 0">
+              · 尚缺 {{ partEvaluations[pIdx]?.formattedDiff }}%（须精确等于 100.0%）
+            </template>
+            <template v-else>
+              · 超出 {{ partEvaluations[pIdx]?.formattedDiff }}%（须精确等于 100.0%）
+            </template>
+          </span>
+        </div>
+
+        <div v-if="!readonly" class="part-card__actions">
+          <el-button
+            size="small"
+            type="primary"
+            text
+            :icon="Plus"
+            :data-testid="`add-fiber-btn-${pIdx}`"
+            @click="addFiber(pIdx)"
+          >
+            添加纤维
+          </el-button>
+          <el-button
+            size="small"
+            type="danger"
+            text
+            :icon="Delete"
+            :disabled="modelValue.length <= 1"
+            :data-testid="`remove-part-btn-${pIdx}`"
+            @click="removePart(pIdx)"
+          >
+            删除部位
+          </el-button>
+        </div>
+      </div>
+
+      <div class="fiber-rows">
+        <div
+          v-for="(fiber, fIdx) in part.fibers"
+          :key="`${pIdx}-${fIdx}`"
+          class="fiber-row-wrap"
+        >
+          <div class="fiber-row">
+            <el-select
+              :model-value="fiber.name"
+              :disabled="readonly"
+              filterable
+              allow-create
+              default-first-option
+              size="small"
+              placeholder="选择或输入 GB/T 29862 纤维学名"
+              class="fiber-row__name"
+              :data-testid="`fiber-name-${pIdx}-${fIdx}`"
+              @update:model-value="(val: string) => updateFiberName(pIdx, fIdx, val)"
+            >
+              <el-option
+                v-for="stdName in ACADEMIC_FIBER_NAMES"
+                :key="stdName"
+                :label="stdName"
+                :value="stdName"
+              />
+            </el-select>
+
+            <div class="fiber-row__pct-group">
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="100"
+                class="pct-input"
+                :disabled="readonly"
+                :value="fiber.pct"
+                :data-testid="`fiber-pct-${pIdx}-${fIdx}`"
+                @input="
+                  (e: Event) =>
+                    updateFiberPct(pIdx, fIdx, (e.target as HTMLInputElement).value)
+                "
+              />
+              <span class="pct-unit">%</span>
+            </div>
+
+            <el-button
+              v-if="!readonly"
+              size="small"
+              type="danger"
+              text
+              :icon="Delete"
+              :disabled="part.fibers.length <= 1"
+              :data-testid="`remove-fiber-${pIdx}-${fIdx}`"
+              @click="removeFiber(pIdx, fIdx)"
+            />
+          </div>
+
+          <div
+            v-if="getColloquialHint(fiber.name)"
+            class="colloquial-hint"
+            :data-testid="`colloquial-warning-${pIdx}-${fIdx}`"
+          >
+            <el-icon><WarningFilled /></el-icon>
+            <span>
+              非标准纤维俗称「{{ fiber.name }}」，请按 GB/T 29862 改为
+              <strong>{{ getColloquialHint(fiber.name)?.suggestion }}</strong>
+            </span>
+            <el-button
+              v-if="!readonly && getColloquialHint(fiber.name)?.singleReplacement"
+              size="small"
+              type="warning"
+              text
+              :data-testid="`replace-colloquial-${pIdx}-${fIdx}`"
+              @click="
+                updateFiberName(
+                  pIdx,
+                  fIdx,
+                  getColloquialHint(fiber.name)?.singleReplacement ?? fiber.name,
+                )
+              "
+            >
+              一键替换为「{{ getColloquialHint(fiber.name)?.singleReplacement }}」
+            </el-button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.fabric-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fabric-editor__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fabric-editor__title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fabric-editor__title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.fabric-editor__quick-adds {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fabric-editor__empty {
+  padding: 16px;
+  text-align: center;
+  font-size: 12px;
+  color: #64748b;
+  background-color: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+}
+
+.part-card {
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background-color: #ffffff;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.part-card.is-valid {
+  border-color: #bbf7d0;
+  background-color: #f0fdf4;
+}
+
+.part-card.is-invalid {
+  border-color: #fecaca;
+  background-color: #fef2f2;
+}
+
+.part-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.part-card__name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sum-pill {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.sum-pill.is-ok {
+  color: #15803d;
+  background-color: #dcfce7;
+}
+
+.sum-pill.is-err {
+  color: #b91c1c;
+  background-color: #fee2e2;
+}
+
+.part-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fiber-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fiber-row-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fiber-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fiber-row__name {
+  flex: 1;
+}
+
+.fiber-row__pct-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pct-input {
+  width: 84px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  font-size: 12px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+.pct-input:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+
+.pct-unit {
+  font-size: 12px;
+  color: #475569;
+  font-weight: 600;
+}
+
+.colloquial-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background-color: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+</style>

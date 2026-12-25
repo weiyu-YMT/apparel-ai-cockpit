@@ -112,9 +112,9 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
-        path: 'products',
-        name: 'ProductCenter',
-        component: () => import('@/views/WorkbenchLandingView.vue'),
+        path: 'products/master',
+        name: 'ProductMaster',
+        component: () => import('@/views/ProductMasterView.vue'),
         meta: {
           title: '商品主数据与标准规范中心',
           pageId: 'PAGE-004',
@@ -122,6 +122,10 @@ export const routes: RouteRecordRaw[] = [
           tierLevels: ['EMP', 'MGMT', 'GM'],
           permCode: 'product:spu:read',
         },
+      },
+      {
+        path: 'products',
+        redirect: '/products/master',
       },
       {
         path: 'visual',

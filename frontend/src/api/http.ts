@@ -255,6 +255,24 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+async function decodeErrorPayload(raw: unknown): Promise<unknown> {
+  if (typeof Blob !== 'undefined' && raw instanceof Blob) {
+    try {
+      const text =
+        typeof raw.text === 'function'
+          ? await raw.text()
+          : await new Response(raw).text()
+      const trimmed = text.trim()
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        return JSON.parse(trimmed) as unknown
+      }
+    } catch {
+      return raw
+    }
+  }
+  return raw
+}
+
 export type UnauthorizedRedirectHandler = (redirectFullPath: string) => void
 
 let unauthorizedRedirectHandler: UnauthorizedRedirectHandler | null = null
@@ -503,7 +521,6 @@ http.interceptors.response.use(
     if (axios.isAxiosError(error)) {
       const config = error.config
       const status = error.response?.status ?? 0
-      const payload = error.response?.data
 
       // 网络断开 / 无服务端响应
       if (!error.response || error.code === 'ERR_NETWORK') {
@@ -518,6 +535,8 @@ http.interceptors.response.use(
           }),
         )
       }
+
+      const payload = await decodeErrorPayload(error.response.data)
 
       const bizErr = isApiResponse(payload)
         ? new ApiBizError({

@@ -127,13 +127,13 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
   {
     key: 'products',
     title: '商品主数据与标准中心',
-    path: '/products',
+    path: '/products/master',
     pageId: 'PAGE-004',
     group: '商品与供应链',
     tiers: ['EMP', 'MGMT', 'GM'],
     permCode: 'product:spu:read',
     description: 'SPU/SKU 建档、吊牌 OCR 成分 100% 校验与 ERP 双通道同步',
-    status: 'upcoming',
+    status: 'live',
   },
   {
     key: 'visual',

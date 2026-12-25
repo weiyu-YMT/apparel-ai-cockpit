@@ -182,4 +182,45 @@ describe('Axios 请求/响应拦截器：JWT、UUIDv4 Idempotency-Key 与 401/40
       traceId: 'tr-42210',
     })
   })
+
+  it('responseType=blob 下载遇 HTTP 403 JSON 业务错误信封（如 40301 越权下载含成本 ERP 包）自动解码为精确 ApiBizError(40301)', async () => {
+    const jsonBlob = new Blob(
+      [
+        JSON.stringify({
+          code: BIZ_ERROR_CODES.NO_COCKPIT_ACCESS,
+          message: '当前岗位角色无权下载包含采购成本字段的 ERP 导出包',
+          trace_id: 'tr-blob-40301',
+          data: { package_name: 'erp-SPU-088-cost.xlsx' },
+        }),
+      ],
+      { type: 'application/json' },
+    )
+
+    http.defaults.adapter = async (config) => {
+      throw new AxiosError(
+        'Request failed with status code 403',
+        'ERR_BAD_REQUEST',
+        config,
+        {},
+        {
+          status: 403,
+          statusText: 'Forbidden',
+          headers: { 'content-type': 'application/json' },
+          config,
+          data: jsonBlob,
+        },
+      )
+    }
+
+    await expect(
+      http.get<Blob>('/v1/products/erp-packages/erp-SPU-088-cost.xlsx', {
+        responseType: 'blob',
+      }),
+    ).rejects.toMatchObject({
+      httpStatus: 403,
+      code: BIZ_ERROR_CODES.NO_COCKPIT_ACCESS,
+      message: '当前岗位角色无权下载包含采购成本字段的 ERP 导出包',
+      traceId: 'tr-blob-40301',
+    })
+  })
 })
