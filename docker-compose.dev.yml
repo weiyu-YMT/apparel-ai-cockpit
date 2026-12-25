@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: apparel_cockpit_pg16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: dev_admin_password
+      POSTGRES_DB: apparel_cockpit
+      TZ: Asia/Shanghai
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg16_data:/var/lib/postgresql/data
+      - ./migrations/sql/01_schema_ddl_init.sql:/docker-entrypoint-initdb.d/01_schema_ddl_init.sql:ro
+      - ./migrations/sql/02_app_role_privileges.sql:/docker-entrypoint-initdb.d/02_app_role_privileges.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d apparel_cockpit"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: apparel_cockpit_redis
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    container_name: apparel_cockpit_minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minio_dev_password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  minio_init:
+    image: minio/mc:latest
+    container_name: apparel_cockpit_minio_init
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 3;
+      mc alias set local http://minio:9000 minioadmin minio_dev_password;
+      mc mb --ignore-existing local/raw-vault;
+      mc version enable local/raw-vault;
+      mc mb --ignore-existing local/biz-assets;
+      exit 0;
+      "
+
+volumes:
+  pg16_data:
+  redis_data:
+  minio_data:
