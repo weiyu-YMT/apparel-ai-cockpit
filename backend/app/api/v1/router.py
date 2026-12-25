@@ -8,10 +8,12 @@ from app.api.v1.alerts import router as alerts_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.cs import router as cs_router
 from app.api.v1.health import router as health_router
+from app.api.v1.listings import router as listings_router
 from app.api.v1.live_schedules import router as live_schedules_router
 from app.api.v1.products import router as products_router
 from app.api.v1.samples import router as samples_router
 from app.api.v1.suppliers import router as suppliers_router
+from app.api.v1.visual_packages import router as visual_packages_router
 
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(health_router)
@@ -21,4 +23,6 @@ api_v1_router.include_router(products_router)
 api_v1_router.include_router(live_schedules_router)
 api_v1_router.include_router(suppliers_router)
 api_v1_router.include_router(samples_router)
+api_v1_router.include_router(visual_packages_router)
+api_v1_router.include_router(listings_router)
 api_v1_router.include_router(cs_router)
