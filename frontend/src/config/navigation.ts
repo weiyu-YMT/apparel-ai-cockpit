@@ -215,13 +215,13 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
   {
     key: 'procurement',
     title: '采购追单与出入库协同',
-    path: '/procurement',
+    path: '/procurement/workbench',
     pageId: 'PAGE-013',
     group: '商品与供应链',
     tiers: ['EMP', 'MGMT', 'GM'],
     permCode: ['proc:po:read', 'proc:inbound:reconcile'],
-    description: '三要素下单测算、虚高拦截复核与净入库 ±3% 容差对账',
-    status: 'upcoming',
+    description: '三要素下单测算、虚高拦截复核(CHK-045)、每日交期跟进(CHK-056)与净入库 ±3% 容差对账(CHK-047)',
+    status: 'live',
   },
   {
     key: 'cs-assistant',

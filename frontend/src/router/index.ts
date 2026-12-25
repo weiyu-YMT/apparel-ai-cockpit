@@ -225,11 +225,12 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
-        path: 'procurement',
-        name: 'ProcurementCenter',
-        component: () => import('@/views/WorkbenchLandingView.vue'),
+        path: 'procurement/workbench',
+        alias: '/procurement',
+        name: 'ProcurementWorkbench',
+        component: () => import('@/views/ProcurementWorkbenchView.vue'),
         meta: {
-          title: '采购追单测算与出入库协同台',
+          title: '采购追单测算与出入库容差对账台',
           pageId: 'PAGE-013',
           requiresAuth: true,
           tierLevels: ['EMP', 'MGMT', 'GM'],
