@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     CELERY_BROKER_URL: str = "redis://localhost:6379/1"
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/2"
+    IDEMPOTENCY_TTL_SEC: int = 86_400
+    IDEMPOTENCY_LOCK_TTL_SEC: int = 30
+    IDEMPOTENCY_WAIT_TIMEOUT_SEC: float = 5.0
 
     # 3. Object Storage (MinIO / S3 dual-bucket isolation, REQ-021)
     # Default runtime client uses least-privilege app_s3_user (read-only on raw-vault, RW/D on biz-assets).

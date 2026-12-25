@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.logging import get_trace_id
@@ -168,6 +169,15 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(BizError)
     async def handle_biz_error(_request: Request, exc: BizError) -> JSONResponse:
         return _build_error_response(exc.http_status, exc.code, exc.message, exc.data)
+
+    @app.exception_handler(StaleDataError)
+    async def handle_stale_data_error(_request: Request, _exc: StaleDataError) -> JSONResponse:
+        return _build_error_response(
+            status.HTTP_409_CONFLICT,
+            int(ErrorCode.OPTIMISTIC_LOCK_CONFLICT),
+            "记录已被他人更新，请刷新获取最新状态后再操作",
+            data={"reason": "optimistic_lock_stale_data"},
+        )
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(

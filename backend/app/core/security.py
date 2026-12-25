@@ -16,12 +16,12 @@ from pwdlib import PasswordHash
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import write_audit_log
 from app.core.config import Settings, get_settings
 from app.core.data_scope import dept_code_to_name
 from app.core.database import get_db_session
 from app.core.desensitize import can_view_cost, set_active_user_ctx
 from app.core.exceptions import BizError, ErrorCode
-from app.core.logging import get_trace_id
 from app.models.governance import GovAuditLog, SysUser
 
 _password_hasher = PasswordHash.recommended()
@@ -485,22 +485,22 @@ async def record_security_audit(
 ) -> GovAuditLog:
     """Append an immutable security/RBAC audit record to `gov_audit_log` (TC-001 / REQ-001).
 
-    Calls `await session.commit()` so denied requests persist the audit trail in production
-    while staying transparently inside outer savepoints in rolled-back pytest sessions.
+    Delegates row construction to `audit.write_audit_log(..., flush=False)` and commits
+    explicitly so denied requests persist the audit trail in production while staying
+    transparently inside outer savepoints in rolled-back pytest sessions.
     """
-    audit_row = GovAuditLog(
-        trace_id=get_trace_id(),
+    audit_row = await write_audit_log(
+        session,
         module_code="M00_SECURITY",
         action_code=action_code,
-        entity_type=entity_type[:32],
-        entity_id=entity_id[:64],
-        before_snapshot_json={},
-        after_snapshot_json=detail,
-        operator_id=user_ctx.user_id,
-        operator_name_role=f"{user_ctx.real_name}({','.join(user_ctx.roles)})"[:128],
-        client_ip=client_ip[:48],
+        entity_type=entity_type,
+        entity_id=entity_id,
+        before_snapshot={},
+        after_snapshot=detail,
+        user_ctx=user_ctx,
+        client_ip=client_ip,
+        flush=False,
     )
-    session.add(audit_row)
     await session.commit()
     return audit_row
 

@@ -31,7 +31,9 @@ class RedisKeys:
     ALERT_ESCALATE_CD_TTL_SEC = 7_200  # 2h
 
     @classmethod
-    def idempotency_key(cls, api_code: str, key: str) -> str:
+    def idempotency_key(cls, api_code: str, key: str, scope: str | None = None) -> str:
+        if scope:
+            return f"idem:{api_code}:{scope}:{key}"
         return cls.IDEMPOTENCY.format(api_code=api_code, idempotency_key=key)
 
     @classmethod
