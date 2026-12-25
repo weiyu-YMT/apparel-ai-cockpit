@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     AI_ENGINE_TIMEOUT_SEC: float = 10.0
     LLM_API_BASE_URL: str = "https://api.example.com/v1"
     LLM_API_KEY: str = ""
+    OCR_SERVICE_URL: str = ""
 
     # 6. WeCom alert webhook
     WECOM_WEBHOOK_KEY: str = ""

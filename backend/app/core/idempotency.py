@@ -82,21 +82,38 @@ def _validate_idempotency_key(raw_key: str | None, *, required: bool) -> str | N
 
 
 async def compute_request_hash(request: Request) -> str:
-    """Compute canonical SHA-256 fingerprint of HTTP method, path, query, and body."""
-    raw_body = await request.body()
-    canonical_body: bytes = raw_body
-    if raw_body:
-        try:
-            parsed_json = json.loads(raw_body)
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            canonical_body = raw_body
-        else:
-            canonical_body = json.dumps(
-                parsed_json,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-            ).encode("utf-8")
+    """Compute canonical SHA-256 fingerprint of HTTP method, path, query, and body/multipart."""
+    canonical_body: bytes = b""
+    try:
+        raw_body = await request.body()
+    except RuntimeError:
+        # Multipart UploadFile endpoints consume the raw ASGI stream during FastAPI form parsing.
+        # Hash the cached parsed form fields and uploaded file bytes, then rewind every UploadFile.
+        form = await request.form()
+        parts: list[bytes] = []
+        for field_name, field_val in sorted(form.multi_items(), key=lambda kv: kv[0]):
+            if hasattr(field_val, "read") and hasattr(field_val, "seek"):
+                file_bytes = await field_val.read()
+                await field_val.seek(0)
+                filename = str(getattr(field_val, "filename", "") or "")
+                parts.append(f"{field_name}:{filename}:".encode() + file_bytes)
+            else:
+                parts.append(f"{field_name}={field_val}".encode())
+        canonical_body = b"|".join(parts)
+    else:
+        canonical_body = raw_body
+        if raw_body:
+            try:
+                parsed_json = json.loads(raw_body)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                canonical_body = raw_body
+            else:
+                canonical_body = json.dumps(
+                    parsed_json,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                ).encode("utf-8")
 
     sorted_query = "&".join(
         f"{k}={v}" for k, v in sorted(parse_qsl(request.url.query, keep_blank_values=True))
