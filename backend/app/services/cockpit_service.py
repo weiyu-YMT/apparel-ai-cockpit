@@ -13,6 +13,7 @@ Enforces:
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +21,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.data_scope import apply_alert_ticket_scope
 from app.core.logging import SHANGHAI_TZ
 from app.core.security import RoleCode, UserContext
-from app.models.channel import OpsChannelInventorySnap, OpsPendingOrderAging
+from app.models.channel import (
+    OpsChannelInventorySnap,
+    OpsPendingOrderAging,
+    OpsReportAndKnowledge,
+)
 from app.models.governance import CfgCheckRuleDict, GovAlertTicket
 from app.models.procurement import ProcPurchaseOrder
 from app.models.product import ProdSkuMaster, ProdSpuMaster
@@ -272,20 +277,47 @@ async def get_cockpit_dept_overview(
             )
         )
     ).scalar_one_or_none()
-    roi_confirmed = bool(
-        sum016_row
-        and isinstance(sum016_row.threshold_params_json, dict)
-        and sum016_row.threshold_params_json.get("gm_confirmed") is True
+    sum016_params = (
+        sum016_row.threshold_params_json
+        if (sum016_row and isinstance(sum016_row.threshold_params_json, dict))
+        else {}
     )
+    roi_confirmed = bool(sum016_params.get("gm_confirmed") is True)
+    raw_roi_val = sum016_params.get("roi_targets")
+    raw_roi_t: dict[str, Any] = raw_roi_val if isinstance(raw_roi_val, dict) else {}
+    t_qc = raw_roi_t.get("QIANCHUAN_CARD", 35)
+    t_ztc = raw_roi_t.get("ZHITONGCHE", 15)
+    t_yl = raw_roi_t.get("YINLI_MOFANG", 15)
+    t_wx = raw_roi_t.get("WECHAT_HEAT", 15)
+
+    latest_sales_doc = (
+        await session.execute(
+            select(OpsReportAndKnowledge)
+            .where(
+                OpsReportAndKnowledge.is_deleted.is_(False),
+                OpsReportAndKnowledge.record_category == "SALES_SUMMARY",
+            )
+            .order_by(OpsReportAndKnowledge.updated_at.desc(), OpsReportAndKnowledge.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    sales_status_label = "四渠道日报/周报/月报口径对齐(含缺口追踪)"
+    sales_badge_text = f"在售SPU {active_spu_cnt}款"
+    if latest_sales_doc and isinstance(latest_sales_doc.structured_metrics_json, dict):
+        sm = latest_sales_doc.structured_metrics_json
+        net_str = str(sm.get("total_net_sales_amt") or "0.00")
+        rate_str = sm.get("total_completion_rate")
+        sales_status_label = f"最新周期 {latest_sales_doc.period_code} · 净销 ¥{net_str}"
+        sales_badge_text = f"达成 {rate_str}%" if rate_str is not None else "无目标基准"
 
     gm_cards = [
         CockpitSummaryCard(
             card_key="sales_summary",
             rule_code="SUM-012",
             title="各渠道销售目标完成度与缺口",
-            status_label="四渠道日报/周报口径对齐(V1.1扩展)",
-            badge_text=f"在售SPU {active_spu_cnt}款",
-            target_route="/ops/inventory-orders",
+            status_label=sales_status_label,
+            badge_text=sales_badge_text,
+            target_route="/reports?tab=sales",
         ),
         CockpitSummaryCard(
             card_key="competitor_monitor",
@@ -293,15 +325,15 @@ async def get_cockpit_dept_overview(
             title="五大竞品旗舰店动态周/月报",
             status_label="JNBY / AP / 致知 / 麦檬 / moco",
             badge_text=f"活跃红灯 {tot_red}单",
-            target_route="/risk/compliance",
+            target_route="/reports?tab=competitor",
         ),
         CockpitSummaryCard(
             card_key="ad_roi_funnel",
             rule_code="SUM-016",
             title="四渠道投放ROI目标与转化漏斗",
-            status_label="千川35 / 直通车15 / 引力魔方15 / 视频号15",
+            status_label=f"千川{t_qc} / 直通车{t_ztc} / 引力魔方{t_yl} / 视频号{t_wx}",
             badge_text="已锁定目标" if roi_confirmed else "待总经理确认ROI目标",
-            target_route="/procurement/workbench",
+            target_route="/reports?tab=ad-roi",
         ),
     ]
 

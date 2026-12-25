@@ -14,6 +14,7 @@ from app.api.v1.listings import router as listings_router
 from app.api.v1.live_schedules import router as live_schedules_router
 from app.api.v1.procurement import router as procurement_router
 from app.api.v1.products import router as products_router
+from app.api.v1.reports import router as reports_router
 from app.api.v1.risk_compliance import router as risk_compliance_router
 from app.api.v1.samples import router as samples_router
 from app.api.v1.suppliers import router as suppliers_router
@@ -34,3 +35,4 @@ api_v1_router.include_router(risk_compliance_router)
 api_v1_router.include_router(inventory_orders_router)
 api_v1_router.include_router(procurement_router)
 api_v1_router.include_router(cs_router)
+api_v1_router.include_router(reports_router)
