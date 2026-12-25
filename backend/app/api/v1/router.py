@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 from app.api.v1.alerts import router as alerts_router
 from app.api.v1.auth import router as auth_router
+from app.api.v1.cockpit import router as cockpit_router
 from app.api.v1.cs import router as cs_router
 from app.api.v1.health import router as health_router
 from app.api.v1.inventory_orders import router as inventory_orders_router
@@ -21,6 +22,7 @@ from app.api.v1.visual_packages import router as visual_packages_router
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(health_router)
 api_v1_router.include_router(auth_router)
+api_v1_router.include_router(cockpit_router)
 api_v1_router.include_router(alerts_router)
 api_v1_router.include_router(products_router)
 api_v1_router.include_router(live_schedules_router)

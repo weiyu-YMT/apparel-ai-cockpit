@@ -47,6 +47,18 @@ export const routes: RouteRecordRaw[] = [
     },
   },
   {
+    path: '/h5/alert-supervise',
+    name: 'WecomAlertSuperviseH5',
+    component: () => import('@/views/WecomAlertSuperviseH5View.vue'),
+    meta: {
+      title: '企微红黄蓝督办与双签 (H5)',
+      pageId: 'PAGE-003-H5',
+      requiresAuth: true,
+      tierLevels: ['EMP', 'MGMT', 'GM'],
+      permCode: 'cockpit:alerts:read',
+    },
+  },
+  {
     path: '/',
     component: () => import('@/layouts/WorkbenchLayout.vue'),
     children: [
@@ -62,7 +74,7 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'cockpit',
         name: 'CockpitOverview',
-        component: () => import('@/views/WorkbenchLandingView.vue'),
+        component: () => import('@/views/GmCockpitView.vue'),
         meta: {
           title: '总经理驾驶舱总览',
           pageId: 'PAGE-001',
@@ -70,6 +82,18 @@ export const routes: RouteRecordRaw[] = [
           tierLevels: ['GM', 'MGMT'],
           permCode: 'cockpit:overview:read',
           syncTier: 'GM',
+        },
+      },
+      {
+        path: 'alerts',
+        name: 'AlertCenter',
+        component: () => import('@/views/AlertCenterView.vue'),
+        meta: {
+          title: '红黄蓝异常督办与双签中心',
+          pageId: 'PAGE-003',
+          requiresAuth: true,
+          tierLevels: ['EMP', 'MGMT', 'GM'],
+          permCode: 'cockpit:alerts:read',
         },
       },
       {

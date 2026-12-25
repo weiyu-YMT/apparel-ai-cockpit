@@ -92,6 +92,17 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
     status: 'live',
   },
   {
+    key: 'alerts-center',
+    title: '红黄蓝异常督办中心',
+    path: '/alerts',
+    pageId: 'PAGE-003',
+    group: '经营与督办中枢',
+    tiers: ['GM', 'MGMT', 'EMP'],
+    permCode: 'cockpit:alerts:read',
+    description: '高风险红灯当日督办、整改双图留痕、防自审 (40303) 与合规双签消警 (CHK-021/011)',
+    status: 'live',
+  },
+  {
     key: 'mgmt-workbench',
     title: '部门管理检查台',
     path: '/workbench/mgmt',

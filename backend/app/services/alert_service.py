@@ -869,18 +869,18 @@ async def rectify_or_review_alert(
             )
             await session.commit()
 
-            if notifier is not None:
-                await notifier.send_alert_card(
-                    ticket_no=first_leg.ticket_no,
-                    rule_code=first_leg.rule_code,
-                    severity_level=first_leg.severity_level,
-                    dept_name=first_leg.dept_name,
-                    target_entity_key=first_leg.target_entity_key,
-                    error_summary=f"主管已初审通过，待合规专员双签终审：{first_leg.error_summary}",
-                    sla_deadline=first_leg.sla_deadline,
-                    notify_roles="合规专员",
-                    hit_count=first_leg.hit_count,
-                )
+            wecom = notifier if notifier is not None else WeComNotifier()
+            await wecom.send_alert_card(
+                ticket_no=first_leg.ticket_no,
+                rule_code=first_leg.rule_code,
+                severity_level=first_leg.severity_level,
+                dept_name=first_leg.dept_name,
+                target_entity_key=first_leg.target_entity_key,
+                error_summary=f"主管已初审通过，待合规专员双签终审：{first_leg.error_summary}",
+                sla_deadline=first_leg.sla_deadline,
+                notify_roles="合规专员",
+                hit_count=first_leg.hit_count,
+            )
 
             return AlertWorkflowResponse(
                 ticket_no=first_leg.ticket_no,
