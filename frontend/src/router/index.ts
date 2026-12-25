@@ -188,15 +188,16 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
-        path: 'cs-assistant',
+        path: 'cs/assistant',
+        alias: '/cs-assistant',
         name: 'CsAssistantCenter',
-        component: () => import('@/views/WorkbenchLandingView.vue'),
+        component: () => import('@/views/CsAssistantView.vue'),
         meta: {
-          title: '客服 AI 赋能助手与品控复盘页',
+          title: '客服 AI 赋能助手与参数秒查工作台',
           pageId: 'PAGE-014',
           requiresAuth: true,
-          tierLevels: ['EMP', 'MGMT'],
-          permCode: ['cs:assistant:use', 'cs:qc_defect:warehouse_sign', 'cs:qc_defect:import'],
+          tierLevels: ['EMP', 'MGMT', 'GM'],
+          permCode: 'cs:assistant:use',
         },
       },
       {

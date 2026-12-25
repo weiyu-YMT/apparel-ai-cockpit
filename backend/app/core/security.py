@@ -170,6 +170,7 @@ ROLE_BASE_PERMISSIONS: dict[RoleCode, frozenset[str]] = {
             "proc:po:write",
             "proc:inbound:reconcile",
             "proc:cost:view",
+            "cs:assistant:use",
         }
     ),
     RoleCode.ROLE_WAREHOUSE_QC: frozenset(
@@ -178,6 +179,7 @@ ROLE_BASE_PERMISSIONS: dict[RoleCode, frozenset[str]] = {
             "ops:inventory:read",
             "ops:inventory:report_abnormal",
             "proc:inbound:reconcile",
+            "cs:assistant:use",
             "cs:qc_defect:warehouse_sign",
         }
     ),
@@ -222,6 +224,7 @@ ROLE_BASE_PERMISSIONS: dict[RoleCode, frozenset[str]] = {
             "proc:po:read",
             "proc:po:gm_approve",
             "proc:cost:view",
+            "cs:assistant:use",
         }
     ),
     RoleCode.ROLE_SYS_ADMIN: frozenset(
@@ -246,6 +249,7 @@ DEPT_HEAD_EXTRA_PERMISSIONS: dict[str, frozenset[str]] = {
             "supplier:profile:write",
             "supplier:incident:dept_approve",
             "proc:cost:view",
+            "cs:assistant:use",
         }
     ),
     "VISUAL": frozenset(

@@ -41,6 +41,7 @@ from app.schemas.product import (
     SpuSaveValidateResponse,
     SpuSummaryItem,
 )
+from app.services.cs_service import invalidate_cs_spu_card_cache
 
 SPU_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{5,31}$")
 SKU_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{5,47}$")
@@ -565,6 +566,7 @@ async def save_and_validate_spu(
                 flush=True,
             )
             await session.commit()
+            await invalidate_cs_spu_card_cache(new_spu.spu_code)
             return SpuSaveValidateResponse(
                 spu_id=new_spu.id,
                 spu_code=new_spu.spu_code,
@@ -745,6 +747,7 @@ async def save_and_validate_spu(
             flush=True,
         )
         await session.commit()
+        await invalidate_cs_spu_card_cache(updated_spu.spu_code)
 
         return SpuSaveValidateResponse(
             spu_id=updated_spu.id,
@@ -1160,6 +1163,7 @@ async def batch_import_spus_from_excel(
             flush=True,
         )
         await session.commit()
+        await invalidate_cs_spu_card_cache(imported_spus)
     except IntegrityError as exc:
         await session.rollback()
         raise BizError(
@@ -1353,6 +1357,7 @@ async def validate_spu_compliance(
         flush=True,
     )
     await session.commit()
+    await invalidate_cs_spu_card_cache(updated_spu.spu_code)
 
     return ComplianceValidateResponse(
         spu_code=updated_spu.spu_code,

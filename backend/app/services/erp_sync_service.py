@@ -29,6 +29,7 @@ from app.schemas.erp import (
     ErpSyncAndCheckRequest,
     ErpSyncAndCheckResponse,
 )
+from app.services.cs_service import invalidate_cs_spu_card_cache
 
 
 async def _load_spus_with_skus(
@@ -192,6 +193,7 @@ async def execute_erp_sync_and_check(
             flush=True,
         )
         await session.commit()
+        await invalidate_cs_spu_card_cache([s.spu_code for s in spus])
 
         return ErpSyncAndCheckResponse(
             mode="PUSH_SINGLE",
@@ -263,6 +265,7 @@ async def execute_erp_sync_and_check(
             flush=True,
         )
         await session.commit()
+        await invalidate_cs_spu_card_cache(synced_codes)
 
         return ErpSyncAndCheckResponse(
             mode="CONFIRM_MANUAL_RECEIPT",
@@ -426,6 +429,9 @@ async def execute_erp_sync_and_check(
         flush=True,
     )
     await session.commit()
+    await invalidate_cs_spu_card_cache(
+        [a.spu_code for a in abnormal_items] + unpaused_codes
+    )
 
     return ErpSyncAndCheckResponse(
         mode="BATCH_PATROL",
