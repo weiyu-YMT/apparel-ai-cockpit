@@ -22,7 +22,11 @@ celery_app = Celery(
     "apparel_ai_cockpit",
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
-    include=["app.tasks.alert_tasks", "app.tasks.erp_tasks"],
+    include=[
+        "app.tasks.alert_tasks",
+        "app.tasks.erp_tasks",
+        "app.tasks.supplier_sample_tasks",
+    ],
 )
 
 celery_app.conf.update(
@@ -47,8 +51,13 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
-    # JOB-004 (DEV-008) & JOB-010 (DEV-006) registered; remaining schedules added incrementally
+    # JOB-002 (DEV-010), JOB-004 (DEV-008), JOB-010 (DEV-006) & Monday supplier patrol registered
     beat_schedule={
+        "job-002-sample-overdue-escalation-daily": {
+            "task": "app.tasks.patrol.scan_sample_overdue_and_escalate",
+            "schedule": crontab(hour=9, minute=0),
+            "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
+        },
         "job-004-erp-sync-patrol-daily": {
             "task": "app.tasks.integration.run_daily_erp_sync_patrol",
             "schedule": crontab(hour=9, minute=30),
@@ -57,6 +66,11 @@ celery_app.conf.update(
         "job-010-sla-overdue-escalation-15m": {
             "task": "app.tasks.patrol.scan_overdue_alerts_and_escalate",
             "schedule": crontab(minute="*/15"),
+            "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
+        },
+        "job-011-weekly-supplier-completeness-mon": {
+            "task": "app.tasks.patrol.scan_supplier_profile_completeness",
+            "schedule": crontab(hour=8, minute=0, day_of_week=1),
             "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
         },
     },

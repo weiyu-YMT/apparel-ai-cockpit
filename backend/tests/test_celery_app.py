@@ -28,6 +28,11 @@ def test_celery_configuration_matches_spec_07() -> None:
     for queue in celery_app.conf.task_queues:
         assert queue.routing_key == queue.name
 
+    assert "job-002-sample-overdue-escalation-daily" in celery_app.conf.beat_schedule
+    job_002 = celery_app.conf.beat_schedule["job-002-sample-overdue-escalation-daily"]
+    assert job_002["task"] == "app.tasks.patrol.scan_sample_overdue_and_escalate"
+    assert job_002["options"]["queue"] == "queue_patrol"
+
     assert "job-004-erp-sync-patrol-daily" in celery_app.conf.beat_schedule
     job_004 = celery_app.conf.beat_schedule["job-004-erp-sync-patrol-daily"]
     assert job_004["task"] == "app.tasks.integration.run_daily_erp_sync_patrol"
@@ -37,6 +42,11 @@ def test_celery_configuration_matches_spec_07() -> None:
     job_010 = celery_app.conf.beat_schedule["job-010-sla-overdue-escalation-15m"]
     assert job_010["task"] == "app.tasks.patrol.scan_overdue_alerts_and_escalate"
     assert job_010["options"]["queue"] == "queue_patrol"
+
+    assert "job-011-weekly-supplier-completeness-mon" in celery_app.conf.beat_schedule
+    job_sup = celery_app.conf.beat_schedule["job-011-weekly-supplier-completeness-mon"]
+    assert job_sup["task"] == "app.tasks.patrol.scan_supplier_profile_completeness"
+    assert job_sup["options"]["queue"] == "queue_patrol"
 
 
 @pytest.mark.unit
