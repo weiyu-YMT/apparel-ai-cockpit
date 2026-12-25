@@ -185,11 +185,16 @@ export const routes: RouteRecordRaw[] = [
         name: 'SupplierProfiles',
         component: () => import('@/views/SupplierProfileView.vue'),
         meta: {
-          title: '供应商档案与准入巡检台账',
+          title: '供应商档案准入与履约异常双签台账',
           pageId: 'PAGE-006',
           requiresAuth: true,
           tierLevels: ['EMP', 'MGMT', 'GM'],
-          permCode: 'supplier:profile:read',
+          permCode: [
+            'supplier:profile:read',
+            'supplier:incident:create',
+            'supplier:incident:dept_approve',
+            'supplier:incident:gm_approve',
+          ],
         },
       },
       {

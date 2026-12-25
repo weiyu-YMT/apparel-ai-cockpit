@@ -53,7 +53,7 @@ describe('SmartBizTable RULE-036 采购成本列物理脱敏裁剪', () => {
     setActivePinia(createPinia())
   })
 
-  it('RULE036_COST_KEYS 与后端 desensitize.py 16 个敏感键 1:1 完全一致', () => {
+  it('RULE036_COST_KEYS 与后端 desensitize.py 20 个敏感键 1:1 完全一致', () => {
     expect(RULE036_COST_KEYS).toEqual([
       'unit_cost_price',
       'total_order_amount',
@@ -71,6 +71,10 @@ describe('SmartBizTable RULE-036 采购成本列物理脱敏裁剪', () => {
       'category_p50_diff_rate',
       'price_reasons',
       'negotiation_hints',
+      'change_payload_json',
+      'proposed_unit_cost_price',
+      'current_unit_cost_price',
+      'proposed_settlement_terms',
     ])
   })
 

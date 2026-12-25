@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, getCurrentInstance, onMounted, reactive, ref } from 'vue'
 import { Edit, Plus, Refresh, Search, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { ApiBizError } from '@/api/http'
@@ -8,12 +8,16 @@ import {
   getSupplierDetail,
   listSuppliers,
   saveOrPatrolSupplier,
+  type SupplierIncidentType,
   type SupplierProfileItem,
   type SupplierSaveAndPatrolRequest,
   type SupplierSaveAndPatrolResponse,
   type SupplierType,
 } from '@/api/suppliers'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import SupplierIncidentPanel, {
+  type IncidentPrefillParams,
+} from '@/components/SupplierIncidentPanel.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
@@ -39,8 +43,50 @@ interface EditableSupplierForm {
 }
 
 const authStore = useAuthStore()
+const currentInstance = getCurrentInstance()
+const canReadProfile = computed<boolean>(() => authStore.hasPerm('supplier:profile:read'))
 const canWriteSupplier = computed<boolean>(() => authStore.hasPerm('supplier:profile:write'))
+const canAccessIncidents = computed<boolean>(() =>
+  authStore.hasPerm([
+    'supplier:profile:read',
+    'supplier:incident:create',
+    'supplier:incident:dept_approve',
+    'supplier:incident:gm_approve',
+  ]),
+)
+const activeTab = ref<'profiles' | 'incidents'>(canReadProfile.value ? 'profiles' : 'incidents')
+const incidentPrefill = ref<IncidentPrefillParams | null>(null)
 const settlementTermsPlaceholder = '{"cycle": "月结30天", "deposit_pct": 30}'
+
+const VALID_INCIDENT_TYPES = new Set<string>([
+  'DELIVERY_DELAY',
+  'DOC_ERROR',
+  'PRICE_MISMATCH',
+  'STOCK_MISMATCH',
+  'SHORT_OR_WRONG_SHIP',
+  'QUALITY_DEFECT',
+  'AFTERSALE_TIMEOUT',
+])
+
+function readUrlQueryParam(key: string): string {
+  const globalProps = currentInstance?.appContext.config.globalProperties as
+    | { $route?: { query?: Record<string, unknown> } }
+    | undefined
+  const routeVal = globalProps?.$route?.query?.[key]
+  if (typeof routeVal === 'string' && routeVal.trim()) {
+    return routeVal.trim()
+  }
+  if (typeof window !== 'undefined' && window.location.search) {
+    return new URLSearchParams(window.location.search).get(key)?.trim() ?? ''
+  }
+  return ''
+}
+
+function handleSupplierUpdatedFromIncident(): void {
+  if (canReadProfile.value) {
+    void fetchSupplierList()
+  }
+}
 
 const loadingList = ref<boolean>(false)
 const listError = ref<string>('')
@@ -380,10 +426,35 @@ function isMissingChecklistItem(matchToken: string): boolean {
 }
 
 onMounted(() => {
-  void fetchSupplierList()
+  const tabParam = readUrlQueryParam('tab')
+  if (tabParam === 'incidents' || !canReadProfile.value) {
+    activeTab.value = 'incidents'
+    const supIdRaw = readUrlQueryParam('supplier_id')
+    const supIdNum = supIdRaw ? Number(supIdRaw) : NaN
+    const supCode = readUrlQueryParam('supplier_code')
+    const spuCode = readUrlQueryParam('spu_code')
+    const poNo = readUrlQueryParam('po_no')
+    const incTypeRaw = readUrlQueryParam('incident_type')
+    const incType = VALID_INCIDENT_TYPES.has(incTypeRaw)
+      ? (incTypeRaw as SupplierIncidentType)
+      : undefined
+    if (Number.isFinite(supIdNum) || supCode || spuCode || poNo || incType) {
+      incidentPrefill.value = {
+        supplier_id: Number.isFinite(supIdNum) && supIdNum > 0 ? supIdNum : null,
+        supplier_code: supCode || undefined,
+        spu_code: spuCode || undefined,
+        po_no: poNo || undefined,
+        incident_type: incType,
+      }
+    }
+  }
+  if (canReadProfile.value) {
+    void fetchSupplierList()
+  }
 })
 
 defineExpose({
+  activeTab,
   openCreateDrawer,
   openEditDrawer,
   handleRunWeeklyPatrol,
@@ -399,8 +470,8 @@ defineExpose({
     <div class="sp-hero">
       <div>
         <div class="sp-hero__title-row">
-          <h1 class="sp-hero__title">供应商档案管理与准入完整性巡检</h1>
-          <el-tag size="small" type="primary" effect="plain">PAGE-006 · RULE-015</el-tag>
+          <h1 class="sp-hero__title">供应商档案管理、准入巡检与履约异常双签台账</h1>
+          <el-tag size="small" type="primary" effect="plain">PAGE-006 · RULE-015 / RULE-016</el-tag>
           <el-tag
             v-if="authStore.maskCostPrice"
             size="small"
@@ -408,15 +479,15 @@ defineExpose({
             effect="light"
             data-testid="supplier-cost-masked-tag"
           >
-            RULE-036：结算条款已物理脱敏
+            RULE-036：成本与结算条款已物理脱敏
           </el-tag>
         </div>
         <p class="sp-hero__subtitle">
-          核验新老供应商 7 项必填准入资料（信用代码/营业执照有效期/主营品类/周产能/标准交期/结算条款/质检联系人），未达 ACTIVE 禁止下单
+          Tab 1 核验 7 项必填准入资料（未达 ACTIVE 禁下单）；Tab 2 统筹 7 类履约异常与 5 大重大事项（商品/采购主管初审 → 总经理终审串行双签）
         </p>
       </div>
 
-      <div class="sp-hero__actions">
+      <div v-if="activeTab === 'profiles'" class="sp-hero__actions">
         <el-button
           v-perm="'supplier:profile:write'"
           type="primary"
@@ -442,213 +513,236 @@ defineExpose({
       </div>
     </div>
 
-    <!-- 周一巡检结果预警卡片 (CHK-NEW1) -->
-    <el-card
-      v-if="patrolResult"
-      shadow="never"
-      class="patrol-card"
-      data-testid="supplier-patrol-result"
-    >
-      <div class="patrol-card__head">
-        <div class="patrol-card__title">
-          <el-icon class="patrol-card__icon"><WarningFilled /></el-icon>
-          <span>
-            供应商准入巡检结果：核查 {{ patrolResult.checked_count }} 家 · 正常合作
-            {{ patrolResult.active_count }} 家 · 缺失/过期预警
-            {{ patrolResult.warning_items.length }} 家
-          </span>
-        </div>
-        <el-button size="small" text @click="patrolResult = null">收起</el-button>
-      </div>
-
-      <div v-if="patrolResult.warning_items.length > 0" class="patrol-warning-list">
-        <div
-          v-for="item in patrolResult.warning_items"
-          :key="item.supplier_code"
-          class="patrol-warning-item"
-          :data-testid="`patrol-warning-${item.supplier_code}`"
-        >
-          <div class="patrol-warning-item__top">
-            <span class="mono fw-bold">{{ item.supplier_code }}</span>
-            <span>{{ item.supplier_name }}</span>
-            <el-tag size="small" type="warning" effect="dark">
-              完整率 {{ item.completeness_rate }}%
-            </el-tag>
-            <el-tag size="small" type="danger" effect="plain">
-              CHK-NEW1 · {{ item.alert_ticket_no }}
-            </el-tag>
-          </div>
-          <div class="patrol-warning-item__missing">
-            <el-tag
-              v-for="miss in item.missing_fields"
-              :key="miss"
-              size="small"
-              type="danger"
-              effect="light"
-            >
-              {{ miss }}
-            </el-tag>
-          </div>
-        </div>
-      </div>
-      <el-alert
-        v-else
-        type="success"
-        show-icon
-        :closable="false"
-        title="全部在合作供应商 7 项必填资料齐全且营业执照均在有效期内。"
-      />
-    </el-card>
-
-    <!-- 筛选栏 -->
-    <el-card shadow="never" class="sp-card">
-      <div class="sp-filters">
-        <el-input
-          v-model="filters.keyword"
-          clearable
-          size="small"
-          placeholder="搜索供应商编码 / 名称 / 信用代码"
-          :prefix-icon="Search"
-          style="width: 260px"
-          @keyup.enter="handleSearch"
-        />
-
-        <el-select
-          v-model="filters.profile_status"
-          clearable
-          size="small"
-          placeholder="合作状态"
-          style="width: 170px"
-        >
-          <el-option label="在合作 (ACTIVE)" value="ACTIVE" />
-          <el-option label="资料缺失预警 (INCOMPLETE_WARNING)" value="INCOMPLETE_WARNING" />
-          <el-option label="草稿 (DRAFT)" value="DRAFT" />
-          <el-option label="暂停合作 (PAUSED)" value="PAUSED" />
-          <el-option label="已淘汰 (ELIMINATED)" value="ELIMINATED" />
-        </el-select>
-
-        <el-select
-          v-model="filters.supplier_type"
-          clearable
-          size="small"
-          placeholder="新/老供应商"
-          style="width: 140px"
-        >
-          <el-option label="新供应商 (NEW)" value="NEW" />
-          <el-option label="老供应商 (EXISTING)" value="EXISTING" />
-        </el-select>
-
-        <el-button size="small" type="primary" @click="handleSearch">查询</el-button>
-        <el-button v-if="hasActiveFilters" size="small" plain @click="handleResetFilters">
-          一键清空筛选
-        </el-button>
-      </div>
-    </el-card>
-
-    <el-alert
-      v-if="listError"
-      type="error"
-      show-icon
-      :closable="false"
-      :title="listError"
-    />
-
-    <!-- 供应商台账表（复用 SmartBizTable 自动按 RULE-036 物理移除 settlement_terms_json 列） -->
-    <el-card shadow="never" class="sp-card">
-      <SmartBizTable
-        :columns="tableColumns"
-        :data="supplierRows as unknown as Record<string, unknown>[]"
-        row-key="supplier_code"
-        :loading="loadingList"
-        :show-mask-notice="true"
-        :has-active-filters="hasActiveFilters"
-        empty-text="暂无供应商档案，请点击【新增供应商档案】建档"
-        @reset-filters="handleResetFilters"
+    <el-tabs v-model="activeTab" type="border-card" class="page006-tabs" data-testid="page006-tabs">
+      <el-tab-pane
+        v-if="canReadProfile"
+        label="供应商 7 项准入档案与巡检 (API-013)"
+        name="profiles"
       >
-        <template #supplierType="{ value }">
-          <el-tag size="small" :type="value === 'NEW' ? 'primary' : 'info'" effect="plain">
-            {{ value === 'NEW' ? '新供应商' : '老供应商' }}
-          </el-tag>
-        </template>
+        <div class="tab-stack">
+          <!-- 周一巡检结果预警卡片 (CHK-NEW1) -->
+          <el-card
+            v-if="patrolResult"
+            shadow="never"
+            class="patrol-card"
+            data-testid="supplier-patrol-result"
+          >
+            <div class="patrol-card__head">
+              <div class="patrol-card__title">
+                <el-icon class="patrol-card__icon"><WarningFilled /></el-icon>
+                <span>
+                  供应商准入巡检结果：核查 {{ patrolResult.checked_count }} 家 · 正常合作
+                  {{ patrolResult.active_count }} 家 · 缺失/过期预警
+                  {{ patrolResult.warning_items.length }} 家
+                </span>
+              </div>
+              <el-button size="small" text @click="patrolResult = null">收起</el-button>
+            </div>
 
-        <template #completeness="{ row }">
-          <div class="completeness-cell" :data-testid="`completeness-ring-${row.supplier_code}`">
-            <el-progress
-              type="circle"
-              :percentage="Number(row.completeness_rate ?? 0)"
-              :width="44"
-              :stroke-width="5"
-              :color="progressColor(Number(row.completeness_rate ?? 0))"
+            <div v-if="patrolResult.warning_items.length > 0" class="patrol-warning-list">
+              <div
+                v-for="item in patrolResult.warning_items"
+                :key="item.supplier_code"
+                class="patrol-warning-item"
+                :data-testid="`patrol-warning-${item.supplier_code}`"
+              >
+                <div class="patrol-warning-item__top">
+                  <span class="mono fw-bold">{{ item.supplier_code }}</span>
+                  <span>{{ item.supplier_name }}</span>
+                  <el-tag size="small" type="warning" effect="dark">
+                    完整率 {{ item.completeness_rate }}%
+                  </el-tag>
+                  <el-tag size="small" type="danger" effect="plain">
+                    CHK-NEW1 · {{ item.alert_ticket_no }}
+                  </el-tag>
+                </div>
+                <div class="patrol-warning-item__missing">
+                  <el-tag
+                    v-for="miss in item.missing_fields"
+                    :key="miss"
+                    size="small"
+                    type="danger"
+                    effect="light"
+                  >
+                    {{ miss }}
+                  </el-tag>
+                </div>
+              </div>
+            </div>
+            <el-alert
+              v-else
+              type="success"
+              show-icon
+              :closable="false"
+              title="全部在合作供应商 7 项必填资料齐全且营业执照均在有效期内。"
             />
-          </div>
-        </template>
+          </el-card>
 
-        <template #missingFields="{ row }">
-          <div class="missing-tags-cell">
-            <el-tag
-              v-if="row.license_expired === true"
-              size="small"
-              type="danger"
-              effect="dark"
-              data-testid="license-expired-tag"
-            >
-              营业执照已过期
-            </el-tag>
-            <template v-if="Array.isArray(row.missing_fields) && row.missing_fields.length > 0">
-              <el-tag
-                v-for="field in row.missing_fields"
-                :key="String(field)"
+          <!-- 筛选栏 -->
+          <el-card shadow="never" class="sp-card">
+            <div class="sp-filters">
+              <el-input
+                v-model="filters.keyword"
+                clearable
                 size="small"
-                type="warning"
-                effect="light"
-              >
-                {{ field }}
-              </el-tag>
-            </template>
-            <el-tag v-else size="small" type="success" effect="plain">7项准入资料齐全</el-tag>
-          </div>
-        </template>
+                placeholder="搜索供应商编码 / 名称 / 信用代码"
+                :prefix-icon="Search"
+                style="width: 260px"
+                @keyup.enter="handleSearch"
+              />
 
-        <template #settlementTerms="{ value }">
-          <span class="mono">{{ value ? JSON.stringify(value) : '-' }}</span>
-        </template>
-
-        <template #profileStatus="{ value }">
-          <el-tag size="small" :type="profileStatusTagType(String(value ?? ''))">
-            {{ profileStatusLabel(String(value ?? '')) }}
-          </el-tag>
-        </template>
-
-        <template #actions>
-          <el-table-column label="操作" width="120" fixed="right">
-            <template #default="{ row }">
-              <el-button
+              <el-select
+                v-model="filters.profile_status"
+                clearable
                 size="small"
-                type="primary"
-                text
-                :icon="Edit"
-                :data-testid="`edit-supplier-${row.supplier_code}`"
-                @click="openEditDrawer(row as SupplierProfileItem)"
+                placeholder="合作状态"
+                style="width: 170px"
               >
-                {{ canWriteSupplier ? '维护档案' : '查看' }}
+                <el-option label="在合作 (ACTIVE)" value="ACTIVE" />
+                <el-option label="资料缺失预警 (INCOMPLETE_WARNING)" value="INCOMPLETE_WARNING" />
+                <el-option label="草稿 (DRAFT)" value="DRAFT" />
+                <el-option label="暂停合作 (PAUSED)" value="PAUSED" />
+                <el-option label="已淘汰 (ELIMINATED)" value="ELIMINATED" />
+              </el-select>
+
+              <el-select
+                v-model="filters.supplier_type"
+                clearable
+                size="small"
+                placeholder="新/老供应商"
+                style="width: 140px"
+              >
+                <el-option label="新供应商 (NEW)" value="NEW" />
+                <el-option label="老供应商 (EXISTING)" value="EXISTING" />
+              </el-select>
+
+              <el-button size="small" type="primary" @click="handleSearch">查询</el-button>
+              <el-button v-if="hasActiveFilters" size="small" plain @click="handleResetFilters">
+                一键清空筛选
               </el-button>
-            </template>
-          </el-table-column>
-        </template>
-      </SmartBizTable>
+            </div>
+          </el-card>
 
-      <div v-if="total > 0" class="sp-pagination">
-        <el-pagination
-          v-model:current-page="filters.page"
-          v-model:page-size="filters.page_size"
-          :page-sizes="[20, 50, 100]"
-          :total="total"
-          layout="total, sizes, prev, pager, next"
-          @current-change="fetchSupplierList"
-          @size-change="handleSearch"
+          <el-alert
+            v-if="listError"
+            type="error"
+            show-icon
+            :closable="false"
+            :title="listError"
+          />
+
+          <!-- 供应商台账表（复用 SmartBizTable 自动按 RULE-036 物理移除 settlement_terms_json 列） -->
+          <el-card shadow="never" class="sp-card">
+            <SmartBizTable
+              :columns="tableColumns"
+              :data="supplierRows as unknown as Record<string, unknown>[]"
+              row-key="supplier_code"
+              :loading="loadingList"
+              :show-mask-notice="true"
+              :has-active-filters="hasActiveFilters"
+              empty-text="暂无供应商档案，请点击【新增供应商档案】建档"
+              @reset-filters="handleResetFilters"
+            >
+              <template #supplierType="{ value }">
+                <el-tag size="small" :type="value === 'NEW' ? 'primary' : 'info'" effect="plain">
+                  {{ value === 'NEW' ? '新供应商' : '老供应商' }}
+                </el-tag>
+              </template>
+
+              <template #completeness="{ row }">
+                <div class="completeness-cell" :data-testid="`completeness-ring-${row.supplier_code}`">
+                  <el-progress
+                    type="circle"
+                    :percentage="Number(row.completeness_rate ?? 0)"
+                    :width="44"
+                    :stroke-width="5"
+                    :color="progressColor(Number(row.completeness_rate ?? 0))"
+                  />
+                </div>
+              </template>
+
+              <template #missingFields="{ row }">
+                <div class="missing-tags-cell">
+                  <el-tag
+                    v-if="row.license_expired === true"
+                    size="small"
+                    type="danger"
+                    effect="dark"
+                    data-testid="license-expired-tag"
+                  >
+                    营业执照已过期
+                  </el-tag>
+                  <template v-if="Array.isArray(row.missing_fields) && row.missing_fields.length > 0">
+                    <el-tag
+                      v-for="field in row.missing_fields"
+                      :key="String(field)"
+                      size="small"
+                      type="warning"
+                      effect="light"
+                    >
+                      {{ field }}
+                    </el-tag>
+                  </template>
+                  <el-tag v-else size="small" type="success" effect="plain">7项准入资料齐全</el-tag>
+                </div>
+              </template>
+
+              <template #settlementTerms="{ value }">
+                <span class="mono">{{ value ? JSON.stringify(value) : '-' }}</span>
+              </template>
+
+              <template #profileStatus="{ value }">
+                <el-tag size="small" :type="profileStatusTagType(String(value ?? ''))">
+                  {{ profileStatusLabel(String(value ?? '')) }}
+                </el-tag>
+              </template>
+
+              <template #actions>
+                <el-table-column label="操作" width="120" fixed="right">
+                  <template #default="{ row }">
+                    <el-button
+                      size="small"
+                      type="primary"
+                      text
+                      :icon="Edit"
+                      :data-testid="`edit-supplier-${row.supplier_code}`"
+                      @click="openEditDrawer(row as SupplierProfileItem)"
+                    >
+                      {{ canWriteSupplier ? '维护档案' : '查看' }}
+                    </el-button>
+                  </template>
+                </el-table-column>
+              </template>
+            </SmartBizTable>
+
+            <div v-if="total > 0" class="sp-pagination">
+              <el-pagination
+                v-model:current-page="filters.page"
+                v-model:page-size="filters.page_size"
+                :page-sizes="[20, 50, 100]"
+                :total="total"
+                layout="total, sizes, prev, pager, next"
+                @current-change="fetchSupplierList"
+                @size-change="handleSearch"
+              />
+            </div>
+          </el-card>
+        </div>
+      </el-tab-pane>
+
+      <el-tab-pane
+        v-if="canAccessIncidents"
+        label="7 类履约异常与 5 大重大事项双签 (API-014)"
+        name="incidents"
+        lazy
+      >
+        <SupplierIncidentPanel
+          :suppliers="supplierRows"
+          :prefill="incidentPrefill"
+          @supplier-updated="handleSupplierUpdatedFromIncident"
         />
-      </div>
-    </el-card>
+      </el-tab-pane>
+    </el-tabs>
 
     <!-- 供应商档案维护抽屉 (SAVE_ONE) -->
     <el-drawer
@@ -888,6 +982,16 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.page006-tabs {
+  border-radius: 10px;
+}
+
+.tab-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .sp-hero {

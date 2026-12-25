@@ -44,6 +44,11 @@ COST_SENSITIVE_KEYS: frozenset[str] = frozenset(
         "category_p50_diff_rate",
         "price_reasons",
         "negotiation_hints",
+        # DEV-025 REQ-017 supplier major-change price/deduction/terms snapshot keys
+        "change_payload_json",
+        "proposed_unit_cost_price",
+        "current_unit_cost_price",
+        "proposed_settlement_terms",
     }
 )
 

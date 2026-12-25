@@ -112,6 +112,11 @@ celery_app.conf.update(
             "schedule": crontab(minute="*/30"),
             "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
         },
+        "job-013-supplier-incident-48h-patrol": {
+            "task": "app.tasks.patrol.scan_supplier_incident_overdue",
+            "schedule": crontab(hour="*/2", minute=20),
+            "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
+        },
     },
 )
 

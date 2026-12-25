@@ -164,13 +164,18 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
   },
   {
     key: 'suppliers',
-    title: '供应商档案与准入巡检',
+    title: '供应商档案与履约双签',
     path: '/suppliers',
     pageId: 'PAGE-006',
     group: '商品与供应链',
     tiers: ['EMP', 'MGMT', 'GM'],
-    permCode: 'supplier:profile:read',
-    description: '7 项准入资质完整率环、证照到期预警与周一 CHK-NEW1 巡检',
+    permCode: [
+      'supplier:profile:read',
+      'supplier:incident:create',
+      'supplier:incident:dept_approve',
+      'supplier:incident:gm_approve',
+    ],
+    description: '7 项准入资质完整率环与周一 CHK-NEW1 巡检；7 类履约异常与 5 大重大事项串行双签',
     status: 'live',
   },
   {
