@@ -87,7 +87,13 @@ async function handleSubmit(): Promise<void> {
         </div>
 
         <div class="aj-login-visual" aria-hidden="true">
-          <svg class="aj-coat-illustration" viewBox="0 0 260 320" fill="none">
+          <svg
+            class="aj-coat-illustration"
+            width="216"
+            height="266"
+            viewBox="0 0 260 320"
+            fill="none"
+          >
             <!-- Soft studio drop shadow -->
             <ellipse cx="130" cy="296" rx="76" ry="12" fill="#DDD7CC" />
             <!-- Tailored camel double-breasted wool coat silhouette -->
@@ -168,7 +174,7 @@ async function handleSubmit(): Promise<void> {
           <el-form-item label="账号" prop="username">
             <el-input
               v-model="form.username"
-              placeholder="请输入工号或系统账号（如 gm / ops_head / prod_spec）"
+              placeholder="请输入账号（如 gm / ops_head / designer）"
               :prefix-icon="User"
               autocomplete="username"
               data-testid="login-username-input"
@@ -226,9 +232,10 @@ async function handleSubmit(): Promise<void> {
 
 .aj-login-shell {
   width: 100%;
-  max-width: 820px;
+  max-width: 880px;
+  min-height: 520px;
   display: grid;
-  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   background-color: var(--aj-surface, #ffffff);
   border-radius: var(--aj-r-xl, 20px);
   box-shadow: var(--aj-e3);
@@ -237,8 +244,8 @@ async function handleSubmit(): Promise<void> {
 }
 
 .aj-login-editorial {
-  background-color: #efece6;
-  padding: 36px 30px 28px;
+  background: radial-gradient(circle at 50% 46%, #f5f2ec 0%, #e7e2da 100%);
+  padding: 36px 32px 28px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -267,8 +274,9 @@ async function handleSubmit(): Promise<void> {
 }
 
 .aj-coat-illustration {
-  width: 210px;
-  height: auto;
+  width: 216px;
+  height: 266px;
+  flex-shrink: 0;
   display: block;
 }
 
@@ -281,10 +289,11 @@ async function handleSubmit(): Promise<void> {
 }
 
 .aj-login-form-pane {
-  padding: 40px 38px 32px;
+  padding: 40px 42px 34px;
   display: flex;
   flex-direction: column;
   justify-content: center;
+  background-color: var(--aj-surface, #ffffff);
 }
 
 .aj-login-head {
@@ -346,18 +355,26 @@ async function handleSubmit(): Promise<void> {
   text-align: center;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 680px) {
   .aj-login-shell {
     grid-template-columns: 1fr;
     max-width: 440px;
+    min-height: auto;
   }
 
   .aj-login-editorial {
+    padding: 22px 24px 18px;
+    border-right: 0;
+    border-bottom: 1px solid var(--aj-line, #e6e3de);
+    gap: 12px;
+  }
+
+  .aj-login-visual {
     display: none;
   }
 
   .aj-login-form-pane {
-    padding: 32px 24px;
+    padding: 28px 24px;
   }
 }
 </style>

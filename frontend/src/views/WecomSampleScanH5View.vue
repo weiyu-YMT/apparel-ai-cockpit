@@ -181,7 +181,14 @@ defineExpose({
           data-testid="wecom-scan-btn"
           @click="handleWecomScan"
         >
-          <svg class="h5-qr-frame" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <svg
+            class="h5-qr-frame"
+            width="46"
+            height="46"
+            viewBox="0 0 48 48"
+            fill="none"
+            aria-hidden="true"
+          >
             <path d="M8 16V10C8 8.9 8.9 8 10 8H16" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />
             <path d="M32 8H38C39.1 8 40 8.9 40 10V16" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />
             <path d="M40 32V38C40 39.1 39.1 40 38 40H32" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />

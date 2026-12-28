@@ -778,6 +778,51 @@ const adFunnelChartOption = computed<ECBasicOption | null>(() => {
   }
 })
 
+interface InlineTextSegment {
+  text: string
+  bold: boolean
+}
+
+function parseRichTextParagraphs(raw: string): InlineTextSegment[][] {
+  return raw
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const cleaned = line.replace(/^#{1,4}\s+/, '')
+      const segments: InlineTextSegment[] = []
+      const regex = /\*\*([^*]+)\*\*/g
+      let lastIdx = 0
+      let match = regex.exec(cleaned)
+      while (match !== null) {
+        if (match.index > lastIdx) {
+          segments.push({ text: cleaned.slice(lastIdx, match.index), bold: false })
+        }
+        segments.push({ text: match[1] ?? '', bold: true })
+        lastIdx = regex.lastIndex
+        match = regex.exec(cleaned)
+      }
+      if (lastIdx < cleaned.length) {
+        segments.push({ text: cleaned.slice(lastIdx).replace(/\*\*/g, ''), bold: false })
+      }
+      return segments.length > 0 ? segments : [{ text: cleaned.replace(/\*\*/g, ''), bold: false }]
+    })
+}
+
+const salesDiagnosisParagraphs = computed<InlineTextSegment[][]>(() =>
+  parseRichTextParagraphs(
+    salesReport.value?.ai_diagnosis_draft ||
+      '请上传各渠道销售日报/周报/月报模板，系统将按净销售额 = 支付 GMV - 当期审结退款自动汇总并生成业绩缺口归因建议。',
+  ),
+)
+
+const roiAdviceParagraphs = computed<InlineTextSegment[][]>(() =>
+  parseRichTextParagraphs(
+    roiReport.value?.ai_opt_advice ||
+      '请导入千川商品卡 / 直通车 / 引力魔方 / 视频号加热周度明细，系统将自动定位 CTR/CVR 漏斗短板并生成优化建议。',
+  ),
+)
+
 const provisionalTargetsText = computed<string>(() => {
   const targets = roiReport.value?.roi_targets
   return AD_PLATFORMS.map((p) => `${p.label} ${targets?.[p.code] ?? p.defaultTarget}`).join(' / ')
@@ -989,12 +1034,14 @@ onMounted(() => {
             />
             <span v-else class="aj-pill aj-pill--violet">AI 预检</span>
           </div>
-          <p class="ai-draft-text">
-            {{
-              salesReport?.ai_diagnosis_draft ||
-                '请上传各渠道销售日报/周报/月报模板，系统将按净销售额 = 支付 GMV - 当期审结退款自动汇总并生成业绩缺口归因建议。'
-            }}
-          </p>
+          <div class="ai-draft-body">
+            <p v-for="(para, pIdx) in salesDiagnosisParagraphs" :key="pIdx" class="ai-draft-text">
+              <template v-for="(seg, sIdx) in para" :key="sIdx">
+                <strong v-if="seg.bold" class="ai-draft-strong">{{ seg.text }}</strong>
+                <span v-else>{{ seg.text }}</span>
+              </template>
+            </p>
+          </div>
         </section>
       </div>
 
@@ -1391,12 +1438,14 @@ onMounted(() => {
           />
           <span v-else class="aj-pill aj-pill--violet">AI 预检 · 人工复核</span>
         </div>
-        <p class="ai-draft-text">
-          {{
-            roiReport?.ai_opt_advice ||
-              '请导入千川商品卡 / 直通车 / 引力魔方 / 视频号加热周度明细，系统将自动定位 CTR/CVR 漏斗短板并生成优化建议。'
-          }}
-        </p>
+        <div class="ai-draft-body">
+          <p v-for="(para, pIdx) in roiAdviceParagraphs" :key="pIdx" class="ai-draft-text">
+            <template v-for="(seg, sIdx) in para" :key="sIdx">
+              <strong v-if="seg.bold" class="ai-draft-strong">{{ seg.text }}</strong>
+              <span v-else>{{ seg.text }}</span>
+            </template>
+          </p>
+        </div>
       </section>
     </div>
 
@@ -1659,12 +1708,22 @@ onMounted(() => {
   text-align: right;
 }
 
+.ai-draft-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .ai-draft-text {
   margin: 0;
-  white-space: pre-wrap;
   line-height: 1.68;
   font-size: 13.5px;
   color: var(--aj-ink-2);
+}
+
+.ai-draft-strong {
+  color: var(--aj-ink);
+  font-weight: 600;
 }
 
 .warn-banner {

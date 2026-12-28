@@ -800,7 +800,13 @@ onMounted(() => {
               <h3 class="aj-section-title">四渠道经营合规达标度</h3>
               <span class="aj-section-sub">天猫 · 抖音 · 视频号 · 小红书</span>
             </div>
-            <WarningFilled v-if="(overview?.totals.active_red_cnt ?? 0) > 0" class="aside-warn-ic" />
+            <el-icon
+              v-if="(overview?.totals.active_red_cnt ?? 0) > 0"
+              class="aside-warn-ic"
+              :size="16"
+            >
+              <WarningFilled />
+            </el-icon>
           </div>
           <EChartPanel :option="channelHealthChartOption" height="218px" />
         </section>
@@ -1226,7 +1232,10 @@ onMounted(() => {
 
 .aside-warn-ic {
   color: var(--aj-risk-high);
+  width: 16px;
+  height: 16px;
   font-size: 16px;
+  flex-shrink: 0;
 }
 
 .summary-stack {

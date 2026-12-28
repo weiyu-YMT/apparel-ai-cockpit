@@ -54,6 +54,8 @@ const showImg = computed<boolean>(() => {
       <svg
         v-else
         class="aj-garment-cell__placeholder"
+        width="28"
+        height="36"
         viewBox="0 0 32 42"
         fill="none"
         aria-hidden="true"
