@@ -1,17 +1,20 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Monitor, Refresh, Search } from '@element-plus/icons-vue'
 import {
-  alertStatusTagType,
   formatAlertStatusLabel,
   listAlerts,
   type AlertSeverity,
   type AlertTicketItem,
   type AlertTicketStatus,
 } from '@/api/alerts'
+import AjChannelChip from '@/components/AjChannelChip.vue'
+import AjPageHeader from '@/components/AjPageHeader.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import AlertSuperviseDrawer from '@/components/AlertSuperviseDrawer.vue'
 import SlaCountdownBadge from '@/components/SlaCountdownBadge.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useAuthStore } from '@/stores/authStore'
 
 const router = useRouter()
@@ -36,6 +39,68 @@ const filters = reactive({
 const drawerVisible = ref<boolean>(false)
 const activeTicketNo = ref<string | null>(null)
 const activeInitialTicket = ref<AlertTicketItem | null>(null)
+
+const severityCounts = computed(() => {
+  let high = 0
+  let medium = 0
+  let low = 0
+  for (const r of rows.value) {
+    const s = (r.severity_level || '').toUpperCase()
+    if (s === 'HIGH') high += 1
+    else if (s === 'MEDIUM') medium += 1
+    else low += 1
+  }
+  return { high, medium, low }
+})
+
+const severityOptions = computed<AjSegmentedOption[]>(() => [
+  { value: '', label: '全部', count: total.value, testId: 'alert-seg-all' },
+  { value: 'HIGH', label: '高风险', count: severityCounts.value.high, testId: 'alert-seg-high' },
+  {
+    value: 'MEDIUM',
+    label: '中风险',
+    count: severityCounts.value.medium,
+    testId: 'alert-seg-medium',
+  },
+  { value: 'LOW', label: '低风险', count: severityCounts.value.low, testId: 'alert-seg-low' },
+])
+
+const activeSeveritySeg = computed<string>({
+  get: () => filters.severity,
+  set: (val) => {
+    filters.severity = (val as AlertSeverity | '') ?? ''
+    handleSearch()
+  },
+})
+
+function extractChannelCode(item: AlertTicketItem): string {
+  const snap = item.ai_evidence_snapshot_json
+  if (snap && typeof snap === 'object') {
+    const raw =
+      (snap as Record<string, unknown>).channel ??
+      (snap as Record<string, unknown>).channel_code ??
+      (snap as Record<string, unknown>).platform
+    if (typeof raw === 'string' && raw.trim()) {
+      return raw.trim()
+    }
+  }
+  return ''
+}
+
+function statusToBadge(status: string): BadgeStatus {
+  switch (status) {
+    case 'CLOSED':
+      return 'success'
+    case 'PENDING_REVIEW':
+      return 'warning'
+    case 'REJECTED_REOPEN':
+      return 'danger'
+    case 'FALSE_POSITIVE_ARCHIVED':
+      return 'muted'
+    default:
+      return 'info'
+  }
+}
 
 async function fetchAlerts(): Promise<void> {
   loading.value = true
@@ -77,86 +142,75 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="alert-center-page" data-testid="alert-center-page">
-    <section class="page-hero">
-      <div>
-        <div class="hero-tags">
-          <span class="page-id-badge">PAGE-003</span>
-          <span class="rule-badge">红灯当日闭环 · RULE-001 防自审 · CHK-021/011 合规双签</span>
-        </div>
-        <h2 class="page-title">红黄蓝异常工单督办与整改双签中心</h2>
-        <p class="page-subtitle">
-          当前账号（{{ authStore.user?.name }} · {{ authStore.user?.dept_name }}）按数据隔离域实时查看与闭环名下异常工单。
-        </p>
-      </div>
-      <div class="hero-actions">
-        <el-button
-          plain
-          type="primary"
-          :icon="Monitor"
-          @click="router.push('/h5/alert-supervise')"
-        >
+  <div class="aj-page alert-center-page" data-testid="alert-center-page">
+    <AjPageHeader
+      title="红黄蓝异常督办与双签中心"
+      :subtitle="`当前账号（${authStore.user?.name || '-'} · ${authStore.user?.dept_name || '-'}）按数据隔离域实时跟进名下异常工单，红灯高风险须当日完成双签消警。`"
+      page-id="PAGE-003"
+    >
+      <template #meta>
+        <span class="aj-pill aj-pill--danger">
+          <span class="aj-pill__dot" aria-hidden="true" />
+          RULE-001 防自审 · CHK-021/011 合规双签
+        </span>
+      </template>
+      <template #actions>
+        <el-button plain :icon="Monitor" @click="router.push('/h5/alert-supervise')">
           企微 H5 移动督办
         </el-button>
         <el-button type="primary" :icon="Refresh" :loading="loading" @click="fetchAlerts">
-          刷新
+          刷新工单
         </el-button>
-      </div>
-    </section>
+      </template>
+    </AjPageHeader>
 
-    <el-card shadow="never" class="panel-card">
-      <div class="filter-bar">
-        <el-select
-          v-model="filters.severity"
-          placeholder="全部红黄蓝"
-          clearable
-          style="width: 135px"
-          @change="handleSearch"
-        >
-          <el-option label="红灯 (HIGH)" value="HIGH" />
-          <el-option label="黄灯 (MEDIUM)" value="MEDIUM" />
-          <el-option label="蓝灯 (LOW)" value="LOW" />
-        </el-select>
-        <el-select
-          v-model="filters.status"
-          placeholder="全部工单状态"
-          clearable
-          style="width: 155px"
-          @change="handleSearch"
-        >
-          <el-option label="已触发待派发" value="DETECTED" />
-          <el-option label="已派发待整改" value="DISPATCHED" />
-          <el-option label="待主管/合规复核" value="PENDING_REVIEW" />
-          <el-option label="驳回重改" value="REJECTED_REOPEN" />
-          <el-option label="已复核闭环" value="CLOSED" />
-        </el-select>
-        <el-input
-          v-model="filters.target_entity_key"
-          placeholder="按款号 / SKU / 单号检索"
-          clearable
-          style="width: 220px"
-          @keyup.enter="handleSearch"
-        >
-          <template #prefix>
-            <el-icon><Search /></el-icon>
-          </template>
-        </el-input>
-        <el-checkbox v-model="filters.active_only" @change="handleSearch">仅看未闭环</el-checkbox>
-        <el-checkbox v-model="filters.overdue_only" @change="handleSearch">仅看已超期</el-checkbox>
+    <section class="aj-panel">
+      <div class="aj-section-head">
+        <AjSegmented
+          v-model="activeSeveritySeg"
+          :options="severityOptions"
+          aria-label="按预警风险等级筛选"
+        />
+        <div class="filter-controls">
+          <el-select
+            v-model="filters.status"
+            placeholder="全部工单状态"
+            clearable
+            style="width: 160px"
+            @change="handleSearch"
+          >
+            <el-option label="已触发待派发" value="DETECTED" />
+            <el-option label="已派发待整改" value="DISPATCHED" />
+            <el-option label="待主管/合规复核" value="PENDING_REVIEW" />
+            <el-option label="驳回重改" value="REJECTED_REOPEN" />
+            <el-option label="已复核闭环" value="CLOSED" />
+          </el-select>
+          <el-input
+            v-model="filters.target_entity_key"
+            placeholder="按款号 / SKU / 单号检索"
+            clearable
+            style="width: 220px"
+            @keyup.enter="handleSearch"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+          <el-checkbox v-model="filters.active_only" @change="handleSearch">仅看未闭环</el-checkbox>
+          <el-checkbox v-model="filters.overdue_only" @change="handleSearch">仅看已超期</el-checkbox>
+        </div>
       </div>
 
-      <el-alert v-if="errorMsg" :title="errorMsg" type="error" show-icon style="margin-bottom: 10px" />
+      <el-alert v-if="errorMsg" :title="errorMsg" type="error" show-icon style="margin-bottom: 12px" />
 
       <el-table
         v-loading="loading"
         :data="rows"
-        border
-        stripe
         size="small"
         row-key="ticket_no"
         data-testid="alert-center-table"
       >
-        <el-table-column label="级别与 SLA" width="240">
+        <el-table-column label="风险等级与 SLA" width="240">
           <template #default="{ row }">
             <SlaCountdownBadge
               :severity-level="row.severity_level"
@@ -170,40 +224,53 @@ onMounted(() => {
         <el-table-column label="工单 / 规则" width="210">
           <template #default="{ row }">
             <div class="cell-stack">
-              <strong class="mono">{{ row.ticket_no }}</strong>
-              <span class="sub-line">{{ row.rule_code }} · {{ row.dept_name }}</span>
+              <strong class="aj-mono">{{ row.ticket_no }}</strong>
+              <span class="aj-section-sub">{{ row.rule_code }} · {{ row.dept_name }}</span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="异常摘要" min-width="260">
+        <el-table-column label="异常摘要与对象" min-width="260">
           <template #default="{ row }">
             <div class="cell-stack">
-              <span>{{ row.error_summary }}</span>
-              <span class="sub-line">
-                对象：<code>{{ row.target_entity_key }}</code> · 责任人：{{
-                  row.resp_user_name || `UID#${row.assignee_user_id}`
-                }}
+              <div class="summary-line">
+                <AjChannelChip
+                  v-if="extractChannelCode(row)"
+                  :channel="extractChannelCode(row)"
+                  size="sm"
+                />
+                <span>{{ row.error_summary }}</span>
+              </div>
+              <span class="aj-section-sub">
+                对象：<code class="aj-mono">{{ row.target_entity_key }}</code>
               </span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="145" align="center">
+        <el-table-column label="责任人" width="128">
           <template #default="{ row }">
-            <el-tag :type="alertStatusTagType(row.ticket_status)" effect="dark" size="small">
-              {{ formatAlertStatusLabel(row.ticket_status) }}
-            </el-tag>
+            <span class="assignee-cell">
+              <span class="aj-avatar-xs">{{ (row.resp_user_name || '责').slice(0, 1) }}</span>
+              <span>{{ row.resp_user_name || `UID#${row.assignee_user_id}` }}</span>
+            </span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="140" fixed="right">
+        <el-table-column label="状态" width="140" align="center">
+          <template #default="{ row }">
+            <StatusBadge
+              :status="statusToBadge(row.ticket_status)"
+              :label="formatAlertStatusLabel(row.ticket_status)"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="136" fixed="right" align="right">
           <template #default="{ row }">
             <el-button
-              link
               type="primary"
               size="small"
               :data-testid="`alert-center-open-${row.ticket_no}`"
               @click="openDrawer(row)"
             >
-              督办 / 整改双签
+              督办 / 双签
             </el-button>
           </template>
         </el-table-column>
@@ -219,7 +286,7 @@ onMounted(() => {
           @change="fetchAlerts"
         />
       </div>
-    </el-card>
+    </section>
 
     <AlertSuperviseDrawer
       v-model="drawerVisible"
@@ -231,98 +298,51 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.alert-center-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.page-hero {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 18px 22px;
-  background: linear-gradient(135deg, #ffffff 0%, #fef2f2 100%);
-  border: 1px solid #fecaca;
-  border-radius: 12px;
-}
-
-.hero-tags {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.page-id-badge {
-  font-size: 12px;
-  font-weight: 700;
-  color: #b91c1c;
-  background: #fee2e2;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
-.rule-badge {
-  font-size: 12px;
-  font-weight: 600;
-  color: #991b1b;
-  background: #fff1f2;
-  padding: 2px 10px;
-  border-radius: 999px;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.page-subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: #475569;
-}
-
-.hero-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.panel-card {
-  border-radius: 10px;
-  border-color: #e2e8f0;
-}
-
-.filter-bar {
+.filter-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-bottom: 12px;
 }
 
 .cell-stack {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
-.sub-line {
-  font-size: 12px;
-  color: #64748b;
+.summary-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--aj-ink);
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+.assignee-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--aj-ink-2);
+}
+
+.aj-avatar-xs {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--aj-r-full);
+  background-color: var(--aj-hero);
+  color: var(--aj-on-hero);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .pager-bar {
   display: flex;
   justify-content: flex-end;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 </style>

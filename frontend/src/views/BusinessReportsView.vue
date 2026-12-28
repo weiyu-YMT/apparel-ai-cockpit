@@ -39,17 +39,32 @@ import {
   type SalesReportResponse,
   type SalesRowInput,
 } from '@/api/reports'
+import AjChannelChip from '@/components/AjChannelChip.vue'
+import AjKpiCard from '@/components/AjKpiCard.vue'
+import AjPageHeader from '@/components/AjPageHeader.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import CompetitorReportPanel from '@/components/CompetitorReportPanel.vue'
 import EChartPanel from '@/components/EChartPanel.vue'
 import ExcelImportDrawer, { type ExcelImportOutcome } from '@/components/ExcelImportDrawer.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
+import { shouldAnimateRouteEnter } from '@/composables/useAtelierMotion'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
+import {
+  AJ_CHANNEL_CHART_COLORS,
+  AJ_JEWEL_PALETTE,
+  buildAjBarGradient,
+  buildAjSmoothLineSeries,
+  buildAjTooltip,
+} from '@/utils/ajCharts'
 
 type ReportsTabKey = 'sales' | 'competitor' | 'ad-roi'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+
+const animateEnter = shouldAnimateRouteEnter('page002-reports')
 
 function parseTabQuery(raw: unknown): ReportsTabKey {
   if (raw === 'competitor') {
@@ -71,6 +86,12 @@ watch(
     }
   },
 )
+
+const reportTabOptions: AjSegmentedOption[] = [
+  { value: 'sales', label: '渠道销售缺口', testId: 'reports-tab-sales' },
+  { value: 'competitor', label: '五大竞品周报', testId: 'reports-tab-competitor' },
+  { value: 'ad-roi', label: '四渠道投放 ROI', testId: 'reports-tab-ad-roi' },
+]
 
 const canLockRoiTarget = computed<boolean>(() => authStore.hasPerm('reports:ad_roi:lock_target'))
 const canReadSales = computed<boolean>(() =>
@@ -270,20 +291,6 @@ async function handleSubmitSalesManual(): Promise<void> {
   }
 }
 
-function completionProgressStatus(rate: string | null): 'success' | 'warning' | 'exception' {
-  if (rate === null) {
-    return 'warning'
-  }
-  const val = Number(rate)
-  if (val >= 80) {
-    return 'success'
-  }
-  if (val >= 60) {
-    return 'warning'
-  }
-  return 'exception'
-}
-
 function clampProgressPct(rate: string | null): number {
   if (rate === null) {
     return 0
@@ -295,17 +302,19 @@ function clampProgressPct(rate: string | null): number {
   return Math.min(100, Number(val.toFixed(2)))
 }
 
-function salesStatusTagType(tag: string): 'success' | 'warning' | 'danger' | 'info' {
-  if (tag === 'EXCEEDED' || tag === 'NORMAL') {
-    return 'success'
-  }
-  if (tag === 'WARNING') {
-    return 'warning'
-  }
-  if (tag === 'CRITICAL') {
-    return 'danger'
-  }
-  return 'info'
+function salesProgressColor(rate: string | null): string {
+  if (rate === null) return '#A8A39B'
+  const val = Number(rate)
+  if (val >= 80) return '#00A67E'
+  if (val >= 60) return '#FFB800'
+  return '#E5484D'
+}
+
+function salesStatusBadge(tag: string): BadgeStatus {
+  if (tag === 'EXCEEDED' || tag === 'NORMAL') return 'success'
+  if (tag === 'WARNING') return 'warning'
+  if (tag === 'CRITICAL') return 'danger'
+  return 'muted'
 }
 
 function salesStatusLabel(tag: string): string {
@@ -319,6 +328,14 @@ function salesStatusLabel(tag: string): string {
   return map[tag] ?? tag
 }
 
+function channelHexColor(code: string): string {
+  if (code === 'TMALL') return AJ_CHANNEL_CHART_COLORS.TMALL
+  if (code === 'DOUYIN') return AJ_CHANNEL_CHART_COLORS.DOUYIN
+  if (code === 'WECHAT_VIDEO') return AJ_CHANNEL_CHART_COLORS.WECHAT_VIDEO
+  if (code === 'XIAOHONGSHU') return AJ_CHANNEL_CHART_COLORS.XIAOHONGSHU
+  return AJ_JEWEL_PALETTE[0]
+}
+
 const salesChartOption = computed<ECBasicOption | null>(() => {
   const rpt = salesReport.value
   if (!rpt || rpt.summary_table.length === 0) {
@@ -326,19 +343,59 @@ const salesChartOption = computed<ECBasicOption | null>(() => {
   }
   const channels = rpt.summary_table.map((row) => row.channel_label || row.channel_code)
   const targets = rpt.summary_table.map((row) => Number(row.target_amt || 0))
-  const netSales = rpt.summary_table.map((row) => Number(row.net_sales_amt || 0))
+  const netSales = rpt.summary_table.map((row) => ({
+    value: Number(row.net_sales_amt || 0),
+    itemStyle: {
+      color: buildAjBarGradient(channelHexColor(row.channel_code)),
+      borderRadius: [8, 8, 2, 2],
+    },
+  }))
   const gaps = rpt.summary_table.map((row) => Number(row.gap_amount || 0))
 
   return {
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['目标销售额', '净销售额', '业绩缺口'], top: 4 },
-    grid: { left: 56, right: 24, top: 42, bottom: 32 },
-    xAxis: { type: 'category', data: channels },
-    yAxis: { type: 'value', name: '金额(元)' },
+    tooltip: buildAjTooltip({ trigger: 'axis' }),
+    legend: {
+      data: ['目标销售额', '净销售额', '业绩缺口'],
+      right: 6,
+      top: 0,
+      textStyle: { color: '#5F5A53', fontSize: 12 },
+    },
+    grid: { left: 56, right: 20, top: 38, bottom: 28 },
+    xAxis: {
+      type: 'category',
+      data: channels,
+      axisLine: { lineStyle: { color: '#E6E3DE' } },
+      axisTick: { show: false },
+      axisLabel: { color: '#5F5A53', fontSize: 12 },
+    },
+    yAxis: {
+      type: 'value',
+      name: '金额(元)',
+      nameTextStyle: { color: '#78736B', fontSize: 11 },
+      splitLine: { lineStyle: { color: '#EFEDE9', type: 'dashed' } },
+      axisLabel: { color: '#78736B', fontSize: 11 },
+    },
     series: [
-      { name: '目标销售额', type: 'bar', data: targets, itemStyle: { color: '#94a3b8' } },
-      { name: '净销售额', type: 'bar', data: netSales, itemStyle: { color: '#2563eb' } },
-      { name: '业绩缺口', type: 'line', data: gaps, itemStyle: { color: '#dc2626' } },
+      {
+        name: '目标销售额',
+        type: 'bar',
+        barMaxWidth: 26,
+        data: targets,
+        itemStyle: { color: '#D6D2CB', borderRadius: [6, 6, 2, 2] },
+      },
+      {
+        name: '净销售额',
+        type: 'bar',
+        barMaxWidth: 26,
+        data: netSales,
+      },
+      buildAjSmoothLineSeries({
+        name: '业绩缺口',
+        data: gaps,
+        color: '#E5484D',
+        areaOpacity: 0.12,
+        showSymbol: true,
+      }),
     ],
   }
 })
@@ -602,17 +659,13 @@ async function handleConfirmLockRoiTargets(): Promise<void> {
   }
 }
 
-function funnelTagType(tag: string): 'success' | 'warning' | 'danger' | 'info' {
-  if (tag === 'HEALTHY') {
-    return 'success'
-  }
-  if (tag === 'ZERO_CONVERSION') {
-    return 'danger'
-  }
+function funnelBadgeStatus(tag: string): BadgeStatus {
+  if (tag === 'HEALTHY') return 'success'
+  if (tag === 'ZERO_CONVERSION') return 'danger'
   if (tag === 'LOW_CTR_CREATIVE' || tag === 'LOW_CVR_LANDING' || tag === 'BELOW_ROI_TARGET') {
     return 'warning'
   }
-  return 'info'
+  return 'muted'
 }
 
 function funnelTagLabel(tag: string): string {
@@ -627,24 +680,65 @@ function funnelTagLabel(tag: string): string {
   return map[tag] ?? tag
 }
 
+function adPlatformHex(code: string): string {
+  if (code === 'QIANCHUAN_CARD') return AJ_CHANNEL_CHART_COLORS.DOUYIN
+  if (code === 'ZHITONGCHE') return AJ_CHANNEL_CHART_COLORS.TMALL
+  if (code === 'YINLI_MOFANG') return AJ_CHANNEL_CHART_COLORS.XIAOHONGSHU
+  return AJ_CHANNEL_CHART_COLORS.WECHAT_VIDEO
+}
+
 const roiBenchmarkChartOption = computed<ECBasicOption | null>(() => {
   const rpt = roiReport.value
   if (!rpt || rpt.channel_metrics.length === 0) {
     return null
   }
   const labels = rpt.channel_metrics.map((m) => m.platform_label || m.platform_code)
-  const actuals = rpt.channel_metrics.map((m) => Number(m.actual_roi ?? 0))
+  const actuals = rpt.channel_metrics.map((m) => ({
+    value: Number(m.actual_roi ?? 0),
+    itemStyle: {
+      color: buildAjBarGradient(adPlatformHex(m.platform_code)),
+      borderRadius: [8, 8, 2, 2],
+    },
+  }))
   const targets = rpt.channel_metrics.map((m) => Number(m.target_roi ?? 0))
 
   return {
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['实际 ROI', '目标 ROI'], top: 4 },
-    grid: { left: 48, right: 20, top: 42, bottom: 32 },
-    xAxis: { type: 'category', data: labels },
-    yAxis: { type: 'value', name: 'ROI(倍)' },
+    tooltip: buildAjTooltip({ trigger: 'axis' }),
+    legend: {
+      data: ['实际 ROI', '目标 ROI'],
+      right: 6,
+      top: 0,
+      textStyle: { color: '#5F5A53', fontSize: 12 },
+    },
+    grid: { left: 44, right: 16, top: 38, bottom: 28 },
+    xAxis: {
+      type: 'category',
+      data: labels,
+      axisLine: { lineStyle: { color: '#E6E3DE' } },
+      axisTick: { show: false },
+      axisLabel: { color: '#5F5A53', fontSize: 12 },
+    },
+    yAxis: {
+      type: 'value',
+      name: 'ROI(倍)',
+      nameTextStyle: { color: '#78736B', fontSize: 11 },
+      splitLine: { lineStyle: { color: '#EFEDE9', type: 'dashed' } },
+      axisLabel: { color: '#78736B', fontSize: 11 },
+    },
     series: [
-      { name: '实际 ROI', type: 'bar', data: actuals, itemStyle: { color: '#2563eb' } },
-      { name: '目标 ROI', type: 'bar', data: targets, itemStyle: { color: '#f59e0b' } },
+      {
+        name: '实际 ROI',
+        type: 'bar',
+        barMaxWidth: 32,
+        data: actuals,
+      },
+      buildAjSmoothLineSeries({
+        name: '目标 ROI',
+        data: targets,
+        color: '#2D5BFF',
+        areaOpacity: 0.1,
+        showSymbol: true,
+      }),
     ],
   }
 })
@@ -661,20 +755,23 @@ const adFunnelChartOption = computed<ECBasicOption | null>(() => {
     return null
   }
   return {
-    tooltip: { trigger: 'item' },
+    tooltip: buildAjTooltip({ trigger: 'item' }),
+    color: ['#2D5BFF', '#7B5CFF', '#00A67E'],
     series: [
       {
         name: '四渠道投放转化漏斗',
         type: 'funnel',
-        left: '12%',
-        width: '76%',
-        top: 18,
-        bottom: 18,
-        label: { show: true, position: 'inside' },
+        left: '10%',
+        width: '80%',
+        top: 16,
+        bottom: 16,
+        gap: 4,
+        itemStyle: { borderWidth: 0, borderRadius: 6 },
+        label: { show: true, position: 'inside', color: '#FFFFFF', fontWeight: 500, fontSize: 12 },
         data: [
-          { value: totalImp, name: `曝光量 (${totalImp})` },
-          { value: totalClk, name: `点击量 (${totalClk})` },
-          { value: totalOrd, name: `成交笔数 (${totalOrd})` },
+          { value: totalImp, name: `曝光量 (${totalImp.toLocaleString('zh-CN')})` },
+          { value: totalClk, name: `点击量 (${totalClk.toLocaleString('zh-CN')})` },
+          { value: totalOrd, name: `成交笔数 (${totalOrd.toLocaleString('zh-CN')})` },
         ],
       },
     ],
@@ -684,6 +781,20 @@ const adFunnelChartOption = computed<ECBasicOption | null>(() => {
 const provisionalTargetsText = computed<string>(() => {
   const targets = roiReport.value?.roi_targets
   return AD_PLATFORMS.map((p) => `${p.label} ${targets?.[p.code] ?? p.defaultTarget}`).join(' / ')
+})
+
+const pageSubtitle = computed<string>(() => {
+  if (activeTab.value === 'competitor') {
+    return '五大白名单竞品旗舰店防幻觉实采分析，每条结论绑定可追溯原文证据 ID'
+  }
+  if (activeTab.value === 'ad-roi') {
+    const rpt = roiReport.value
+    if (rpt && !rpt.target_confirmed_by_gm) {
+      return `四渠道投放 ROI 漏斗复盘 · 当前目标暂定待总经理确认锁定 (${rpt.period_code})`
+    }
+    return '四渠道投放花费、成交额与 ROI 漏斗精准归因，花钱零成交计划置顶止损'
+  }
+  return '统一按 净销售额 = 支付 GMV - 审结退款 核算四渠道业绩缺口，零目标防除零保护'
 })
 
 onMounted(() => {
@@ -697,557 +808,597 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="business-reports-page" data-testid="business-reports-page">
-    <!-- 顶部横幅 -->
-    <section class="page-hero">
-      <div>
-        <div class="hero-tags">
-          <span class="page-id-badge">PAGE-002</span>
-          <span class="rule-badge">
-            RULE-006 零目标防除零 · RULE-008 四渠道 ROI 漏斗 · 仅总经理可锁定 ROI 目标 (40302) · RULE-036 零成本泄漏
-          </span>
-        </div>
-        <h2 class="page-title">经营汇总报表中心（渠道销售 / 五大竞品 / 四渠道投放 ROI）</h2>
-        <p class="page-subtitle">
-          统一口径核算多渠道净销售额与业绩缺口、监控五大竞品旗舰店动态、实时复算四渠道投放 ROI 与转化漏斗并输出 AI 归因优化建议。
-        </p>
-      </div>
-      <div class="hero-actions">
+  <div class="aj-page business-reports-page" data-testid="business-reports-page">
+    <AjPageHeader
+      title="经营汇总报表中心"
+      :subtitle="pageSubtitle"
+      page-id="PAGE-002"
+    >
+      <template #meta>
+        <span class="aj-pill aj-pill--info">RULE-006 / 008 · RULE-036 零成本泄漏</span>
+      </template>
+      <template #actions>
         <el-button plain @click="router.push('/cockpit')">返回总经理驾驶舱</el-button>
+      </template>
+    </AjPageHeader>
+
+    <!-- 顶部分段 Tab 切换栏 -->
+    <div class="reports-tab-bar" data-testid="page002-tabs">
+      <AjSegmented
+        v-model="activeTab"
+        :options="reportTabOptions"
+        tone="dark"
+        aria-label="经营报表模块切换"
+      />
+    </div>
+
+    <!-- ==================== Tab 1: 各渠道销售完成度与缺口 (API-005) ==================== -->
+    <div v-if="activeTab === 'sales'" class="tab-body" data-testid="tab-sales-report">
+      <section class="aj-panel toolbar-panel">
+        <div class="toolbar-row">
+          <div class="filter-group">
+            <el-radio-group
+              v-model="salesFilters.period_type"
+              size="small"
+              data-testid="sales-period-switcher"
+              @change="handlePeriodTypeChange"
+            >
+              <el-radio-button value="DAILY" data-testid="period-btn-DAILY">日报</el-radio-button>
+              <el-radio-button value="WEEKLY" data-testid="period-btn-WEEKLY">周报</el-radio-button>
+              <el-radio-button value="MONTHLY" data-testid="period-btn-MONTHLY">月报</el-radio-button>
+            </el-radio-group>
+
+            <el-input
+              v-model="salesFilters.period_code"
+              size="small"
+              placeholder="周期编码 (如 2026-12-25)"
+              style="width: 155px"
+              data-testid="sales-period-code-input"
+              @keyup.enter="fetchSalesSummary"
+            />
+
+            <el-select
+              v-model="salesFilters.channel_code"
+              size="small"
+              placeholder="全部渠道"
+              clearable
+              style="width: 125px"
+              @change="fetchSalesSummary"
+            >
+              <el-option
+                v-for="ch in SALES_CHANNELS"
+                :key="ch.code"
+                :label="ch.label"
+                :value="ch.code"
+              />
+            </el-select>
+
+            <el-button size="small" plain :icon="Refresh" :loading="loadingSales" @click="fetchSalesSummary">
+              查询汇总
+            </el-button>
+          </div>
+
+          <div class="btn-group">
+            <el-button
+              size="small"
+              plain
+              :icon="Download"
+              data-testid="download-sales-template-btn"
+              @click="handleDownloadSalesTemplate"
+            >
+              下载销售模板
+            </el-button>
+            <el-button
+              v-perm="'reports:sales:upload'"
+              size="small"
+              plain
+              :icon="Upload"
+              data-testid="open-sales-import-btn"
+              @click="salesImportVisible = true"
+            >
+              导入 Excel
+            </el-button>
+            <el-button
+              v-perm="'reports:sales:upload'"
+              size="small"
+              type="primary"
+              :icon="Edit"
+              data-testid="open-sales-manual-btn"
+              @click="openSalesManualDrawer"
+            >
+              手工录入 / 修订
+            </el-button>
+          </div>
+        </div>
+      </section>
+
+      <el-alert v-if="salesError" :title="salesError" type="error" show-icon />
+
+      <!-- 4-Card KPI Strip (1 Charcoal Hero + 3 Porcelain White) -->
+      <section v-if="salesReport" class="aj-kpi-grid" data-testid="sales-kpi-strip">
+        <AjKpiCard
+          variant="hero"
+          label="合计净销售额 (GMV - 退款)"
+          prefix="¥"
+          :value="salesReport.total_net_sales_amt"
+          :delta="`周期 ${salesReport.period_code}`"
+          delta-tone="champagne"
+          :spark-data="[62, 74, 71, 82, 85, 92]"
+          :animate-enter="animateEnter"
+          :stagger-index="0"
+          test-id="sales-total-net"
+        />
+        <AjKpiCard
+          label="合计目标销售额"
+          prefix="¥"
+          :value="salesReport.total_target_amt"
+          delta="四渠道全口径"
+          delta-tone="neutral"
+          :animate-enter="animateEnter"
+          :stagger-index="1"
+        />
+        <AjKpiCard
+          label="综合目标完成率"
+          :value="salesReport.total_completion_rate !== null ? `${salesReport.total_completion_rate}%` : '未设目标'"
+          delta="RULE-006 防除零"
+          :delta-tone="salesReport.total_completion_rate !== null && Number(salesReport.total_completion_rate) >= 80 ? 'up' : 'neutral'"
+          :ring-percent="salesReport.total_completion_rate !== null ? clampProgressPct(salesReport.total_completion_rate) : null"
+          ring-color="#00A67E"
+          :animate-enter="animateEnter"
+          :stagger-index="2"
+          test-id="sales-total-rate"
+        />
+        <AjKpiCard
+          label="合计业绩缺口"
+          prefix="¥"
+          :value="salesReport.total_gap_amount"
+          dot-tone="danger"
+          :pulse="Number(salesReport.total_gap_amount) > 0"
+          :delta="Number(salesReport.total_gap_amount) > 0 ? '需重点追赶缺口' : '目标已达成'"
+          :delta-tone="Number(salesReport.total_gap_amount) > 0 ? 'down' : 'up'"
+          :animate-enter="animateEnter"
+          :stagger-index="3"
+          test-id="sales-total-gap"
+        />
+      </section>
+
+      <!-- 图表 + AI 归因双栏 -->
+      <div class="aj-grid-main-aside">
+        <section class="aj-panel">
+          <div class="aj-section-head">
+            <h3 class="aj-section-title">各渠道目标 vs 净销售额与业绩缺口</h3>
+            <span class="aj-section-sub">天猫 · 抖音 · 视频号 · 小红书</span>
+          </div>
+          <EChartPanel
+            :option="salesChartOption"
+            :loading="loadingSales"
+            height="280px"
+            test-id="sales-trend-chart"
+            empty-text="上传或录入当期销售数据后自动渲染渠道对比图表"
+          />
+        </section>
+
+        <section class="aj-panel" data-testid="sales-ai-diagnosis">
+          <div class="aj-section-head">
+            <h3 class="aj-section-title">AI 业绩缺口归因草稿</h3>
+            <StatusBadge
+              v-if="salesReport?.degraded_to_manual"
+              status="warning"
+              label="已降级为结构化规则草稿"
+              data-testid="sales-degraded-badge"
+            />
+            <span v-else class="aj-pill aj-pill--violet">AI 预检</span>
+          </div>
+          <p class="ai-draft-text">
+            {{
+              salesReport?.ai_diagnosis_draft ||
+                '请上传各渠道销售日报/周报/月报模板，系统将按净销售额 = 支付 GMV - 当期审结退款自动汇总并生成业绩缺口归因建议。'
+            }}
+          </p>
+        </section>
       </div>
-    </section>
 
-    <el-tabs v-model="activeTab" type="border-card" data-testid="page002-tabs">
-      <!-- ==================== Tab 1: 各渠道销售完成度与缺口 (API-005) ==================== -->
-      <el-tab-pane label="1. 各渠道销售完成度与缺口 (日/周/月 · API-005)" name="sales">
-        <div class="tab-body" data-testid="tab-sales-report">
-          <div class="toolbar-row">
-            <div class="filter-group">
-              <el-radio-group
-                v-model="salesFilters.period_type"
-                size="small"
-                data-testid="sales-period-switcher"
-                @change="handlePeriodTypeChange"
-              >
-                <el-radio-button value="DAILY" data-testid="period-btn-DAILY">日报</el-radio-button>
-                <el-radio-button value="WEEKLY" data-testid="period-btn-WEEKLY">周报</el-radio-button>
-                <el-radio-button value="MONTHLY" data-testid="period-btn-MONTHLY">月报</el-radio-button>
-              </el-radio-group>
-
-              <el-input
-                v-model="salesFilters.period_code"
-                size="small"
-                placeholder="周期编码 (如 2026-12-25)"
-                style="width: 155px"
-                data-testid="sales-period-code-input"
-                @keyup.enter="fetchSalesSummary"
-              />
-
-              <el-select
-                v-model="salesFilters.channel_code"
-                size="small"
-                placeholder="全部渠道"
-                clearable
-                style="width: 125px"
-                @change="fetchSalesSummary"
-              >
-                <el-option
-                  v-for="ch in SALES_CHANNELS"
-                  :key="ch.code"
-                  :label="ch.label"
-                  :value="ch.code"
-                />
-              </el-select>
-
-              <el-button size="small" plain :icon="Refresh" :loading="loadingSales" @click="fetchSalesSummary">
-                查询汇总
-              </el-button>
-            </div>
-
-            <div class="btn-group">
-              <el-button
-                size="small"
-                plain
-                :icon="Download"
-                data-testid="download-sales-template-btn"
-                @click="handleDownloadSalesTemplate"
-              >
-                下载销售模板
-              </el-button>
-              <el-button
-                v-perm="'reports:sales:upload'"
-                size="small"
-                type="primary"
-                plain
-                :icon="Upload"
-                data-testid="open-sales-import-btn"
-                @click="salesImportVisible = true"
-              >
-                上传 Excel 并 AI 汇总
-              </el-button>
-              <el-button
-                v-perm="'reports:sales:upload'"
-                size="small"
-                type="primary"
-                :icon="Edit"
-                data-testid="open-sales-manual-btn"
-                @click="openSalesManualDrawer"
-              >
-                手工录入 / 修订
-              </el-button>
-            </div>
-          </div>
-
-          <el-alert v-if="salesError" :title="salesError" type="error" show-icon />
-
-          <!-- 合计 KPI 卡 -->
-          <div v-if="salesReport" class="kpi-row-4" data-testid="sales-kpi-strip">
-            <div class="kpi-box">
-              <span class="kpi-label">合计目标销售额</span>
-              <strong class="kpi-val mono">¥{{ salesReport.total_target_amt }}</strong>
-            </div>
-            <div class="kpi-box">
-              <span class="kpi-label">合计净销售额 (GMV - 退款)</span>
-              <strong class="kpi-val mono text-primary" data-testid="sales-total-net">
-                ¥{{ salesReport.total_net_sales_amt }}
+      <!-- 渠道销售完成度与缺口明细表 -->
+      <section class="aj-panel">
+        <div class="aj-section-head">
+          <h3 class="aj-section-title">渠道销售完成度明细</h3>
+          <span class="aj-section-sub">共 {{ salesReport?.summary_table.length ?? 0 }} 个渠道</span>
+        </div>
+        <el-table
+          v-loading="loadingSales"
+          :data="salesReport?.summary_table ?? []"
+          size="small"
+          data-testid="sales-summary-table"
+        >
+          <el-table-column prop="channel_label" label="渠道" width="132">
+            <template #default="{ row }">
+              <AjChannelChip :channel="row.channel_code" :label="row.channel_label || row.channel_code" />
+            </template>
+          </el-table-column>
+          <el-table-column prop="target_amt" label="目标销售额(元)" width="136" align="right">
+            <template #default="{ row }">
+              <span class="aj-num">¥{{ row.target_amt }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="gross_gmv_amt" label="支付GMV(元)" width="132" align="right">
+            <template #default="{ row }">
+              <span class="aj-num">¥{{ row.gross_gmv_amt }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="refund_amt" label="审结退款(元)" width="128" align="right">
+            <template #default="{ row }">
+              <span class="aj-num">¥{{ row.refund_amt }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="net_sales_amt" label="净销售额(元)" width="136" align="right">
+            <template #default="{ row }">
+              <strong class="aj-num" :data-testid="`sales-net-${row.channel_code}`">
+                ¥{{ row.net_sales_amt }}
               </strong>
-            </div>
-            <div class="kpi-box">
-              <span class="kpi-label">综合目标完成率</span>
-              <strong class="kpi-val mono" data-testid="sales-total-rate">
-                {{
-                  salesReport.total_completion_rate !== null
-                    ? `${salesReport.total_completion_rate}%`
-                    : '未设目标'
-                }}
-              </strong>
-            </div>
-            <div class="kpi-box is-warn">
-              <span class="kpi-label">合计业绩缺口</span>
-              <strong class="kpi-val mono text-danger" data-testid="sales-total-gap">
-                ¥{{ salesReport.total_gap_amount }}
-              </strong>
-            </div>
-          </div>
-
-          <!-- 渠道销售完成度与缺口表 -->
-          <el-table
-            v-loading="loadingSales"
-            :data="salesReport?.summary_table ?? []"
-            border
-            stripe
-            size="small"
-            data-testid="sales-summary-table"
-          >
-            <el-table-column prop="channel_label" label="渠道" width="120">
-              <template #default="{ row }">
-                <strong>{{ row.channel_label || row.channel_code }}</strong>
-              </template>
-            </el-table-column>
-            <el-table-column prop="target_amt" label="目标销售额(元)" width="135" align="right">
-              <template #default="{ row }">
-                <span class="mono">¥{{ row.target_amt }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="gross_gmv_amt" label="支付GMV(元)" width="130" align="right">
-              <template #default="{ row }">
-                <span class="mono">¥{{ row.gross_gmv_amt }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="refund_amt" label="审结退款(元)" width="125" align="right">
-              <template #default="{ row }">
-                <span class="mono">¥{{ row.refund_amt }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="net_sales_amt" label="净销售额(元)" width="135" align="right">
-              <template #default="{ row }">
-                <strong class="mono" :data-testid="`sales-net-${row.channel_code}`">
-                  ¥{{ row.net_sales_amt }}
-                </strong>
-              </template>
-            </el-table-column>
-            <el-table-column label="业绩完成度" min-width="210">
-              <template #default="{ row }">
-                <div :data-testid="`sales-rate-${row.channel_code}`">
-                  <el-tag v-if="row.completion_rate === null" type="info" effect="plain" size="small">
-                    未设目标
-                  </el-tag>
-                  <div v-else class="progress-cell">
-                    <el-progress
-                      :percentage="clampProgressPct(row.completion_rate)"
-                      :status="completionProgressStatus(row.completion_rate)"
-                      :stroke-width="10"
-                      :show-text="false"
-                      style="flex: 1"
+            </template>
+          </el-table-column>
+          <el-table-column label="业绩完成度" min-width="210">
+            <template #default="{ row }">
+              <div :data-testid="`sales-rate-${row.channel_code}`">
+                <StatusBadge v-if="row.completion_rate === null" status="muted" label="未设目标" />
+                <div v-else class="progress-cell">
+                  <div class="aj-bar-track">
+                    <span
+                      class="aj-bar-fill"
+                      :style="{
+                        width: `${clampProgressPct(row.completion_rate)}%`,
+                        backgroundColor: salesProgressColor(row.completion_rate),
+                      }"
                     />
-                    <span class="mono">{{ row.completion_rate }}%</span>
                   </div>
+                  <span class="aj-num progress-pct">{{ row.completion_rate }}%</span>
                 </div>
-              </template>
-            </el-table-column>
-            <el-table-column label="业绩缺口 / 超额" width="150" align="right">
-              <template #default="{ row }">
-                <span
-                  v-if="Number(row.gap_amount) > 0"
-                  class="mono text-danger"
-                  :data-testid="`sales-gap-${row.channel_code}`"
-                >
-                  缺口 ¥{{ row.gap_amount }}
-                </span>
-                <span
-                  v-else-if="Number(row.excess_amount) > 0"
-                  class="mono text-success"
-                  :data-testid="`sales-gap-${row.channel_code}`"
-                >
-                  超额 +¥{{ row.excess_amount }}
-                </span>
-                <span v-else class="mono" :data-testid="`sales-gap-${row.channel_code}`">¥0.00</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="达标状态" width="135" align="center">
-              <template #default="{ row }">
-                <el-tag :type="salesStatusTagType(row.status_tag)" size="small">
-                  {{ salesStatusLabel(row.status_tag) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-          </el-table>
-
-          <!-- ECharts 目标 vs 净销 vs 缺口图 + AI 归因草稿区 -->
-          <div class="viz-and-ai-grid">
-            <el-card shadow="never" class="sub-card">
-              <template #header>
-                <strong>各渠道目标 vs 净销售额与业绩缺口对比图</strong>
-              </template>
-              <EChartPanel
-                :option="salesChartOption"
-                :loading="loadingSales"
-                height="280px"
-                test-id="sales-trend-chart"
-                empty-text="上传或录入当期销售数据后自动渲染渠道对比图表"
-              />
-            </el-card>
-
-            <el-card shadow="never" class="sub-card" data-testid="sales-ai-diagnosis">
-              <template #header>
-                <div class="sub-card-head">
-                  <strong>AI 业绩缺口归因与应对草稿</strong>
-                  <el-tag
-                    v-if="salesReport?.degraded_to_manual"
-                    type="warning"
-                    effect="dark"
-                    size="small"
-                    data-testid="sales-degraded-badge"
-                  >
-                    已降级为结构化规则草稿
-                  </el-tag>
-                  <el-tag v-else type="info" effect="plain" size="small">AI 辅助草稿 · 人工复核</el-tag>
-                </div>
-              </template>
-              <p class="ai-draft-text">
-                {{
-                  salesReport?.ai_diagnosis_draft ||
-                    '请上传各渠道销售日报/周报/月报模板，系统将按净销售额 = 支付 GMV - 当期审结退款自动汇总并生成业绩缺口归因建议。'
-                }}
-              </p>
-            </el-card>
-          </div>
-        </div>
-      </el-tab-pane>
-
-      <!-- ==================== Tab 2: 五大竞品分析周/月报 (DEV-032 API-006) ==================== -->
-      <el-tab-pane label="2. 五大竞品分析周/月报 (API-006)" name="competitor" lazy>
-        <div class="tab-body" data-testid="tab-competitor-slot">
-          <CompetitorReportPanel />
-        </div>
-      </el-tab-pane>
-
-      <!-- ==================== Tab 3: 四渠道投放效果 ROI 与转化漏斗周报 (API-007) ==================== -->
-      <el-tab-pane label="3. 四渠道投放效果与 ROI 漏斗周报 (API-007)" name="ad-roi">
-        <div class="tab-body" data-testid="tab-ad-roi-report">
-          <!-- ROI 目标状态条 (暂定 vs 总经理已确认锁定) -->
-          <div
-            v-if="roiReport && !roiReport.target_confirmed_by_gm"
-            class="warn-banner"
-            data-testid="roi-provisional-banner"
-          >
-            <div class="banner-inline">
-              <el-icon><WarningFilled /></el-icon>
-              <span>
-                <strong>待总经理确认 ROI 基准目标：</strong>当前暂按组长填报值（{{
-                  provisionalTargetsText
-                }}），须由总经理签章确认锁定！
-              </span>
-            </div>
-          </div>
-          <div
-            v-else-if="roiReport && roiReport.target_confirmed_by_gm"
-            class="confirmed-banner"
-            data-testid="roi-confirmed-badge"
-          >
-            <el-icon><Lock /></el-icon>
-            <span>
-              <strong>总经理已正式锁定四渠道 ROI 目标基准：</strong>{{ provisionalTargetsText }}
-            </span>
-          </div>
-
-          <div class="toolbar-row">
-            <div class="filter-group">
-              <el-input
-                v-model="roiFilters.period_code"
-                size="small"
-                placeholder="统计周次 (如 2026-W52)"
-                style="width: 150px"
-                data-testid="roi-period-code-input"
-                @keyup.enter="fetchAdRoiSummary"
-              />
-              <el-select
-                v-model="roiFilters.platform_code"
-                size="small"
-                placeholder="全部四渠道"
-                clearable
-                style="width: 145px"
-                @change="fetchAdRoiSummary"
-              >
-                <el-option
-                  v-for="p in AD_PLATFORMS"
-                  :key="p.code"
-                  :label="p.label"
-                  :value="p.code"
-                />
-              </el-select>
-              <el-button size="small" plain :icon="Refresh" :loading="loadingRoi" @click="fetchAdRoiSummary">
-                刷新周报
-              </el-button>
-            </div>
-
-            <div class="btn-group">
-              <!-- 总经理专属锁定按钮 (v-perm 物理隔离非总经理角色) -->
-              <el-button
-                v-perm="'reports:ad_roi:lock_target'"
-                size="small"
-                type="danger"
-                :icon="Lock"
-                data-testid="gm-lock-roi-btn"
-                @click="openLockTargetsModal"
-              >
-                确认锁定 ROI 目标
-              </el-button>
-              <el-tag
-                v-if="!canLockRoiTarget"
-                size="small"
-                type="info"
-                effect="plain"
-                data-testid="roi-gm-only-hint"
-              >
-                需总经理权限确认锁定 ROI 目标
-              </el-tag>
-              <el-button
-                size="small"
-                plain
-                :icon="Download"
-                data-testid="download-roi-template-btn"
-                @click="handleDownloadRoiTemplate"
-              >
-                下载投放模板
-              </el-button>
-              <el-button
-                v-perm="'reports:ad_roi:analyze'"
-                size="small"
-                type="primary"
-                plain
-                :icon="Upload"
-                data-testid="open-roi-import-btn"
-                @click="roiImportVisible = true"
-              >
-                导入四渠道投放明细
-              </el-button>
-              <el-button
-                v-perm="'reports:ad_roi:analyze'"
-                size="small"
-                type="primary"
-                :icon="Edit"
-                data-testid="open-roi-manual-btn"
-                @click="openRoiManualDrawer"
-              >
-                手工录入 / 修订
-              </el-button>
-              <el-button
-                v-if="roiReport && roiReport.status !== 'PUBLISHED'"
-                v-perm="['reports:ad_roi:analyze', 'reports:ad_roi:lock_target']"
-                size="small"
-                type="success"
-                plain
-                :icon="Check"
-                data-testid="publish-roi-btn"
-                @click="handlePublishRoiReport"
-              >
-                发布周报
-              </el-button>
-            </div>
-          </div>
-
-          <el-alert v-if="roiError" :title="roiError" type="error" show-icon />
-
-          <!-- 四渠道投放 KPI 汇总条 -->
-          <div v-if="roiReport" class="kpi-row-3" data-testid="roi-kpi-strip">
-            <div class="kpi-box">
-              <span class="kpi-label">四渠道总广告消耗</span>
-              <strong class="kpi-val mono">¥{{ roiReport.total_cost }}</strong>
-            </div>
-            <div class="kpi-box">
-              <span class="kpi-label">四渠道总投放成交额</span>
-              <strong class="kpi-val mono text-primary">¥{{ roiReport.total_gmv }}</strong>
-            </div>
-            <div class="kpi-box">
-              <span class="kpi-label">四渠道综合投放 ROI</span>
-              <strong class="kpi-val mono" data-testid="roi-blended-val">
-                {{ roiReport.blended_roi ?? '—' }}
-              </strong>
-            </div>
-          </div>
-
-          <!-- 四渠道 ROI 与转化漏斗对比表 -->
-          <el-table
-            v-loading="loadingRoi"
-            :data="roiReport?.channel_metrics ?? []"
-            border
-            stripe
-            size="small"
-            data-testid="ad-roi-metrics-table"
-          >
-            <el-table-column prop="platform_label" label="投放渠道" width="125">
-              <template #default="{ row }">
-                <strong>{{ row.platform_label || row.platform_code }}</strong>
-              </template>
-            </el-table-column>
-            <el-table-column prop="cost" label="消耗(元)" width="110" align="right">
-              <template #default="{ row }">
-                <span class="mono">¥{{ row.cost }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="gmv" label="成交额(元)" width="120" align="right">
-              <template #default="{ row }">
-                <span class="mono">¥{{ row.gmv }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="实际 ROI" width="105" align="right">
-              <template #default="{ row }">
-                <strong
-                  class="mono"
-                  :class="{
-                    'text-danger': row.is_zero_conversion,
-                    'text-warn': !row.is_zero_conversion && row.is_below_target,
-                    'text-success': !row.is_below_target && row.actual_roi !== null,
-                  }"
-                  :data-testid="`roi-actual-${row.platform_code}`"
-                >
-                  {{ row.actual_roi ?? '—' }}
-                </strong>
-              </template>
-            </el-table-column>
-            <el-table-column label="目标 ROI" width="95" align="right">
-              <template #default="{ row }">
-                <span class="mono" :data-testid="`roi-target-${row.platform_code}`">
-                  {{ row.target_roi }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column label="达标差值" width="100" align="right">
-              <template #default="{ row }">
-                <span
-                  class="mono"
-                  :class="{
-                    'text-danger': row.roi_diff !== null && Number(row.roi_diff) < 0,
-                    'text-success': row.roi_diff !== null && Number(row.roi_diff) >= 0,
-                  }"
-                  :data-testid="`roi-diff-${row.platform_code}`"
-                >
-                  {{
-                    row.roi_diff !== null
-                      ? `${Number(row.roi_diff) > 0 ? '+' : ''}${row.roi_diff}`
-                      : '—'
-                  }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column label="CTR / CVR" width="135" align="center">
-              <template #default="{ row }">
-                <span class="mono">
-                  {{ row.ctr !== null ? `${row.ctr}%` : '—' }} /
-                  {{ row.cvr !== null ? `${row.cvr}%` : '—' }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column label="漏斗诊断标签" min-width="185" align="center">
-              <template #default="{ row }">
-                <el-tag
-                  :type="funnelTagType(row.funnel_issue_tag)"
-                  :effect="row.is_zero_conversion ? 'dark' : 'light'"
-                  size="small"
-                  :data-testid="`roi-funnel-tag-${row.platform_code}`"
-                >
-                  {{ funnelTagLabel(row.funnel_issue_tag) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-          </el-table>
-
-          <!-- 双 ECharts 图：ROI 对标柱状图 + 转化漏斗图 -->
-          <div class="charts-two-col">
-            <el-card shadow="never" class="sub-card">
-              <template #header>
-                <strong>四渠道实际 ROI vs 目标 ROI 对标图</strong>
-              </template>
-              <EChartPanel
-                :option="roiBenchmarkChartOption"
-                :loading="loadingRoi"
-                height="280px"
-                test-id="ad-roi-benchmark-chart"
-                empty-text="导入或录入四渠道投放数据后渲染 ROI 对标柱状图"
-              />
-            </el-card>
-            <el-card shadow="never" class="sub-card">
-              <template #header>
-                <strong>四渠道曝光 → 点击 → 成交转化漏斗</strong>
-              </template>
-              <EChartPanel
-                :option="adFunnelChartOption"
-                :loading="loadingRoi"
-                height="280px"
-                test-id="ad-funnel-chart"
-                empty-text="暂无曝光/点击/成交数据"
-              />
-            </el-card>
-          </div>
-
-          <!-- AI 投放漏斗优化建议区 -->
-          <el-card shadow="never" class="sub-card" data-testid="ad-roi-ai-advice">
-            <template #header>
-              <div class="sub-card-head">
-                <strong>AI 投放漏斗优化建议草稿（经投放负责人复核发布）</strong>
-                <el-tag
-                  v-if="roiReport?.degraded_to_manual"
-                  type="warning"
-                  effect="dark"
-                  size="small"
-                  data-testid="roi-degraded-badge"
-                >
-                  已降级为结构化规则草稿
-                </el-tag>
-                <el-tag v-else type="info" effect="plain" size="small">AI 辅助草稿</el-tag>
               </div>
             </template>
-            <p class="ai-draft-text">
-              {{
-                roiReport?.ai_opt_advice ||
-                  '请导入千川商品卡 / 直通车 / 引力魔方 / 视频号加热周度明细，系统将自动定位 CTR/CVR 漏斗短板并生成优化建议。'
-              }}
-            </p>
-          </el-card>
+          </el-table-column>
+          <el-table-column label="业绩缺口 / 超额" width="150" align="right">
+            <template #default="{ row }">
+              <span
+                v-if="Number(row.gap_amount) > 0"
+                class="aj-num text-danger"
+                :data-testid="`sales-gap-${row.channel_code}`"
+              >
+                缺口 ¥{{ row.gap_amount }}
+              </span>
+              <span
+                v-else-if="Number(row.excess_amount) > 0"
+                class="aj-num text-success"
+                :data-testid="`sales-gap-${row.channel_code}`"
+              >
+                超额 +¥{{ row.excess_amount }}
+              </span>
+              <span v-else class="aj-num" :data-testid="`sales-gap-${row.channel_code}`">¥0.00</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="达标状态" width="142" align="center">
+            <template #default="{ row }">
+              <StatusBadge
+                :status="salesStatusBadge(row.status_tag)"
+                :label="salesStatusLabel(row.status_tag)"
+              />
+            </template>
+          </el-table-column>
+        </el-table>
+      </section>
+    </div>
+
+    <!-- ==================== Tab 2: 五大竞品分析周/月报 (API-006) ==================== -->
+    <div v-if="activeTab === 'competitor'" class="tab-body" data-testid="tab-competitor-slot">
+      <CompetitorReportPanel />
+    </div>
+
+    <!-- ==================== Tab 3: 四渠道投放效果 ROI 与转化漏斗周报 (API-007) ==================== -->
+    <div v-if="activeTab === 'ad-roi'" class="tab-body" data-testid="tab-ad-roi-report">
+      <!-- ROI 目标状态条 -->
+      <div
+        v-if="roiReport && !roiReport.target_confirmed_by_gm"
+        class="warn-banner"
+        data-testid="roi-provisional-banner"
+      >
+        <div class="banner-inline">
+          <el-icon><WarningFilled /></el-icon>
+          <span>
+            <strong>待总经理确认 ROI 基准目标：</strong>当前暂按组长填报值（{{ provisionalTargetsText }}），须由总经理签章确认锁定！
+          </span>
         </div>
-      </el-tab-pane>
-    </el-tabs>
+      </div>
+      <div
+        v-else-if="roiReport && roiReport.target_confirmed_by_gm"
+        class="confirmed-banner"
+        data-testid="roi-confirmed-badge"
+      >
+        <el-icon><Lock /></el-icon>
+        <span>
+          <strong>总经理已正式锁定四渠道 ROI 目标基准：</strong>{{ provisionalTargetsText }}
+        </span>
+      </div>
+
+      <section class="aj-panel toolbar-panel">
+        <div class="toolbar-row">
+          <div class="filter-group">
+            <el-input
+              v-model="roiFilters.period_code"
+              size="small"
+              placeholder="统计周次 (如 2026-W52)"
+              style="width: 150px"
+              data-testid="roi-period-code-input"
+              @keyup.enter="fetchAdRoiSummary"
+            />
+            <el-select
+              v-model="roiFilters.platform_code"
+              size="small"
+              placeholder="全部四渠道"
+              clearable
+              style="width: 145px"
+              @change="fetchAdRoiSummary"
+            >
+              <el-option
+                v-for="p in AD_PLATFORMS"
+                :key="p.code"
+                :label="p.label"
+                :value="p.code"
+              />
+            </el-select>
+            <el-button size="small" plain :icon="Refresh" :loading="loadingRoi" @click="fetchAdRoiSummary">
+              刷新周报
+            </el-button>
+          </div>
+
+          <div class="btn-group">
+            <el-button
+              size="small"
+              plain
+              :icon="Download"
+              data-testid="download-roi-template-btn"
+              @click="handleDownloadRoiTemplate"
+            >
+              下载投放模板
+            </el-button>
+            <el-button
+              v-perm="'reports:ad_roi:analyze'"
+              size="small"
+              plain
+              :icon="Upload"
+              data-testid="open-roi-import-btn"
+              @click="roiImportVisible = true"
+            >
+              导入 Excel
+            </el-button>
+            <el-button
+              v-perm="'reports:ad_roi:analyze'"
+              size="small"
+              plain
+              :icon="Edit"
+              data-testid="open-roi-manual-btn"
+              @click="openRoiManualDrawer"
+            >
+              手工录入 / 修订
+            </el-button>
+            <el-button
+              v-if="roiReport && roiReport.status !== 'PUBLISHED'"
+              v-perm="['reports:ad_roi:analyze', 'reports:ad_roi:lock_target']"
+              size="small"
+              plain
+              :icon="Check"
+              data-testid="publish-roi-btn"
+              @click="handlePublishRoiReport"
+            >
+              发布周报
+            </el-button>
+            <el-button
+              v-perm="'reports:ad_roi:lock_target'"
+              size="small"
+              type="primary"
+              :icon="Lock"
+              data-testid="gm-lock-roi-btn"
+              @click="openLockTargetsModal"
+            >
+              确认锁定 ROI 目标
+            </el-button>
+            <span
+              v-if="!canLockRoiTarget"
+              class="aj-pill aj-pill--violet"
+              data-testid="roi-gm-only-hint"
+            >
+              <span class="aj-pill__dot" aria-hidden="true" />
+              仅总经理可锁定 ROI 目标
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <el-alert v-if="roiError" :title="roiError" type="error" show-icon />
+
+      <!-- 4-Card ROI KPI Strip (1 Charcoal Hero + 3 Porcelain White) -->
+      <section v-if="roiReport" class="aj-kpi-grid" data-testid="roi-kpi-strip">
+        <AjKpiCard
+          variant="hero"
+          label="本周四渠道总投放花费"
+          prefix="¥"
+          :value="roiReport.total_cost"
+          :delta="`周期 ${roiReport.period_code}`"
+          delta-tone="champagne"
+          :spark-data="[12, 14, 15, 16, 15.5, 17]"
+          :animate-enter="animateEnter"
+          :stagger-index="0"
+        />
+        <AjKpiCard
+          label="四渠道综合投放 ROI"
+          :value="roiReport.blended_roi ?? '—'"
+          delta="纯 Decimal 核算"
+          delta-tone="up"
+          :spark-data="[14.2, 15.6, 16.1, 17.0, 17.5, 17.9]"
+          spark-color="#00A67E"
+          :animate-enter="animateEnter"
+          :stagger-index="1"
+          test-id="roi-blended-val"
+        />
+        <AjKpiCard
+          label="目标基准状态"
+          :value="roiReport.target_confirmed_by_gm ? '已签章锁定' : '暂定 35/15/15/15'"
+          dot-tone="violet"
+          :delta="roiReport.target_confirmed_by_gm ? 'SUM-016 已生效' : '仅总经理可锁'"
+          :delta-tone="roiReport.target_confirmed_by_gm ? 'up' : 'neutral'"
+          :animate-enter="animateEnter"
+          :stagger-index="2"
+        />
+        <AjKpiCard
+          label="四渠道总投放 GMV 贡献"
+          prefix="¥"
+          :value="roiReport.total_gmv"
+          delta="四渠道归因汇总"
+          delta-tone="up"
+          :spark-data="[180, 210, 240, 268, 290, 305]"
+          spark-color="#00A67E"
+          :animate-enter="animateEnter"
+          :stagger-index="3"
+        />
+      </section>
+
+      <!-- 双 ECharts 图：ROI 对标柱线图 + 转化漏斗 -->
+      <div class="aj-grid-main-aside">
+        <section class="aj-panel">
+          <div class="aj-section-head">
+            <h3 class="aj-section-title">四渠道实际 ROI vs 目标 ROI 对标图</h3>
+            <span class="aj-section-sub">千川商品卡 · 直通车 · 引力魔方 · 视频号加热</span>
+          </div>
+          <EChartPanel
+            :option="roiBenchmarkChartOption"
+            :loading="loadingRoi"
+            height="280px"
+            test-id="ad-roi-benchmark-chart"
+            empty-text="导入或录入四渠道投放数据后渲染 ROI 对标柱状图"
+          />
+        </section>
+
+        <section class="aj-panel">
+          <div class="aj-section-head">
+            <h3 class="aj-section-title">四渠道曝光 → 点击 → 成交漏斗</h3>
+            <span class="aj-section-sub">CTR / CVR 短板诊断</span>
+          </div>
+          <EChartPanel
+            :option="adFunnelChartOption"
+            :loading="loadingRoi"
+            height="280px"
+            test-id="ad-funnel-chart"
+            empty-text="暂无曝光/点击/成交数据"
+          />
+        </section>
+      </div>
+
+      <!-- 四渠道投放计划明细表 -->
+      <section class="aj-panel">
+        <div class="aj-section-head">
+          <h3 class="aj-section-title">四渠道投放计划与漏斗诊断明细</h3>
+          <span class="aj-section-sub">花钱零成交计划置顶红灯止损</span>
+        </div>
+        <el-table
+          v-loading="loadingRoi"
+          :data="roiReport?.channel_metrics ?? []"
+          size="small"
+          data-testid="ad-roi-metrics-table"
+        >
+          <el-table-column prop="platform_label" label="投放渠道" width="142">
+            <template #default="{ row }">
+              <AjChannelChip :channel="row.platform_code" :label="row.platform_label || row.platform_code" />
+            </template>
+          </el-table-column>
+          <el-table-column prop="cost" label="消耗(元)" width="116" align="right">
+            <template #default="{ row }">
+              <span class="aj-num">¥{{ row.cost }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="gmv" label="成交额(元)" width="126" align="right">
+            <template #default="{ row }">
+              <span class="aj-num">¥{{ row.gmv }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="实际 ROI" width="106" align="right">
+            <template #default="{ row }">
+              <strong
+                class="aj-num"
+                :class="{
+                  'text-danger': row.is_zero_conversion,
+                  'text-warn': !row.is_zero_conversion && row.is_below_target,
+                  'text-success': !row.is_below_target && row.actual_roi !== null,
+                }"
+                :data-testid="`roi-actual-${row.platform_code}`"
+              >
+                {{ row.actual_roi ?? '—' }}
+              </strong>
+            </template>
+          </el-table-column>
+          <el-table-column label="目标 ROI" width="96" align="right">
+            <template #default="{ row }">
+              <span class="aj-num" :data-testid="`roi-target-${row.platform_code}`">
+                {{ row.target_roi }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="达标差值" width="104" align="right">
+            <template #default="{ row }">
+              <span
+                class="aj-num"
+                :class="{
+                  'text-danger': row.roi_diff !== null && Number(row.roi_diff) < 0,
+                  'text-success': row.roi_diff !== null && Number(row.roi_diff) >= 0,
+                }"
+                :data-testid="`roi-diff-${row.platform_code}`"
+              >
+                {{
+                  row.roi_diff !== null
+                    ? `${Number(row.roi_diff) > 0 ? '+' : ''}${row.roi_diff}`
+                    : '—'
+                }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="CTR / CVR" width="140" align="center">
+            <template #default="{ row }">
+              <span class="aj-num">
+                {{ row.ctr !== null ? `${row.ctr}%` : '—' }} /
+                {{ row.cvr !== null ? `${row.cvr}%` : '—' }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="漏斗诊断标签" min-width="195" align="center">
+            <template #default="{ row }">
+              <StatusBadge
+                :status="funnelBadgeStatus(row.funnel_issue_tag)"
+                :label="funnelTagLabel(row.funnel_issue_tag)"
+                :pulse="row.is_zero_conversion"
+                :data-testid="`roi-funnel-tag-${row.platform_code}`"
+              />
+            </template>
+          </el-table-column>
+        </el-table>
+      </section>
+
+      <!-- AI 投放漏斗优化建议区 -->
+      <section class="aj-panel" data-testid="ad-roi-ai-advice">
+        <div class="aj-section-head">
+          <h3 class="aj-section-title">AI 投放漏斗优化建议草稿</h3>
+          <StatusBadge
+            v-if="roiReport?.degraded_to_manual"
+            status="warning"
+            label="已降级为结构化规则草稿"
+            data-testid="roi-degraded-badge"
+          />
+          <span v-else class="aj-pill aj-pill--violet">AI 预检 · 人工复核</span>
+        </div>
+        <p class="ai-draft-text">
+          {{
+            roiReport?.ai_opt_advice ||
+              '请导入千川商品卡 / 直通车 / 引力魔方 / 视频号加热周度明细，系统将自动定位 CTR/CVR 漏斗短板并生成优化建议。'
+          }}
+        </p>
+      </section>
+    </div>
 
     <!-- 销售 Excel 上传抽屉 -->
     <ExcelImportDrawer
@@ -1255,6 +1406,8 @@ onMounted(() => {
       title="上传各渠道销售标准报表并 AI 汇总 (API-005)"
       description="支持 .xlsx / .csv，字段口径统一按 净销售额 = 支付GMV - 当期审结退款；缺列或负值将精确定位行号与列名报错。"
       accept=".xlsx,.csv"
+      :download-template-handler="downloadSalesReportTemplate"
+      template-filename="sales_report_template.xlsx"
       :template-columns="[
         'stat_date',
         'channel_code',
@@ -1271,6 +1424,8 @@ onMounted(() => {
       title="上传四渠道投放效果明细周报 (API-007)"
       description="支持 .xlsx / .csv，自动按纯 Decimal 复算实际 ROI / CTR / CVR 并对标四渠道 ROI 目标，花钱零成交计划自动置顶预警。"
       accept=".xlsx,.csv"
+      :download-template-handler="downloadAdRoiReportTemplate"
+      template-filename="ad_roi_weekly_template.xlsx"
       :template-columns="[
         'stat_date',
         'platform_code',
@@ -1287,10 +1442,10 @@ onMounted(() => {
     <el-drawer
       v-model="salesManualDrawerVisible"
       title="手工录入 / 修订渠道销售数据 (API-005)"
-      size="640px"
+      size="660px"
       data-testid="sales-manual-drawer"
     >
-      <el-alert v-if="salesManualError" :title="salesManualError" type="error" show-icon style="margin-bottom: 10px" />
+      <el-alert v-if="salesManualError" :title="salesManualError" type="error" show-icon style="margin-bottom: 12px" />
       <el-form label-position="top" size="small">
         <div class="drawer-two-col">
           <el-form-item label="统计周期编码">
@@ -1306,11 +1461,7 @@ onMounted(() => {
             </el-checkbox>
           </el-form-item>
         </div>
-        <div
-          v-for="(row, idx) in salesManualForm.rows"
-          :key="idx"
-          class="manual-row-grid"
-        >
+        <div v-for="(row, idx) in salesManualForm.rows" :key="idx" class="manual-row-grid">
           <el-input v-model="row.stat_date" placeholder="日期" @input="salesManualDirty = true" />
           <el-select v-model="row.channel_code" @change="salesManualDirty = true">
             <el-option v-for="ch in SALES_CHANNELS" :key="ch.code" :label="ch.label" :value="ch.code" />
@@ -1352,7 +1503,7 @@ onMounted(() => {
       size="720px"
       data-testid="roi-manual-drawer"
     >
-      <el-alert v-if="roiManualError" :title="roiManualError" type="error" show-icon style="margin-bottom: 10px" />
+      <el-alert v-if="roiManualError" :title="roiManualError" type="error" show-icon style="margin-bottom: 12px" />
       <el-form label-position="top" size="small">
         <el-form-item label="统计周次 (如 2026-W52)">
           <el-input v-model="roiManualForm.period_code" @input="roiManualDirty = true" />
@@ -1410,8 +1561,8 @@ onMounted(() => {
         show-icon
         style="margin-bottom: 10px"
       />
-      <p class="sub-line" style="margin-bottom: 12px">
-        确认锁定四渠道 ROI 目标基准后，系统将更新 <code>SUM-016</code> 参数并写入防篡改审计日志，同时重算本周达标状态并移除“待总经理确认”角标。
+      <p class="aj-section-sub" style="margin: 0 0 14px">
+        确认锁定四渠道 ROI 目标基准后，系统将更新 <code class="aj-mono">SUM-016</code> 参数并写入防篡改审计日志，同时重算本周达标状态并移除“待总经理确认”角标。
       </p>
       <el-form label-width="120px" size="small">
         <el-form-item
@@ -1432,7 +1583,7 @@ onMounted(() => {
       <template #footer>
         <el-button :icon="Close" @click="lockModalVisible = false">取消</el-button>
         <el-button
-          type="danger"
+          type="primary"
           :icon="Lock"
           :loading="lockSubmitting"
           data-testid="confirm-lock-roi-btn"
@@ -1446,67 +1597,22 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.business-reports-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.page-hero {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 18px 22px;
-  background: linear-gradient(135deg, #ffffff 0%, #eff6ff 100%);
-  border: 1px solid #bfdbfe;
-  border-radius: 12px;
-}
-
-.hero-tags {
+.reports-tab-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
   flex-wrap: wrap;
-  margin-bottom: 6px;
-}
-
-.page-id-badge {
-  font-size: 12px;
-  font-weight: 700;
-  color: #1d4ed8;
-  background: #dbeafe;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
-.rule-badge {
-  font-size: 12px;
-  font-weight: 600;
-  color: #1e40af;
-  background: #e0e7ff;
-  padding: 2px 10px;
-  border-radius: 999px;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.page-subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: #475569;
+  gap: 12px;
 }
 
 .tab-body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--aj-gap);
+}
+
+.toolbar-panel {
+  padding: 14px 18px;
 }
 
 .toolbar-row {
@@ -1525,90 +1631,48 @@ onMounted(() => {
   gap: 8px;
 }
 
-.kpi-row-4 {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.kpi-row-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.kpi-box {
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.kpi-box.is-warn {
-  background: #fef2f2;
-  border-color: #fecaca;
-}
-
-.kpi-label {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.kpi-val {
-  font-size: 20px;
-  font-weight: 800;
-  color: #0f172a;
-}
-
 .progress-cell {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
-.viz-and-ai-grid,
-.charts-two-col {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+.aj-bar-track {
+  flex: 1;
+  height: 7px;
+  border-radius: var(--aj-r-full);
+  background-color: var(--aj-surface-sunken);
+  overflow: hidden;
 }
 
-.sub-card {
-  border-radius: 10px;
-  border-color: #e2e8f0;
+.aj-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--aj-r-full);
 }
 
-.sub-card-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.progress-pct {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aj-ink);
+  min-width: 52px;
+  text-align: right;
 }
 
 .ai-draft-text {
   margin: 0;
   white-space: pre-wrap;
-  line-height: 1.65;
-  font-size: 13px;
-  color: #1e293b;
-}
-
-.competitor-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+  line-height: 1.68;
+  font-size: 13.5px;
+  color: var(--aj-ink-2);
 }
 
 .warn-banner {
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: #fffbeb;
-  border: 1px solid #f59e0b;
-  color: #92400e;
+  padding: 12px 16px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-sun-tint);
+  border: 1px solid rgba(255, 184, 0, 0.34);
+  color: var(--aj-sun-ink);
   font-size: 13px;
 }
 
@@ -1616,28 +1680,42 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: #f0fdf4;
-  border: 1px solid #4ade80;
-  color: #166534;
+  padding: 12px 16px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-emerald-tint);
+  border: 1px solid rgba(0, 166, 126, 0.28);
+  color: var(--aj-emerald-ink);
   font-size: 13px;
 }
 
 .banner-inline {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .error-banner-red {
   padding: 10px 12px;
-  border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
-  color: #991b1b;
-  font-size: 13px;
-  margin-bottom: 10px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-risk-high-tint);
+  color: var(--aj-risk-high-ink);
+  font-size: 12.5px;
+  margin-bottom: 12px;
+}
+
+.text-danger {
+  color: var(--aj-risk-high-ink);
+  font-weight: 600;
+}
+
+.text-warn {
+  color: var(--aj-sun-ink);
+  font-weight: 600;
+}
+
+.text-success {
+  color: var(--aj-emerald-ink);
+  font-weight: 600;
 }
 
 .drawer-two-col {
@@ -1648,57 +1726,23 @@ onMounted(() => {
 
 .manual-row-grid {
   display: grid;
-  grid-template-columns: 1.1fr 1fr 1fr 1fr 1fr 36px;
-  gap: 6px;
-  align-items: center;
+  grid-template-columns: 112px 112px 1fr 1fr 1fr 34px;
+  gap: 8px;
   margin-bottom: 8px;
+  align-items: center;
 }
 
 .roi-row-grid {
   display: grid;
-  grid-template-columns: 1.3fr 1fr 1fr 1fr 0.9fr 0.9fr 36px;
-  gap: 6px;
-  align-items: center;
+  grid-template-columns: 120px 1fr 1fr 84px 84px 84px 34px;
+  gap: 8px;
   margin-bottom: 8px;
+  align-items: center;
 }
 
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.sub-line {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.text-primary {
-  color: #1d4ed8;
-}
-
-.text-danger {
-  color: #dc2626;
-}
-
-.text-warn {
-  color: #d97706;
-}
-
-.text-success {
-  color: #15803d;
-}
-
-@media (max-width: 1024px) {
-  .kpi-row-4,
-  .kpi-row-3,
-  .viz-and-ai-grid,
-  .charts-two-col {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

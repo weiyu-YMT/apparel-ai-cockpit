@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Lock, Monitor, User } from '@element-plus/icons-vue'
+import { Lock, User } from '@element-plus/icons-vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ApiBizError } from '@/api/http'
 import { useAuthStore } from '@/stores/authStore'
@@ -10,7 +10,6 @@ const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 
-const appTitle = import.meta.env.VITE_APP_TITLE || '服装多渠道AI协同与驾驶舱'
 const formRef = ref<FormInstance>()
 const rememberMe = ref<boolean>(false)
 const submitError = ref<string>('')
@@ -78,178 +77,287 @@ async function handleSubmit(): Promise<void> {
 </script>
 
 <template>
-  <div class="login-page">
-    <div class="login-card">
-      <div class="login-brand">
-        <div class="login-brand__icon-box">
-          <el-icon class="login-brand__icon"><Monitor /></el-icon>
-        </div>
-        <div>
-          <h1 class="login-brand__title">{{ appTitle }}</h1>
-          <p class="login-brand__subtitle">
-            三层协同工作台 · 员工执行层 / 部门管理检查层 / 总经理驾驶舱
-          </p>
-        </div>
-      </div>
-
-      <el-alert
-        v-if="submitError"
-        class="login-error"
-        type="error"
-        show-icon
-        :closable="false"
-        :title="submitError"
-        :description="submitTraceId ? `Trace ID: ${submitTraceId}` : undefined"
-        data-testid="login-error-alert"
-      />
-
-      <el-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-position="top"
-        size="large"
-        @submit.prevent="handleSubmit"
-      >
-        <el-form-item label="登录账号" prop="username">
-          <el-input
-            v-model="form.username"
-            placeholder="请输入工号或系统账号（如 gm / ops_head / prod_spec）"
-            :prefix-icon="User"
-            autocomplete="username"
-            data-testid="login-username-input"
-          />
-        </el-form-item>
-
-        <el-form-item label="登录密码" prop="password">
-          <el-input
-            v-model="form.password"
-            type="password"
-            show-password
-            placeholder="请输入登录密码"
-            :prefix-icon="Lock"
-            autocomplete="current-password"
-            data-testid="login-password-input"
-          />
-        </el-form-item>
-
-        <div class="login-options">
-          <el-checkbox v-model="rememberMe">在本设备保持登录态</el-checkbox>
-          <router-link class="login-health-link" to="/system-health">
-            基础设施连通自检 →
-          </router-link>
+  <div class="aj-login-page">
+    <div class="aj-login-shell">
+      <!-- Left Editorial Garment Showcase Panel -->
+      <aside class="aj-login-editorial">
+        <div class="aj-login-wordmark">
+          <span class="aj-login-eyebrow">ATELIER JEWEL</span>
+          <p class="aj-login-tagline">女装多渠道 AI 协同驾驶舱</p>
         </div>
 
-        <el-button
-          type="primary"
-          native-type="submit"
-          class="login-submit-btn"
-          :loading="authStore.loading"
-          data-testid="login-submit-btn"
+        <div class="aj-login-visual" aria-hidden="true">
+          <svg class="aj-coat-illustration" viewBox="0 0 260 320" fill="none">
+            <!-- Soft studio drop shadow -->
+            <ellipse cx="130" cy="296" rx="76" ry="12" fill="#DDD7CC" />
+            <!-- Tailored camel double-breasted wool coat silhouette -->
+            <path
+              d="M96 42L62 66L34 198L64 205L80 124L72 284H188L180 124L196 205L226 198L198 66L164 42L130 68L96 42Z"
+              fill="#C7A680"
+              stroke="#9D7D59"
+              stroke-width="1.5"
+              stroke-linejoin="round"
+            />
+            <!-- Inner lapel shadow -->
+            <path
+              d="M96 42L130 122L164 42L148 36L130 68L112 36L96 42Z"
+              fill="#B3906A"
+            />
+            <!-- Left & right notched lapels -->
+            <path
+              d="M96 42L82 88L102 98L130 132L112 72L96 42Z"
+              fill="#D4B591"
+              stroke="#9D7D59"
+              stroke-width="1.2"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M164 42L178 88L158 98L130 132L148 72L164 42Z"
+              fill="#D4B591"
+              stroke="#9D7D59"
+              stroke-width="1.2"
+              stroke-linejoin="round"
+            />
+            <!-- Center front seam -->
+            <line x1="130" y1="132" x2="130" y2="284" stroke="#9D7D59" stroke-width="1.3" />
+            <!-- Horn buttons -->
+            <circle cx="114" cy="148" r="4.5" fill="#5F4934" />
+            <circle cx="146" cy="148" r="4.5" fill="#5F4934" />
+            <circle cx="114" cy="182" r="4.5" fill="#5F4934" />
+            <circle cx="146" cy="182" r="4.5" fill="#5F4934" />
+            <!-- Tailored flap pockets -->
+            <path d="M84 202H116V209H84Z" fill="#B6936D" stroke="#9D7D59" stroke-width="1" />
+            <path d="M144 202H176V209H144Z" fill="#B6936D" stroke="#9D7D59" stroke-width="1" />
+          </svg>
+        </div>
+
+        <div class="aj-login-channels">
+          <span class="aj-pill aj-pill--tangerine">天猫</span>
+          <span class="aj-pill aj-pill--fuchsia">抖音</span>
+          <span class="aj-pill aj-pill--info">视频号</span>
+          <span class="aj-pill aj-pill--violet">小红书</span>
+        </div>
+      </aside>
+
+      <!-- Right Login Form Panel -->
+      <section class="aj-login-form-pane">
+        <div class="aj-login-head">
+          <h1 class="aj-login-title">登录工作台</h1>
+          <p class="aj-login-sub">员工执行层 · 部门管理检查层 · 总经理驾驶舱</p>
+        </div>
+
+        <el-alert
+          v-if="submitError"
+          class="aj-login-error"
+          type="error"
+          show-icon
+          :closable="false"
+          :title="submitError"
+          :description="submitTraceId ? `Trace ID: ${submitTraceId}` : undefined"
+          data-testid="login-error-alert"
+        />
+
+        <el-form
+          ref="formRef"
+          :model="form"
+          :rules="rules"
+          label-position="top"
+          size="large"
+          @submit.prevent="handleSubmit"
         >
-          登录并进入对应层级工作台
-        </el-button>
-      </el-form>
+          <el-form-item label="账号" prop="username">
+            <el-input
+              v-model="form.username"
+              placeholder="请输入工号或系统账号（如 gm / ops_head / prod_spec）"
+              :prefix-icon="User"
+              autocomplete="username"
+              data-testid="login-username-input"
+            />
+          </el-form-item>
 
-      <div class="login-security-note">
-        <div>安全规范：JWT Bearer 认证 · 13 岗位 RBAC 路由门禁 · RULE-036 成本物理脱敏</div>
-        <div>写接口自动注入 UUIDv4 幂等键 · 断网草稿防丢保护 · 40901 乐观锁 Diff 合并</div>
-      </div>
+          <el-form-item label="密码" prop="password">
+            <el-input
+              v-model="form.password"
+              type="password"
+              show-password
+              placeholder="请输入登录密码"
+              :prefix-icon="Lock"
+              autocomplete="current-password"
+              data-testid="login-password-input"
+            />
+          </el-form-item>
+
+          <div class="aj-login-options">
+            <el-checkbox v-model="rememberMe">在本设备保持登录态</el-checkbox>
+            <router-link class="aj-login-health-link" to="/system-health">
+              基础设施自检 →
+            </router-link>
+          </div>
+
+          <el-button
+            type="primary"
+            native-type="submit"
+            class="aj-login-submit-btn"
+            :loading="authStore.loading"
+            data-testid="login-submit-btn"
+          >
+            安全登录
+          </el-button>
+        </el-form>
+
+        <footer class="aj-login-footnote">
+          <div>13 类岗位 RBAC 权限自动路由 · 成本数据物理脱敏 (RULE-036)</div>
+          <div>UUIDv4 幂等保护 · 断网草稿防丢 · 40901 乐观锁 Diff 合并</div>
+        </footer>
+      </section>
     </div>
   </div>
 </template>
 
 <style scoped>
-.login-page {
+.aj-login-page {
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
-  background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 55%, #f1f5f9 100%);
+  padding: 28px 20px;
+  background-color: var(--aj-canvas, #eceae6);
 }
 
-.login-card {
+.aj-login-shell {
   width: 100%;
-  max-width: 440px;
-  background-color: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 14px;
-  padding: 32px;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+  max-width: 820px;
+  display: grid;
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  background-color: var(--aj-surface, #ffffff);
+  border-radius: var(--aj-r-xl, 20px);
+  box-shadow: var(--aj-e3);
+  overflow: hidden;
+  border: 1px solid var(--aj-line, #e6e3de);
 }
 
-.login-brand {
+.aj-login-editorial {
+  background-color: #efece6;
+  padding: 36px 30px 28px;
   display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 24px;
+  flex-direction: column;
+  justify-content: space-between;
+  border-right: 1px solid var(--aj-line, #e6e3de);
 }
 
-.login-brand__icon-box {
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-  background-color: #eff6ff;
-  border: 1px solid #bfdbfe;
+.aj-login-eyebrow {
+  display: block;
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.aj-login-tagline {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--aj-ink-2, #5f5a53);
+}
+
+.aj-login-visual {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  padding: 16px 0;
 }
 
-.login-brand__icon {
-  font-size: 24px;
-  color: #2563eb;
+.aj-coat-illustration {
+  width: 210px;
+  height: auto;
+  display: block;
 }
 
-.login-brand__title {
+.aj-login-channels {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.aj-login-form-pane {
+  padding: 40px 38px 32px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.aj-login-head {
+  margin-bottom: 24px;
+}
+
+.aj-login-title {
   margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-  color: #0f172a;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+  letter-spacing: -0.01em;
 }
 
-.login-brand__subtitle {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #64748b;
+.aj-login-sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--aj-ink-3, #78736b);
 }
 
-.login-error {
+.aj-login-error {
   margin-bottom: 16px;
 }
 
-.login-options {
+.aj-login-options {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 20px;
 }
 
-.login-health-link {
-  font-size: 12px;
-  color: #2563eb;
+.aj-login-health-link {
+  font-size: 12.5px;
+  color: var(--aj-ink-2, #5f5a53);
   text-decoration: none;
-  font-weight: 600;
+  font-weight: 500;
+  transition: color var(--aj-dur-hover, 160ms) var(--aj-ease-standard);
 }
 
-.login-health-link:hover {
+.aj-login-health-link:hover {
+  color: var(--aj-ink, #1f1f1f);
   text-decoration: underline;
 }
 
-.login-submit-btn {
+.aj-login-submit-btn {
   width: 100%;
+  height: 44px;
+  font-size: 15px;
   font-weight: 600;
 }
 
-.login-security-note {
-  margin-top: 22px;
+.aj-login-footnote {
+  margin-top: 24px;
   padding-top: 16px;
-  border-top: 1px solid #f1f5f9;
-  font-size: 11px;
-  color: #64748b;
-  line-height: 1.7;
+  border-top: 1px solid var(--aj-grid, #efede9);
+  font-size: 11.5px;
+  color: var(--aj-ink-3, #78736b);
+  line-height: 1.75;
   text-align: center;
+}
+
+@media (max-width: 760px) {
+  .aj-login-shell {
+    grid-template-columns: 1fr;
+    max-width: 440px;
+  }
+
+  .aj-login-editorial {
+    display: none;
+  }
+
+  .aj-login-form-pane {
+    padding: 32px 24px;
+  }
 }
 </style>

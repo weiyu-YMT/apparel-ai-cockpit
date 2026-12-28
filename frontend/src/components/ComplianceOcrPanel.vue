@@ -9,6 +9,7 @@ import {
   type SafetyCategory,
   type SkinContactType,
 } from '@/api/products'
+import StatusBadge from '@/components/StatusBadge.vue'
 import {
   ACTIVE_EXEC_STANDARDS,
   evaluateStandardClientHints,
@@ -107,7 +108,7 @@ function extractViolationsFromError(err: ApiBizError): string[] {
 
 async function handleRunCompliance(): Promise<void> {
   if (!props.spuCode.trim()) {
-    serverError.value = '请先在第一步保存商品货号 (SPU) 后再执行 AI 合规校验'
+    serverError.value = '请先在第一步保存商品货号 (SPU) 后再执行 AI 预检合规校验'
     return
   }
 
@@ -176,7 +177,7 @@ async function handleRunCompliance(): Promise<void> {
     } else if (err instanceof Error) {
       serverError.value = err.message
     } else {
-      serverError.value = 'AI 合规校验请求异常'
+      serverError.value = 'AI 预检合规校验请求异常'
     }
   } finally {
     validating.value = false
@@ -207,7 +208,9 @@ defineExpose({
 <template>
   <div class="compliance-panel" data-testid="compliance-ocr-panel">
     <div class="compliance-panel__section">
-      <div class="compliance-panel__section-title">执行标准与 GB 18401 安全类别（REQ-010）</div>
+      <div class="compliance-panel__section-head">
+        <span class="compliance-panel__section-title">执行标准与 GB 18401 安全类别（REQ-010）</span>
+      </div>
 
       <el-row :gutter="12">
         <el-col :xs="24" :sm="14">
@@ -243,7 +246,10 @@ defineExpose({
               :disabled="readonly"
               size="small"
               data-testid="safety-category-group"
-              @update:model-value="(val: string | number | boolean | undefined) => emit('update:safetyCategory', String(val) as SafetyCategory)"
+              @update:model-value="
+                (val: string | number | boolean | undefined) =>
+                  emit('update:safetyCategory', String(val) as SafetyCategory)
+              "
             >
               <el-radio-button value="A">A类（婴幼儿）</el-radio-button>
               <el-radio-button value="B">B类（直接接触皮肤）</el-radio-button>
@@ -325,7 +331,10 @@ defineExpose({
     </div>
 
     <div class="compliance-panel__section">
-      <div class="compliance-panel__section-title">吊牌实拍图与 OCR 成分/标题防打假比对（REQ-011）</div>
+      <div class="compliance-panel__section-head">
+        <span class="compliance-panel__section-title">AI 预检 · 实拍吊牌 OCR 比对与防打假校验（REQ-011）</span>
+        <StatusBadge status="violet" label="AI 预检 · 支持人工复核" />
+      </div>
 
       <el-row :gutter="12">
         <el-col :xs="24" :sm="12">
@@ -344,7 +353,7 @@ defineExpose({
         <el-col :xs="24" :sm="12">
           <div class="field-item">
             <label class="field-label">已录入洗唛成分实时摘要</label>
-            <div class="summary-preview">{{ enteredCompositionSummary }}</div>
+            <div class="summary-preview aj-num">{{ enteredCompositionSummary }}</div>
           </div>
         </el-col>
       </el-row>
@@ -372,10 +381,10 @@ defineExpose({
           data-testid="run-compliance-btn"
           @click="handleRunCompliance"
         >
-          {{ validating ? 'AI 合规与吊牌 OCR 校验中...' : '执行 AI 吊牌 OCR 与防打假合规校验 (API-010)' }}
+          {{ validating ? 'AI 预检与吊牌 OCR 校验中...' : '执行 AI 预检 · 吊牌 OCR 与防打假校验 (API-010)' }}
         </el-button>
         <span class="compliance-panel__hint">
-          10 秒算力熔断保护：若 OCR 超时将自动降级为人工核对清单，绝不阻塞上新排期
+          10 秒算力熔断保护：OCR 超时自动切换至人工复核清单，不阻塞上新排期
         </span>
       </div>
     </div>
@@ -399,31 +408,23 @@ defineExpose({
     <!-- 校验结果展示区 -->
     <div v-if="lastResult" class="result-box" data-testid="compliance-result-box">
       <div class="result-box__status-row">
-        <el-tag
-          size="small"
-          :type="lastResult.std_check_status === 'PASS' ? 'success' : 'danger'"
-        >
-          执行标准/安全类别：{{ lastResult.std_check_status }}
-        </el-tag>
-        <el-tag
-          size="small"
-          :type="lastResult.comp_check_status === 'PASS' ? 'success' : 'danger'"
-        >
-          洗唛成分/标题防打假：{{ lastResult.comp_check_status }}
-        </el-tag>
-        <el-tag
-          size="small"
-          :type="lastResult.master_status === 'VALIDATED_ACTIVE' ? 'success' : 'info'"
-        >
-          主数据状态：{{ lastResult.master_status }}
-        </el-tag>
-        <el-tag
+        <StatusBadge
+          :status="lastResult.std_check_status === 'PASS' ? 'success' : 'danger'"
+          :label="`执行标准/安全类别：${lastResult.std_check_status}`"
+        />
+        <StatusBadge
+          :status="lastResult.comp_check_status === 'PASS' ? 'success' : 'danger'"
+          :label="`洗唛成分/标题防打假：${lastResult.comp_check_status}`"
+        />
+        <StatusBadge
+          :status="lastResult.master_status === 'VALIDATED_ACTIVE' ? 'success' : 'muted'"
+          :label="`主数据状态：${lastResult.master_status}`"
+        />
+        <StatusBadge
           v-if="lastResult.downstream_recheck_triggered"
-          size="small"
-          type="warning"
-        >
-          已触发 {{ lastResult.affected_listing_count }} 条下游在售草稿复检
-        </el-tag>
+          status="warning"
+          :label="`已触发 ${lastResult.affected_listing_count} 条下游在售草稿复检`"
+        />
       </div>
 
       <!-- 10秒熔断降级人工自检清单 -->
@@ -435,11 +436,13 @@ defineExpose({
         <div class="degraded-box__head">
           <el-icon><WarningFilled /></el-icon>
           <strong>
-            AI 吊牌 OCR 超时降级人工核对模式（{{ lastResult.degraded_reason || 'OCR 引擎 >10s 熔断' }}）
+            AI 预检吊牌 OCR 超时降级人工核对模式（{{
+              lastResult.degraded_reason || 'OCR 引擎 >10s 熔断'
+            }}）
           </strong>
         </div>
         <p class="degraded-box__desc">
-          已无缝切换为人工兜底核对清单，请逐项人工核对吊牌原图后勾选确认：
+          已无缝切换为人工复核清单，请逐项人工核对吊牌原图后勾选确认：
         </p>
         <div class="checklist-items">
           <label
@@ -456,13 +459,13 @@ defineExpose({
           </label>
         </div>
         <div class="degraded-box__foot">
-          <el-tag
-            size="small"
-            :type="allManualChecklistConfirmed ? 'success' : 'warning'"
+          <StatusBadge
+            :status="allManualChecklistConfirmed ? 'success' : 'warning'"
+            :label="
+              allManualChecklistConfirmed ? '人工核对清单已全部勾选' : '请完成全部人工核对项勾选'
+            "
             data-testid="manual-checklist-status"
-          >
-            {{ allManualChecklistConfirmed ? '人工核对清单已全部勾选' : '请完成全部人工核对项勾选' }}
-          </el-tag>
+          />
         </div>
       </div>
 
@@ -472,7 +475,7 @@ defineExpose({
         class="diff-warning-box"
         data-testid="ocr-diff-warnings"
       >
-        <div class="diff-warning-box__title">吊牌 OCR 与录入成分比对差异提示</div>
+        <div class="diff-warning-box__title">AI 预检 · 吊牌 OCR 与录入成分比对差异提示</div>
         <div class="diff-side-by-side">
           <div class="diff-col">
             <div class="diff-col__head">吊牌 OCR 识别预警明细</div>
@@ -482,7 +485,7 @@ defineExpose({
           </div>
           <div class="diff-col">
             <div class="diff-col__head">当前系统录入成分摘要</div>
-            <div class="diff-col__text">{{ enteredCompositionSummary }}</div>
+            <div class="diff-col__text aj-num">{{ enteredCompositionSummary }}</div>
           </div>
         </div>
       </div>
@@ -495,20 +498,19 @@ defineExpose({
       >
         <div v-if="lastResult.forbidden_words_hit.length > 0" class="forbidden-row">
           <span class="forbidden-label">命中极限词 / 受控材质词：</span>
-          <el-tag
+          <span
             v-for="word in lastResult.forbidden_words_hit"
             :key="word"
-            size="small"
-            type="danger"
-            effect="light"
+            class="aj-pill aj-pill--danger"
           >
+            <span class="aj-pill__dot" aria-hidden="true" />
             {{ word }}
-          </el-tag>
+          </span>
         </div>
 
         <div v-if="lastResult.normalized_title_suggestion" class="suggestion-row">
           <div class="suggestion-text">
-            <span class="suggestion-label">合规推荐标题：</span>
+            <span class="suggestion-label">AI 预检合规推荐标题：</span>
             <strong data-testid="normalized-title-text">
               {{ lastResult.normalized_title_suggestion }}
             </strong>
@@ -516,7 +518,6 @@ defineExpose({
           <el-button
             v-if="!readonly"
             size="small"
-            type="success"
             plain
             :icon="Check"
             data-testid="apply-title-suggestion-btn"
@@ -538,46 +539,54 @@ defineExpose({
 }
 
 .compliance-panel__section {
-  padding: 12px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background-color: #f8fafc;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+}
+
+.compliance-panel__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .compliance-panel__section-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: #0f172a;
+  font-size: var(--aj-fs-body, 14px);
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .field-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .field-label {
   font-size: 12px;
-  color: #475569;
-  font-weight: 600;
+  color: var(--aj-ink-2, #5f5a53);
+  font-weight: 500;
 }
 
 .field-label.is-required::before {
   content: '* ';
-  color: #dc2626;
+  color: var(--aj-risk-high, #e5484d);
 }
 
 .summary-preview {
-  min-height: 28px;
-  padding: 5px 10px;
-  border-radius: 4px;
-  border: 1px solid #e2e8f0;
-  background-color: #ffffff;
+  min-height: 30px;
+  padding: 6px 10px;
+  border-radius: var(--aj-r-sm, 6px);
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface, #ffffff);
   font-size: 12px;
-  color: #1e293b;
+  color: var(--aj-ink, #1f1f1f);
   line-height: 1.5;
 }
 
@@ -589,8 +598,8 @@ defineExpose({
 }
 
 .compliance-panel__hint {
-  font-size: 11px;
-  color: #64748b;
+  font-size: 12px;
+  color: var(--aj-ink-3, #78736b);
 }
 
 .violation-list {
@@ -601,10 +610,10 @@ defineExpose({
 }
 
 .result-box {
-  padding: 12px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
-  background-color: #ffffff;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface, #ffffff);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -618,11 +627,11 @@ defineExpose({
 }
 
 .degraded-box {
-  padding: 12px;
-  border-radius: 8px;
-  background-color: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-sun-tint, #fff6db);
+  border: 1px solid rgba(255, 184, 0, 0.36);
+  color: var(--aj-sun-ink, #8a6100);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -650,22 +659,22 @@ defineExpose({
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 12px;
-  color: #1e293b;
+  font-size: 13px;
+  color: var(--aj-ink, #1f1f1f);
   cursor: pointer;
 }
 
 .diff-warning-box {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background-color: #fef2f2;
-  border: 1px solid #fecaca;
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  border: 1px solid rgba(229, 72, 77, 0.28);
 }
 
 .diff-warning-box__title {
-  font-size: 12px;
-  font-weight: 700;
-  color: #991b1b;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--aj-risk-high-ink, #b42318);
   margin-bottom: 8px;
 }
 
@@ -676,16 +685,16 @@ defineExpose({
 }
 
 .diff-col {
-  background-color: #ffffff;
-  border: 1px solid #fee2e2;
-  border-radius: 6px;
-  padding: 8px 10px;
+  background-color: var(--aj-surface, #ffffff);
+  border: 1px solid rgba(229, 72, 77, 0.2);
+  border-radius: var(--aj-r-sm, 6px);
+  padding: 10px 12px;
 }
 
 .diff-col__head {
-  font-size: 11px;
-  font-weight: 700;
-  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--aj-ink-2, #5f5a53);
   margin-bottom: 4px;
 }
 
@@ -693,21 +702,21 @@ defineExpose({
   margin: 0;
   padding-left: 16px;
   font-size: 12px;
-  color: #b91c1c;
-  line-height: 1.5;
+  color: var(--aj-risk-high-ink, #b42318);
+  line-height: 1.55;
 }
 
 .diff-col__text {
   font-size: 12px;
-  color: #1e293b;
-  line-height: 1.5;
+  color: var(--aj-ink, #1f1f1f);
+  line-height: 1.55;
 }
 
 .title-suggestion-box {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background-color: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-emerald-tint, #e0f5ef);
+  border: 1px solid rgba(0, 166, 126, 0.28);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -723,7 +732,7 @@ defineExpose({
 .forbidden-label {
   font-size: 12px;
   font-weight: 600;
-  color: #991b1b;
+  color: var(--aj-risk-high-ink, #b42318);
 }
 
 .suggestion-row {
@@ -735,11 +744,12 @@ defineExpose({
 }
 
 .suggestion-text {
-  font-size: 12px;
-  color: #14532d;
+  font-size: 13px;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .suggestion-label {
-  color: #15803d;
+  color: var(--aj-emerald-ink, #00785b);
+  font-weight: 500;
 }
 </style>

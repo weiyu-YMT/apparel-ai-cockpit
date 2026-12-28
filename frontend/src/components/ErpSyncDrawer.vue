@@ -9,7 +9,9 @@ import {
   triggerBrowserBlobDownload,
   type ErpSyncAndCheckResponse,
 } from '@/api/products'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
 
 const props = withDefaults(
@@ -53,6 +55,11 @@ const downloadingPkg = ref<boolean>(false)
 const errorMsg = ref<string>('')
 const singleResult = ref<ErpSyncAndCheckResponse | null>(null)
 const patrolResult = ref<ErpSyncAndCheckResponse | null>(null)
+
+const tabOptions: AjSegmentedOption[] = [
+  { value: 'single', label: '单款 ERP 录入与回执' },
+  { value: 'patrol', label: '已上架新款 ERP 巡检 (CHK-055)' },
+]
 
 watch(
   () => props.modelValue,
@@ -116,7 +123,8 @@ async function handlePreviewDraft(): Promise<void> {
     })
     singleResult.value = res
   } catch (err: unknown) {
-    errorMsg.value = err instanceof ApiBizError ? `[${err.code}] ${err.message}` : '生成 ERP 映射预览失败'
+    errorMsg.value =
+      err instanceof ApiBizError ? `[${err.code}] ${err.message}` : '生成 ERP 映射预览失败'
   } finally {
     loadingPreview.value = false
   }
@@ -170,7 +178,8 @@ async function handleConfirmManualReceipt(): Promise<void> {
     emit('synced', res)
     ElMessage.success(`已确认回填 ERP 编码 ${erpCode}，状态已更新为 SYNCED`)
   } catch (err: unknown) {
-    errorMsg.value = err instanceof ApiBizError ? `[${err.code}] ${err.message}` : '回填 ERP 编码失败'
+    errorMsg.value =
+      err instanceof ApiBizError ? `[${err.code}] ${err.message}` : '回填 ERP 编码失败'
   } finally {
     loadingReceipt.value = false
   }
@@ -192,7 +201,8 @@ async function handleRunBatchPatrol(): Promise<void> {
     patrolResult.value = res
     emit('synced', res)
   } catch (err: unknown) {
-    errorMsg.value = err instanceof ApiBizError ? `[${err.code}] ${err.message}` : '执行 ERP 巡检失败'
+    errorMsg.value =
+      err instanceof ApiBizError ? `[${err.code}] ${err.message}` : '执行 ERP 巡检失败'
   } finally {
     loadingPatrol.value = false
   }
@@ -255,241 +265,244 @@ defineExpose({
         data-testid="erp-drawer-error"
       />
 
-      <el-tabs v-model="activeTab">
-        <el-tab-pane label="单款 ERP 录入与人工确认" name="single">
-          <div class="erp-pane">
-            <div class="erp-meta-card">
-              <div class="erp-meta-row">
-                <span>目标货号：</span>
-                <el-input
-                  v-model="targetSpuCode"
-                  size="small"
-                  placeholder="请输入已生效 SPU 货号"
-                  style="width: 220px"
-                  data-testid="erp-spu-input"
-                />
-                <span v-if="spuName" class="erp-spu-name">{{ spuName }}</span>
-              </div>
-              <div class="erp-meta-badges">
-                <el-tag size="small" :type="isMasterActive ? 'success' : 'warning'">
-                  主数据：{{ masterStatus }}
-                </el-tag>
-                <el-tag size="small" type="info">ERP 状态：{{ erpSyncStatus }}</el-tag>
-                <el-tag
-                  v-if="promotionPaused"
-                  size="small"
-                  type="danger"
-                  effect="dark"
-                  data-testid="erp-drawer-paused-badge"
-                >
-                  已暂停推广/直播 · CHK-055
-                </el-tag>
-              </div>
-            </div>
+      <AjSegmented
+        :model-value="activeTab"
+        :options="tabOptions"
+        tone="dark"
+        aria-label="ERP 同步模式切换"
+        @update:model-value="(val) => (activeTab = val as 'single' | 'patrol')"
+      />
 
-            <el-alert
-              v-if="spuCode && !isMasterActive"
-              type="warning"
-              show-icon
-              :closable="false"
-              title="当前主数据尚未校验生效（VALIDATED_ACTIVE），推送 ERP 将触发 42212 拦截，请先完成 API-010 合规校验。"
+      <div v-if="activeTab === 'single'" class="erp-pane">
+        <div class="erp-meta-card">
+          <div class="erp-meta-row">
+            <span class="erp-meta-label">目标货号</span>
+            <el-input
+              v-model="targetSpuCode"
+              size="small"
+              placeholder="请输入已生效 SPU 货号"
+              style="width: 220px"
+              data-testid="erp-spu-input"
             />
-
-            <div class="erp-actions">
-              <el-button
-                size="small"
-                plain
-                :loading="loadingPreview"
-                data-testid="erp-preview-btn"
-                @click="handlePreviewDraft"
-              >
-                ① 生成 ERP 映射预览 (manual_confirm=false)
-              </el-button>
-              <el-button
-                size="small"
-                type="primary"
-                :icon="Check"
-                :loading="loadingPush"
-                data-testid="erp-confirm-push-btn"
-                @click="handleConfirmPush"
-              >
-                ② 人工确认并同步 ERP (manual_confirm=true)
-              </el-button>
-            </div>
-
-            <!-- 映射预览表（复用 SmartBizTable 确保 RULE-036 成本脱敏） -->
-            <div
-              v-if="singleResult && singleResult.erp_draft_preview.length > 0"
-              class="erp-section"
-              data-testid="erp-draft-preview-section"
-            >
-              <div class="erp-section__title">
-                ERP 自动填充映射预览（{{ singleResult.preview_only ? '仅预览未落库' : '已提交快照' }}）
-              </div>
-              <SmartBizTable
-                :columns="previewColumns"
-                :data="singleResult.erp_draft_preview"
-                :show-mask-notice="true"
-              />
-            </div>
-
-            <!-- 50201 超时降级 / Excel 兜底导入包卡片 -->
-            <div
-              v-if="singleResult && (singleResult.degraded_to_excel || singleResult.erp_export_file_url)"
-              class="fallback-box"
-              :class="{ 'is-degraded': singleResult.degraded_to_excel }"
-              data-testid="erp-excel-fallback-box"
-            >
-              <div class="fallback-box__head">
-                <el-icon><WarningFilled /></el-icon>
-                <strong>
-                  <template v-if="singleResult.degraded_to_excel">
-                    ERP 接口超时自动降级（错误码 {{ singleResult.fallback_error_code ?? 50201 }}）· 已生成标准 Excel 兜底导入包
-                  </template>
-                  <template v-else>
-                    双通道 Excel 导入模式（{{ singleResult.adapter_mode }}）· 导入包已生成
-                  </template>
-                </strong>
-              </div>
-              <p v-if="singleResult.fallback_reason" class="fallback-box__reason">
-                降级原因：{{ singleResult.fallback_reason }}
-              </p>
-              <div class="fallback-box__meta">
-                <span>
-                  导出文件：<code>{{ singleResult.erp_export_package_name || singleResult.erp_export_file_url }}</code>
-                </span>
-                <el-button
-                  size="small"
-                  type="warning"
-                  :icon="Download"
-                  :loading="downloadingPkg"
-                  data-testid="erp-download-fallback-btn"
-                  @click="handleDownloadFallbackPackage"
-                >
-                  下载标准 ERP 导入包 (.xlsx)
-                </el-button>
-              </div>
-            </div>
-
-            <!-- 直连同步成功结果 -->
-            <el-alert
-              v-else-if="singleResult && !singleResult.preview_only && singleResult.synced_count > 0"
-              type="success"
-              show-icon
-              :closable="false"
-              data-testid="erp-sync-success-alert"
-              :title="`ERP 同步成功：已同步 ${singleResult.synced_count} 款 (${singleResult.synced_spu_codes.join(', ')})`"
-              :description="
-                singleResult.unpaused_spu_codes.length > 0
-                  ? `已自动解除暂停推广标记：${singleResult.unpaused_spu_codes.join(', ')}`
-                  : undefined
-              "
-            />
-
-            <!-- 手工导入回填 ERP 编码确认区 -->
-            <div class="erp-section">
-              <div class="erp-section__title">③ 手工导入 ERP 后回填编码确认（CONFIRM_MANUAL_RECEIPT）</div>
-              <div class="receipt-row">
-                <el-input
-                  v-model="manualErpCode"
-                  size="small"
-                  placeholder="输入 ERP 系统内生成的商品编码（如 ERP-SPU-2026001）"
-                  data-testid="erp-manual-code-input"
-                />
-                <el-button
-                  size="small"
-                  type="success"
-                  plain
-                  :loading="loadingReceipt"
-                  data-testid="erp-manual-receipt-btn"
-                  @click="handleConfirmManualReceipt"
-                >
-                  确认回填并同步解封
-                </el-button>
-              </div>
-            </div>
+            <span v-if="spuName" class="erp-spu-name">{{ spuName }}</span>
           </div>
-        </el-tab-pane>
-
-        <el-tab-pane label="已上架新款 ERP 进度巡检 (TC-012)" name="patrol">
-          <div class="erp-pane">
-            <el-alert
-              type="info"
-              show-icon
-              :closable="false"
-              title="巡检所有已上架在售款（或指定货号列表）：若未录 ERP 或货名/SKU/价格不一致，系统自动置 promotion_paused=TRUE 并派发 CHK-055 蓝灯工单；对齐后复巡自动解封。"
+          <div class="erp-meta-badges">
+            <StatusBadge
+              :status="isMasterActive ? 'success' : 'warning'"
+              :label="`主数据：${masterStatus}`"
             />
+            <StatusBadge status="muted" :label="`ERP 状态：${erpSyncStatus}`" />
+            <StatusBadge
+              v-if="promotionPaused"
+              status="danger"
+              pulse
+              label="已暂停推广/直播 · CHK-055"
+              data-testid="erp-drawer-paused-badge"
+            />
+          </div>
+        </div>
 
-            <div class="patrol-controls">
-              <el-input
-                v-model="patrolSpuCodesText"
-                size="small"
-                placeholder="可选：输入指定货号（逗号或空格分隔），留空则巡检全部在售款"
-                data-testid="erp-patrol-spu-input"
-              />
-              <el-button
-                size="small"
-                type="primary"
-                :icon="Refresh"
-                :loading="loadingPatrol"
-                data-testid="erp-run-patrol-btn"
-                @click="handleRunBatchPatrol"
-              >
-                立即执行 ERP 一致性巡检
-              </el-button>
-            </div>
+        <el-alert
+          v-if="spuCode && !isMasterActive"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="当前主数据尚未校验生效（VALIDATED_ACTIVE），推送 ERP 将触发 42212 拦截，请先完成 API-010 合规校验。"
+        />
 
-            <div v-if="patrolResult" class="patrol-result" data-testid="erp-patrol-result">
-              <div class="patrol-summary">
-                <el-tag size="small" type="success">正常同步：{{ patrolResult.synced_count }} 款</el-tag>
-                <el-tag size="small" type="primary">
-                  自动解封：{{ patrolResult.unpaused_spu_codes.length }} 款
-                </el-tag>
-                <el-tag
-                  size="small"
-                  :type="patrolResult.diff_abnormal_spus.length > 0 ? 'danger' : 'info'"
-                >
-                  差异/未录异常：{{ patrolResult.diff_abnormal_spus.length }} 款
-                </el-tag>
-              </div>
+        <div class="erp-actions">
+          <el-button
+            size="small"
+            plain
+            :loading="loadingPreview"
+            data-testid="erp-preview-btn"
+            @click="handlePreviewDraft"
+          >
+            ① 生成 ERP 映射预览 (manual_confirm=false)
+          </el-button>
+          <el-button
+            size="small"
+            type="primary"
+            :icon="Check"
+            :loading="loadingPush"
+            data-testid="erp-confirm-push-btn"
+            @click="handleConfirmPush"
+          >
+            ② 人工确认并同步 ERP (manual_confirm=true)
+          </el-button>
+        </div>
 
-              <div v-if="patrolResult.diff_abnormal_spus.length > 0" class="abnormal-list">
-                <div
-                  v-for="item in patrolResult.diff_abnormal_spus"
-                  :key="item.spu_code"
-                  class="abnormal-card"
-                  :data-testid="`patrol-abnormal-${item.spu_code}`"
-                >
-                  <div class="abnormal-card__head">
-                    <span class="mono abnormal-card__spu">{{ item.spu_code }}</span>
-                    <div class="abnormal-card__tags">
-                      <el-tag
-                        v-if="item.promotion_paused"
-                        size="small"
-                        type="danger"
-                        effect="dark"
-                      >
-                        已暂停推广/直播
-                      </el-tag>
-                      <el-tag size="small" type="primary" effect="plain">
-                        CHK-055 · {{ item.ticket_no }}
-                      </el-tag>
-                    </div>
-                  </div>
-                  <div class="abnormal-card__reason">{{ item.diff_reason }}</div>
+        <!-- 映射预览表（复用 SmartBizTable 确保 RULE-036 成本脱敏） -->
+        <div
+          v-if="singleResult && singleResult.erp_draft_preview.length > 0"
+          class="erp-section"
+          data-testid="erp-draft-preview-section"
+        >
+          <div class="erp-section__title">
+            ERP 自动填充映射预览（{{ singleResult.preview_only ? '仅预览未落库' : '已提交快照' }}）
+          </div>
+          <SmartBizTable
+            :columns="previewColumns"
+            :data="singleResult.erp_draft_preview"
+            density="compact"
+            :show-mask-notice="true"
+          />
+        </div>
+
+        <!-- 50201 超时降级 / Excel 兜底导入包卡片 -->
+        <div
+          v-if="singleResult && (singleResult.degraded_to_excel || singleResult.erp_export_file_url)"
+          class="fallback-box"
+          :class="{ 'is-degraded': singleResult.degraded_to_excel }"
+          data-testid="erp-excel-fallback-box"
+        >
+          <div class="fallback-box__head">
+            <el-icon><WarningFilled /></el-icon>
+            <strong>
+              <template v-if="singleResult.degraded_to_excel">
+                ERP 接口超时自动降级（错误码 {{ singleResult.fallback_error_code ?? 50201 }}）·
+                已生成标准 Excel 兜底导入包
+              </template>
+              <template v-else>
+                双通道 Excel 导入模式（{{ singleResult.adapter_mode }}）· 导入包已生成
+              </template>
+            </strong>
+          </div>
+          <p v-if="singleResult.fallback_reason" class="fallback-box__reason">
+            降级原因：{{ singleResult.fallback_reason }}
+          </p>
+          <div class="fallback-box__meta">
+            <span>
+              导出文件：<code class="aj-mono">{{
+                singleResult.erp_export_package_name || singleResult.erp_export_file_url
+              }}</code>
+            </span>
+            <el-button
+              size="small"
+              type="primary"
+              :icon="Download"
+              :loading="downloadingPkg"
+              data-testid="erp-download-fallback-btn"
+              @click="handleDownloadFallbackPackage"
+            >
+              下载标准 ERP 导入包 (.xlsx)
+            </el-button>
+          </div>
+        </div>
+
+        <!-- 直连同步成功结果 -->
+        <el-alert
+          v-else-if="singleResult && !singleResult.preview_only && singleResult.synced_count > 0"
+          type="success"
+          show-icon
+          :closable="false"
+          data-testid="erp-sync-success-alert"
+          :title="`ERP 同步成功：已同步 ${singleResult.synced_count} 款 (${singleResult.synced_spu_codes.join(', ')})`"
+          :description="
+            singleResult.unpaused_spu_codes.length > 0
+              ? `已自动解除暂停推广标记：${singleResult.unpaused_spu_codes.join(', ')}`
+              : undefined
+          "
+        />
+
+        <!-- 手工导入回填 ERP 编码确认区 -->
+        <div class="erp-section erp-receipt-box">
+          <div class="erp-section__title">
+            ③ 手工导入 ERP 后回填编码确认（CONFIRM_MANUAL_RECEIPT）
+          </div>
+          <div class="receipt-row">
+            <el-input
+              v-model="manualErpCode"
+              size="small"
+              placeholder="输入 ERP 系统内生成的商品编码（如 ERP-SPU-2026001）"
+              data-testid="erp-manual-code-input"
+            />
+            <el-button
+              size="small"
+              plain
+              :loading="loadingReceipt"
+              data-testid="erp-manual-receipt-btn"
+              @click="handleConfirmManualReceipt"
+            >
+              确认回填并同步解封
+            </el-button>
+          </div>
+        </div>
+      </div>
+
+      <div v-else class="erp-pane">
+        <div class="patrol-guide">
+          巡检所有已上架在售款（或指定货号列表）：若未录 ERP 或货名/SKU/价格不一致，系统自动置
+          <code class="aj-mono">promotion_paused=TRUE</code> 并派发 <strong>CHK-055</strong>
+          工单；对齐后复巡自动解封。
+        </div>
+
+        <div class="patrol-controls">
+          <el-input
+            v-model="patrolSpuCodesText"
+            size="small"
+            placeholder="可选：输入指定货号（逗号或空格分隔），留空则巡检全部在售款"
+            data-testid="erp-patrol-spu-input"
+          />
+          <el-button
+            size="small"
+            type="primary"
+            :icon="Refresh"
+            :loading="loadingPatrol"
+            data-testid="erp-run-patrol-btn"
+            @click="handleRunBatchPatrol"
+          >
+            立即执行 ERP 一致性巡检
+          </el-button>
+        </div>
+
+        <div v-if="patrolResult" class="patrol-result" data-testid="erp-patrol-result">
+          <div class="patrol-summary">
+            <StatusBadge
+              status="success"
+              :label="`正常同步：${patrolResult.synced_count} 款`"
+            />
+            <StatusBadge
+              status="info"
+              :label="`自动解封：${patrolResult.unpaused_spu_codes.length} 款`"
+            />
+            <StatusBadge
+              :status="patrolResult.diff_abnormal_spus.length > 0 ? 'danger' : 'muted'"
+              :label="`差异/未录异常：${patrolResult.diff_abnormal_spus.length} 款`"
+            />
+          </div>
+
+          <div v-if="patrolResult.diff_abnormal_spus.length > 0" class="abnormal-list">
+            <div
+              v-for="item in patrolResult.diff_abnormal_spus"
+              :key="item.spu_code"
+              class="abnormal-card"
+              :data-testid="`patrol-abnormal-${item.spu_code}`"
+            >
+              <div class="abnormal-card__head">
+                <span class="aj-num abnormal-card__spu">{{ item.spu_code }}</span>
+                <div class="abnormal-card__tags">
+                  <StatusBadge
+                    v-if="item.promotion_paused"
+                    status="danger"
+                    pulse
+                    label="已暂停推广/直播"
+                  />
+                  <StatusBadge status="info" :label="`CHK-055 · ${item.ticket_no}`" />
                 </div>
               </div>
-              <el-alert
-                v-else
-                type="success"
-                show-icon
-                :closable="false"
-                title="巡检通过：全部在售新款 ERP 录入与价格均保持一致。"
-              />
+              <div class="abnormal-card__reason">{{ item.diff_reason }}</div>
             </div>
           </div>
-        </el-tab-pane>
-      </el-tabs>
+          <el-alert
+            v-else
+            type="success"
+            show-icon
+            :closable="false"
+            title="巡检通过：全部在售新款 ERP 录入与价格均保持一致。"
+          />
+        </div>
+      </div>
     </div>
   </el-drawer>
 </template>
@@ -498,37 +511,41 @@ defineExpose({
 .erp-drawer {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .erp-pane {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding-top: 4px;
 }
 
 .erp-meta-card {
-  padding: 12px;
-  border-radius: 8px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .erp-meta-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   font-size: 13px;
   flex-wrap: wrap;
 }
 
+.erp-meta-label {
+  color: var(--aj-ink-2, #5f5a53);
+  font-weight: 500;
+}
+
 .erp-spu-name {
   font-weight: 600;
-  color: #334155;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .erp-meta-badges {
@@ -550,27 +567,34 @@ defineExpose({
   gap: 8px;
 }
 
+.erp-receipt-box {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+}
+
 .erp-section__title {
-  font-size: 12px;
-  font-weight: 700;
-  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .fallback-box {
-  padding: 12px;
-  border-radius: 8px;
-  background-color: #eff6ff;
-  border: 1px solid #bfdbfe;
-  color: #1e3a8a;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background-color: var(--aj-cobalt-tint, #e8eeff);
+  border: 1px solid rgba(45, 91, 255, 0.25);
+  color: var(--aj-cobalt-ink, #1f45d6);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
 .fallback-box.is-degraded {
-  background-color: #fffbeb;
-  border-color: #fde68a;
-  color: #92400e;
+  background-color: var(--aj-sun-tint, #fff6db);
+  border-color: rgba(255, 184, 0, 0.36);
+  color: var(--aj-sun-ink, #8a6100);
 }
 
 .fallback-box__head {
@@ -596,8 +620,8 @@ defineExpose({
 
 .fallback-box__meta code {
   padding: 2px 6px;
-  border-radius: 4px;
-  background-color: rgba(255, 255, 255, 0.7);
+  border-radius: var(--aj-r-sm, 6px);
+  background-color: rgba(255, 255, 255, 0.78);
 }
 
 .receipt-row,
@@ -605,6 +629,16 @@ defineExpose({
   display: flex;
   gap: 8px;
   align-items: center;
+}
+
+.patrol-guide {
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
+  color: var(--aj-ink-2, #5f5a53);
+  font-size: 13px;
+  line-height: 1.55;
 }
 
 .patrol-result {
@@ -626,10 +660,10 @@ defineExpose({
 }
 
 .abnormal-card {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background-color: #fef2f2;
-  border: 1px solid #fecaca;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  border: 1px solid rgba(229, 72, 77, 0.28);
 }
 
 .abnormal-card__head {
@@ -642,23 +676,20 @@ defineExpose({
 }
 
 .abnormal-card__spu {
-  font-size: 13px;
-  font-weight: 700;
-  color: #991b1b;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--aj-risk-high-ink, #b42318);
 }
 
 .abnormal-card__tags {
   display: flex;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .abnormal-card__reason {
   font-size: 12px;
-  color: #7f1d1d;
-  line-height: 1.5;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--aj-risk-high-ink, #b42318);
+  line-height: 1.55;
 }
 </style>

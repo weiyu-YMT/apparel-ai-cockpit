@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Delete, Plus, WarningFilled } from '@element-plus/icons-vue'
+import StatusBadge from '@/components/StatusBadge.vue'
 import {
   ACADEMIC_FIBER_NAMES,
   COLLOQUIAL_FIBER_ALIASES,
@@ -115,7 +116,9 @@ function updateFiberPct(partIndex: number, fiberIndex: number, rawVal: string | 
   }
 }
 
-function getColloquialHint(name: string): { suggestion: string; singleReplacement: string | null } | null {
+function getColloquialHint(
+  name: string,
+): { suggestion: string; singleReplacement: string | null } | null {
   const trimmed = name.trim()
   if (!trimmed || !(trimmed in COLLOQUIAL_FIBER_ALIASES)) {
     return null
@@ -135,23 +138,20 @@ defineExpose({
   <div class="fabric-editor" data-testid="fabric-composition-editor">
     <div class="fabric-editor__header">
       <div class="fabric-editor__title-group">
-        <span class="fabric-editor__title">分部位洗唛成分编辑器（GB/T 29862）</span>
-        <el-tag
-          size="small"
-          :type="allPartsValid ? 'success' : 'danger'"
-          effect="light"
+        <span class="fabric-editor__title">分部位纤维成分（强制合计 100.0% · GB/T 29862）</span>
+        <StatusBadge
+          :status="allPartsValid ? 'success' : 'danger'"
+          :label="allPartsValid ? '全部部位精确等于 100.0%' : '存在未满 100.0% 或非学名项'"
           data-testid="fabric-overall-status"
-        >
-          {{ allPartsValid ? '全部部位精确等于 100.0%' : '存在未满 100.0% 或非学名项' }}
-        </el-tag>
+        />
       </div>
 
       <div v-if="!readonly" class="fabric-editor__quick-adds">
         <el-button size="small" plain :icon="Plus" data-testid="add-part-btn" @click="addPart()">
           新增部位
         </el-button>
-        <el-button size="small" text type="primary" @click="addPart('里料')">+ 里料</el-button>
-        <el-button size="small" text type="primary" @click="addPart('填充物')">+ 填充物</el-button>
+        <el-button size="small" text @click="addPart('里料')">+ 里料</el-button>
+        <el-button size="small" text @click="addPart('填充物')">+ 填充物</el-button>
       </div>
     </div>
 
@@ -176,20 +176,19 @@ defineExpose({
             :disabled="readonly"
             size="small"
             placeholder="部位名称（如：面料/里料/填充物）"
-            style="width: 150px"
+            style="width: 152px"
             :data-testid="`part-name-input-${pIdx}`"
             @update:model-value="(val: string) => updatePartName(pIdx, val)"
           />
 
           <span
-            class="sum-pill"
+            class="sum-pill aj-num"
             :class="partEvaluations[pIdx]?.isExact100 ? 'is-ok' : 'is-err'"
             :data-testid="`part-sum-badge-${pIdx}`"
           >
+            <span class="sum-pill__dot" aria-hidden="true" />
             合计 {{ partEvaluations[pIdx]?.formattedSum ?? '0.0' }}%
-            <template v-if="partEvaluations[pIdx]?.isExact100">
-              · 达标
-            </template>
+            <template v-if="partEvaluations[pIdx]?.isExact100"> · 达标 </template>
             <template v-else-if="(partEvaluations[pIdx]?.diffTenths ?? 0) > 0">
               · 尚缺 {{ partEvaluations[pIdx]?.formattedDiff }}%（须精确等于 100.0%）
             </template>
@@ -202,7 +201,6 @@ defineExpose({
         <div v-if="!readonly" class="part-card__actions">
           <el-button
             size="small"
-            type="primary"
             text
             :icon="Plus"
             :data-testid="`add-fiber-btn-${pIdx}`"
@@ -225,11 +223,7 @@ defineExpose({
       </div>
 
       <div class="fiber-rows">
-        <div
-          v-for="(fiber, fIdx) in part.fibers"
-          :key="`${pIdx}-${fIdx}`"
-          class="fiber-row-wrap"
-        >
+        <div v-for="(fiber, fIdx) in part.fibers" :key="`${pIdx}-${fIdx}`" class="fiber-row-wrap">
           <div class="fiber-row">
             <el-select
               :model-value="fiber.name"
@@ -257,7 +251,7 @@ defineExpose({
                 step="0.1"
                 min="0"
                 max="100"
-                class="pct-input"
+                class="pct-input aj-num"
                 :disabled="readonly"
                 :value="fiber.pct"
                 :data-testid="`fiber-pct-${pIdx}-${fIdx}`"
@@ -332,14 +326,14 @@ defineExpose({
 .fabric-editor__title-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .fabric-editor__title {
-  font-size: 13px;
-  font-weight: 700;
-  color: #0f172a;
+  font-size: var(--aj-fs-body, 14px);
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .fabric-editor__quick-adds {
@@ -349,33 +343,34 @@ defineExpose({
 }
 
 .fabric-editor__empty {
-  padding: 16px;
+  padding: 18px;
   text-align: center;
-  font-size: 12px;
-  color: #64748b;
-  background-color: #f8fafc;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
+  font-size: var(--aj-fs-label, 13px);
+  color: var(--aj-ink-3, #78736b);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px dashed var(--aj-line-strong, #d6d2cb);
+  border-radius: var(--aj-r-md, 10px);
 }
 
 .part-card {
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background-color: #ffffff;
-  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface, #ffffff);
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  transition: border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1));
 }
 
 .part-card.is-valid {
-  border-color: #bbf7d0;
-  background-color: #f0fdf4;
+  border-color: rgba(0, 166, 126, 0.32);
+  background-color: var(--aj-surface, #ffffff);
 }
 
 .part-card.is-invalid {
-  border-color: #fecaca;
-  background-color: #fef2f2;
+  border-color: rgba(229, 72, 77, 0.36);
+  background-color: rgba(253, 236, 236, 0.35);
 }
 
 .part-card__head {
@@ -394,20 +389,39 @@ defineExpose({
 }
 
 .sum-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--aj-r-full, 9999px);
   font-size: 12px;
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: 999px;
+  font-weight: 600;
+}
+
+.sum-pill__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .sum-pill.is-ok {
-  color: #15803d;
-  background-color: #dcfce7;
+  color: var(--aj-emerald-ink, #00785b);
+  background-color: var(--aj-emerald-tint, #e0f5ef);
+}
+
+.sum-pill.is-ok .sum-pill__dot {
+  background-color: var(--aj-emerald, #00a67e);
 }
 
 .sum-pill.is-err {
-  color: #b91c1c;
-  background-color: #fee2e2;
+  color: var(--aj-risk-high-ink, #b42318);
+  background-color: var(--aj-risk-high-tint, #fdecec);
+}
+
+.sum-pill.is-err .sum-pill__dot {
+  background-color: var(--aj-risk-high, #e5484d);
 }
 
 .part-card__actions {
@@ -425,7 +439,7 @@ defineExpose({
 .fiber-row-wrap {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .fiber-row {
@@ -445,26 +459,27 @@ defineExpose({
 }
 
 .pct-input {
-  width: 84px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  font-size: 12px;
+  width: 86px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--aj-line-strong, #d6d2cb);
+  border-radius: var(--aj-r-sm, 6px);
+  font-size: 13px;
+  font-weight: 500;
   text-align: right;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  background-color: #ffffff;
-  color: #0f172a;
+  background-color: var(--aj-surface, #ffffff);
+  color: var(--aj-ink, #1f1f1f);
+  transition: border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1));
 }
 
 .pct-input:focus {
   outline: none;
-  border-color: #2563eb;
+  border-color: var(--aj-focus, #2d5bff);
 }
 
 .pct-unit {
   font-size: 12px;
-  color: #475569;
+  color: var(--aj-ink-2, #5f5a53);
   font-weight: 600;
 }
 
@@ -472,11 +487,11 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background-color: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
+  padding: 6px 10px;
+  border-radius: var(--aj-r-sm, 6px);
+  background-color: var(--aj-sun-tint, #fff6db);
+  border: 1px solid rgba(255, 184, 0, 0.35);
+  color: var(--aj-sun-ink, #8a6100);
   font-size: 12px;
   flex-wrap: wrap;
 }

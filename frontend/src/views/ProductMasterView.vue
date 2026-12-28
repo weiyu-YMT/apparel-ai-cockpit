@@ -1,13 +1,6 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, onMounted, reactive, ref } from 'vue'
-import {
-  Delete,
-  Edit,
-  Plus,
-  Refresh,
-  Search,
-  Upload,
-} from '@element-plus/icons-vue'
+import { Delete, Edit, Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { ApiBizError } from '@/api/http'
 import {
@@ -27,6 +20,9 @@ import {
   type SpuSaveValidateRequest,
   type SpuSummaryItem,
 } from '@/api/products'
+import AjGarmentCell from '@/components/AjGarmentCell.vue'
+import AjPageHeader from '@/components/AjPageHeader.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import ComplianceOcrPanel from '@/components/ComplianceOcrPanel.vue'
 import ErpSyncDrawer from '@/components/ErpSyncDrawer.vue'
 import ExcelImportDrawer, {
@@ -34,6 +30,7 @@ import ExcelImportDrawer, {
 } from '@/components/ExcelImportDrawer.vue'
 import FabricCompositionEditor from '@/components/FabricCompositionEditor.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import {
@@ -94,7 +91,11 @@ const canCollaborateCsQa = computed<boolean>(() =>
 
 function goToCsQaCollaboration(spuCode?: string): void {
   const globalProps = currentInstance?.appContext.config.globalProperties as
-    | { $router?: { push: (loc: { path: string; query?: Record<string, string> }) => Promise<unknown> } }
+    | {
+        $router?: {
+          push: (loc: { path: string; query?: Record<string, string> }) => Promise<unknown>
+        }
+      }
     | undefined
   const query: Record<string, string> = { mode: 'qa' }
   if (spuCode && spuCode.trim()) {
@@ -115,6 +116,7 @@ const loadingList = ref<boolean>(false)
 const listError = ref<string>('')
 const spuRows = ref<SpuSummaryItem[]>([])
 const total = ref<number>(0)
+const selectedRowCode = ref<string>('')
 
 const filters = reactive({
   keyword: '',
@@ -134,20 +136,111 @@ const hasActiveFilters = computed<boolean>(() =>
   ),
 )
 
-// 主表格列定义（unit_cost_price 会被 SmartBizTable 按 RULE-036 自动物理裁剪）
+const activeCount = computed<number>(
+  () => spuRows.value.filter((r) => r.master_status === 'VALIDATED_ACTIVE').length,
+)
+const draftCount = computed<number>(
+  () => spuRows.value.filter((r) => r.master_status === 'DRAFT').length,
+)
+const pausedCount = computed<number>(
+  () => spuRows.value.filter((r) => r.promotion_paused).length,
+)
+const pendingCompCount = computed<number>(
+  () => spuRows.value.filter((r) => r.comp_check_status !== 'PASS').length,
+)
+
+const headerSubtitle = computed<string>(() => {
+  if (total.value === 0) {
+    return '统一管控标准货号、四级售价台账、GB/T 29862 洗唛 100.0% 成分核验与 ERP 双通道同步'
+  }
+  return `${total.value} 款主数据台账，本页 ${pendingCompCount.value} 款待完成洗唛 OCR 核对，${pausedCount.value} 款因 ERP 异常已暂停推广 (CHK-055)`
+})
+
+const statusSegmentValue = computed<string>(() => {
+  if (filters.promotion_paused === 'true') {
+    return 'PAUSED'
+  }
+  return filters.master_status || 'ALL'
+})
+
+const statusSegmentOptions = computed<AjSegmentedOption[]>(() => [
+  { value: 'ALL', label: '全部', count: total.value || spuRows.value.length },
+  { value: 'VALIDATED_ACTIVE', label: '已生效', count: activeCount.value },
+  { value: 'DRAFT', label: '待校验', count: draftCount.value },
+  { value: 'PAUSED', label: '暂停推广', count: pausedCount.value },
+])
+
+function handleStatusSegmentChange(val: string | number): void {
+  const next = String(val)
+  if (next === 'PAUSED') {
+    filters.master_status = ''
+    filters.promotion_paused = 'true'
+  } else if (next === 'ALL') {
+    filters.master_status = ''
+    filters.promotion_paused = ''
+  } else {
+    filters.master_status = next
+    filters.promotion_paused = ''
+  }
+  handleSearch()
+}
+
+const selectedSummary = computed<SpuSummaryItem | null>(() => {
+  if (spuRows.value.length === 0) {
+    return null
+  }
+  return (
+    spuRows.value.find((item) => item.spu_code === selectedRowCode.value) ??
+    spuRows.value[0] ??
+    null
+  )
+})
+
+function handleTableRowClick(row: Record<string, unknown>): void {
+  const code = typeof row.spu_code === 'string' ? row.spu_code : ''
+  if (code) {
+    selectedRowCode.value = code
+  }
+}
+
+// 模板列（严格遵守 RULE-036：非成本岗模板不包含成本列）
+const importTemplateColumns = computed<string[]>(() => {
+  const base = [
+    'spu_code(货号)',
+    'spu_name(款名)',
+    'category_path(类目)',
+    'skc_color_code(SKC编码)',
+    'color_name(颜色)',
+    'size_code(尺码)',
+    'sku_code(SKU编码)',
+    'tag_orig_price(吊牌原价)',
+    'daily_sell_price(日常售卖价)',
+  ]
+  if (!isCsOnly.value) {
+    base.push('promo_floor_price(大促底价)')
+  }
+  if (!authStore.maskCostPrice) {
+    base.push('unit_cost_price(采购成本价)')
+  }
+  return base
+})
+
+// 主表格列定义（<=8列；unit_cost_price 会被 SmartBizTable 按 RULE-036 自动物理裁剪）
 const tableColumns = computed<SmartBizTableColumn[]>(() => [
-  { prop: 'spu_code', label: '标准货号 (SPU)', width: 155, fixed: 'left' },
-  { prop: 'spu_name', label: '内部款名', minWidth: 140 },
-  { prop: 'standard_title', label: '标准商品标题', minWidth: 200 },
-  { prop: 'category_path', label: '品类路径', width: 140 },
-  { prop: 'exec_standard', label: '执行标准', width: 145 },
-  { prop: 'safety_category', label: '安全类别', width: 88, align: 'center' },
-  { prop: 'comp_check_status', label: '洗唛合规', width: 98, align: 'center', slotName: 'compCheck' },
-  { prop: 'sku_count', label: 'SKU 数', width: 82, align: 'right' },
-  { prop: 'unit_cost_price', label: '采购成本价 (元)', width: 130, align: 'right', sensitiveCost: true },
-  { prop: 'erp_sync_status', label: 'ERP 状态', width: 118, align: 'center', slotName: 'erpStatus' },
-  { prop: 'promotion_paused', label: '推广准入', width: 136, align: 'center', slotName: 'promoPaused' },
-  { prop: 'master_status', label: '主数据状态', width: 118, align: 'center', slotName: 'masterStatus' },
+  { prop: 'spu_code', label: '商品', minWidth: 215, fixed: 'left', slotName: 'spuGarment' },
+  { prop: 'exec_standard', label: '执行标准', width: 165, slotName: 'execStandard' },
+  { prop: 'comp_check_status', label: '洗唛核验', width: 126, align: 'center', slotName: 'compCheck' },
+  { prop: 'sku_count', label: 'SKU 数', width: 78, align: 'right' },
+  {
+    prop: 'unit_cost_price',
+    label: '采购成本价 (元)',
+    width: 126,
+    align: 'right',
+    sensitiveCost: true,
+    slotName: 'costPrice',
+  },
+  { prop: 'erp_sync_status', label: 'ERP 状态', width: 138, align: 'center', slotName: 'erpStatus' },
+  { prop: 'master_status', label: '主档状态', width: 112, align: 'center', slotName: 'masterStatus' },
 ])
 
 // 编辑抽屉状态
@@ -196,7 +289,11 @@ function createEmptyForm(): EditableSpuForm {
         fibers: [{ name: '绵羊毛', pct: 100 }],
       },
     ],
-    size_table_text: JSON.stringify({ S: { bust: 96, length: 106 }, M: { bust: 100, length: 108 } }, null, 2),
+    size_table_text: JSON.stringify(
+      { S: { bust: 96, length: 106 }, M: { bust: 100, length: 108 } },
+      null,
+      2,
+    ),
     primary_supplier_id: null,
     default_ship_window: '48H',
     master_status: 'DRAFT',
@@ -300,6 +397,9 @@ async function fetchSpuList(): Promise<void> {
     })
     spuRows.value = res.records
     total.value = res.total
+    if (res.records.length > 0 && !res.records.some((r) => r.spu_code === selectedRowCode.value)) {
+      selectedRowCode.value = res.records[0]?.spu_code ?? ''
+    }
   } catch (err: unknown) {
     listError.value = err instanceof Error ? err.message : '加载商品主数据列表失败'
   } finally {
@@ -329,7 +429,11 @@ function openCreateDrawer(): void {
   editDrawerVisible.value = true
 }
 
-async function openEditDrawer(row: SpuSummaryItem, initialTab: 'basic' | 'compliance' = 'basic'): Promise<void> {
+async function openEditDrawer(
+  row: SpuSummaryItem,
+  initialTab: 'basic' | 'compliance' = 'basic',
+): Promise<void> {
+  selectedRowCode.value = row.spu_code
   editActiveTab.value = initialTab
   editFormError.value = ''
   editDrawerVisible.value = true
@@ -462,7 +566,7 @@ function handleComplianceValidated(result: ComplianceValidateResponse): void {
   editForm.master_status = result.master_status
   ElMessage.success(
     result.degraded_to_manual
-      ? 'AI OCR 已降级为人工核对清单，请逐项勾选确认'
+      ? 'AI 预检 OCR 已降级为人工核对清单，请逐项勾选确认'
       : `合规校验完成：主数据状态 ${result.master_status}`,
   )
   void fetchSpuList()
@@ -508,7 +612,7 @@ function handleErpSynced(result: ErpSyncAndCheckResponse): void {
   void fetchSpuList()
 }
 
-function erpStatusTagType(status: string): 'success' | 'warning' | 'danger' | 'info' {
+function erpBadgeStatus(status: string): BadgeStatus {
   switch (status) {
     case 'SYNCED':
       return 'success'
@@ -517,7 +621,7 @@ function erpStatusTagType(status: string): 'success' | 'warning' | 'danger' | 'i
     case 'DIFF_ABNORMAL':
       return 'danger'
     default:
-      return 'info'
+      return 'muted'
   }
 }
 
@@ -532,6 +636,46 @@ function erpStatusLabel(status: string): string {
     default:
       return '未同步'
   }
+}
+
+function compBadgeStatus(status: string): BadgeStatus {
+  if (status === 'PASS') {
+    return 'success'
+  }
+  if (status === 'FAIL') {
+    return 'danger'
+  }
+  return 'violet'
+}
+
+function compStatusLabel(status: string): string {
+  if (status === 'PASS') {
+    return '100.0% 合规'
+  }
+  if (status === 'FAIL') {
+    return '成分超差 42210'
+  }
+  return '待确认 AI 预检'
+}
+
+function masterBadgeStatus(status: string): BadgeStatus {
+  if (status === 'VALIDATED_ACTIVE') {
+    return 'success'
+  }
+  if (status === 'DRAFT') {
+    return 'warning'
+  }
+  return 'muted'
+}
+
+function masterStatusLabel(status: string): string {
+  if (status === 'VALIDATED_ACTIVE') {
+    return '已生效'
+  }
+  if (status === 'DRAFT') {
+    return '待校验'
+  }
+  return status || '已归档'
 }
 
 onMounted(() => {
@@ -551,38 +695,22 @@ defineExpose({
 </script>
 
 <template>
-  <section class="product-master-page" data-testid="product-master-view">
-    <div class="pm-hero">
-      <div>
-        <div class="pm-hero__title-row">
-          <h1 class="pm-hero__title">商品主数据与标准规范中心</h1>
-          <el-tag size="small" type="primary" effect="plain">PAGE-004 · SSOT 源头</el-tag>
-          <el-tag
-            v-if="authStore.maskCostPrice"
-            size="small"
-            type="warning"
-            effect="light"
-            data-testid="pm-cost-masked-tag"
-          >
-            RULE-036：成本字段已物理脱敏
-          </el-tag>
-        </div>
-        <p class="pm-hero__subtitle">
-          统一管控标准货号/SKU、四级价格台账、GB 18401 执行标准、GB/T 29862 洗唛 100.0% 成分校验与 ERP 双通道同步
-        </p>
-      </div>
+  <section class="aj-page product-master-page" data-testid="product-master-view">
+    <AjPageHeader
+      title="商品主数据与标准规范中心"
+      page-id="PAGE-004"
+      :subtitle="headerSubtitle"
+    >
+      <template #meta>
+        <StatusBadge
+          v-if="authStore.maskCostPrice"
+          status="warning"
+          label="RULE-036：成本字段已物理脱敏"
+          data-testid="pm-cost-masked-tag"
+        />
+      </template>
 
-      <div class="pm-hero__actions">
-        <el-button
-          v-perm="'product:spu:write'"
-          type="primary"
-          size="small"
-          :icon="Plus"
-          data-testid="create-spu-btn"
-          @click="openCreateDrawer"
-        >
-          新建标准商品
-        </el-button>
+      <template #actions>
         <el-button
           v-perm="'product:spu:write'"
           size="small"
@@ -591,18 +719,17 @@ defineExpose({
           data-testid="open-excel-import-btn"
           @click="importDrawerVisible = true"
         >
-          批量导入主数据 (.xlsx)
+          批量导入 (.xlsx)
         </el-button>
         <el-button
           v-perm="'product:erp:sync'"
           size="small"
-          type="warning"
           plain
           :icon="Refresh"
           data-testid="open-erp-patrol-btn"
           @click="openErpDrawerForRow(undefined, 'patrol')"
         >
-          批量比对 ERP 进度
+          ERP 双通道同步
         </el-button>
         <el-button
           v-if="canCollaborateCsQa"
@@ -611,67 +738,20 @@ defineExpose({
           data-testid="goto-cs-qa-btn"
           @click="goToCsQaCollaboration()"
         >
-          客服专业问答协同 (REQ-014)
+          客服专业问答协同
         </el-button>
-      </div>
-    </div>
-
-    <!-- 筛选栏 -->
-    <el-card shadow="never" class="pm-filter-card">
-      <div class="pm-filters">
-        <el-input
-          v-model="filters.keyword"
-          clearable
+        <el-button
+          v-perm="'product:spu:write'"
+          type="primary"
           size="small"
-          placeholder="搜索货号 (SPU) / 内部款名 / 标准标题"
-          :prefix-icon="Search"
-          style="width: 260px"
-          data-testid="pm-keyword-input"
-          @keyup.enter="handleSearch"
-        />
-
-        <el-select
-          v-model="filters.master_status"
-          clearable
-          size="small"
-          placeholder="主数据状态"
-          style="width: 145px"
+          :icon="Plus"
+          data-testid="create-spu-btn"
+          @click="openCreateDrawer"
         >
-          <el-option label="草稿待校验 (DRAFT)" value="DRAFT" />
-          <el-option label="已生效 (VALIDATED_ACTIVE)" value="VALIDATED_ACTIVE" />
-          <el-option label="已归档 (ARCHIVED)" value="ARCHIVED" />
-        </el-select>
-
-        <el-select
-          v-model="filters.erp_sync_status"
-          clearable
-          size="small"
-          placeholder="ERP 同步状态"
-          style="width: 145px"
-        >
-          <el-option label="未同步 (UNSYNCED)" value="UNSYNCED" />
-          <el-option label="待回执确认 (PENDING_CONFIRM)" value="PENDING_CONFIRM" />
-          <el-option label="已同步 (SYNCED)" value="SYNCED" />
-          <el-option label="差异异常 (DIFF_ABNORMAL)" value="DIFF_ABNORMAL" />
-        </el-select>
-
-        <el-select
-          v-model="filters.promotion_paused"
-          clearable
-          size="small"
-          placeholder="推广准入状态"
-          style="width: 145px"
-        >
-          <el-option label="正常推广" value="false" />
-          <el-option label="异常暂停推广 (CHK-055)" value="true" />
-        </el-select>
-
-        <el-button size="small" type="primary" @click="handleSearch">查询</el-button>
-        <el-button v-if="hasActiveFilters" size="small" plain @click="handleResetFilters">
-          一键清空筛选
+          新建商品 SPU
         </el-button>
-      </div>
-    </el-card>
+      </template>
+    </AjPageHeader>
 
     <el-alert
       v-if="listError"
@@ -681,102 +761,249 @@ defineExpose({
       :title="listError"
     />
 
-    <!-- 主数据列表（复用 SmartBizTable 执行 RULE-036 列级裁剪） -->
-    <el-card shadow="never" class="pm-table-card">
-      <SmartBizTable
-        :columns="tableColumns"
-        :data="spuRows as unknown as Record<string, unknown>[]"
-        row-key="spu_code"
-        :loading="loadingList"
-        :show-mask-notice="true"
-        :has-active-filters="hasActiveFilters"
-        empty-text="暂无商品主数据，请点击右上角【新建标准商品】或【批量导入主数据】"
-        @reset-filters="handleResetFilters"
-      >
-        <template #compCheck="{ value }">
-          <el-tag
-            size="small"
-            :type="value === 'PASS' ? 'success' : value === 'FAIL' ? 'danger' : 'info'"
-          >
-            {{ value === 'PASS' ? '已通过' : value === 'FAIL' ? '不合规' : '待校验' }}
-          </el-tag>
-        </template>
+    <!-- 非 KPI 工作台双栏布局：左侧主数据表 + 右侧选定款洗唛/OCR 速览 -->
+    <div class="aj-grid-main-aside">
+      <div class="aj-panel pm-main-panel">
+        <div class="pm-toolbar">
+          <AjSegmented
+            :model-value="statusSegmentValue"
+            :options="statusSegmentOptions"
+            aria-label="商品主数据状态筛选"
+            @update:model-value="handleStatusSegmentChange"
+          />
 
-        <template #erpStatus="{ value }">
-          <el-tag size="small" :type="erpStatusTagType(String(value ?? ''))">
-            {{ erpStatusLabel(String(value ?? '')) }}
-          </el-tag>
-        </template>
+          <div class="pm-filters">
+            <el-input
+              v-model="filters.keyword"
+              clearable
+              size="small"
+              placeholder="搜索货号 (SPU) / 款名 / 标题"
+              :prefix-icon="Search"
+              style="width: 225px"
+              data-testid="pm-keyword-input"
+              @keyup.enter="handleSearch"
+            />
+            <el-select
+              v-model="filters.erp_sync_status"
+              clearable
+              size="small"
+              placeholder="ERP 状态"
+              style="width: 124px"
+              @change="handleSearch"
+            >
+              <el-option label="未同步" value="UNSYNCED" />
+              <el-option label="待回执确认" value="PENDING_CONFIRM" />
+              <el-option label="已同步" value="SYNCED" />
+              <el-option label="差异异常" value="DIFF_ABNORMAL" />
+            </el-select>
+            <el-button size="small" type="primary" @click="handleSearch">查询</el-button>
+            <el-button v-if="hasActiveFilters" size="small" plain @click="handleResetFilters">
+              清空
+            </el-button>
+          </div>
+        </div>
 
-        <template #promoPaused="{ value }">
-          <el-tag
-            v-if="value === true"
-            size="small"
-            type="danger"
-            effect="dark"
-            data-testid="promotion-paused-tag"
-          >
-            已暂停推广 · CHK-055
-          </el-tag>
-          <el-tag v-else size="small" type="success" effect="plain">可正常推广</el-tag>
-        </template>
+        <SmartBizTable
+          :columns="tableColumns"
+          :data="spuRows as unknown as Record<string, unknown>[]"
+          row-key="spu_code"
+          :loading="loadingList"
+          :show-mask-notice="true"
+          :has-active-filters="hasActiveFilters"
+          empty-text="暂无商品主数据，请点击右上角【新建商品 SPU】或【批量导入 (.xlsx)】"
+          @reset-filters="handleResetFilters"
+          @row-click="handleTableRowClick"
+        >
+          <template #spuGarment="{ row }">
+            <AjGarmentCell
+              :title="String(row.spu_name || row.standard_title || row.spu_code)"
+              :code="String(row.spu_code)"
+              :subtitle="String(row.category_path || '')"
+            />
+          </template>
 
-        <template #masterStatus="{ value }">
-          <el-tag
-            size="small"
-            :type="value === 'VALIDATED_ACTIVE' ? 'success' : value === 'DRAFT' ? 'warning' : 'info'"
-          >
-            {{ value === 'VALIDATED_ACTIVE' ? '已生效' : value === 'DRAFT' ? '待校验' : String(value) }}
-          </el-tag>
-        </template>
+          <template #execStandard="{ row }">
+            <div class="pm-std-cell">
+              <span class="pm-std-code aj-num">{{ row.exec_standard || '-' }}</span>
+              <span class="pm-std-sub">GB 18401 {{ row.safety_category }}类</span>
+            </div>
+          </template>
 
-        <template #actions>
-          <el-table-column label="操作" width="210" fixed="right">
-            <template #default="{ row }">
-              <div class="row-actions">
-                <el-button
-                  size="small"
-                  type="primary"
-                  text
-                  :icon="Edit"
-                  :data-testid="`edit-spu-${row.spu_code}`"
-                  @click="openEditDrawer(row as SpuSummaryItem, 'basic')"
-                >
-                  {{ canWriteSpu ? '编辑/校验' : '查看详情' }}
-                </el-button>
-                <el-button
-                  v-perm="'product:erp:sync'"
-                  size="small"
-                  type="warning"
-                  text
-                  :data-testid="`erp-sync-${row.spu_code}`"
-                  @click="openErpDrawerForRow(row as SpuSummaryItem, 'single')"
-                >
-                  ERP 同步
-                </el-button>
-              </div>
-            </template>
-          </el-table-column>
-        </template>
-      </SmartBizTable>
+          <template #compCheck="{ value }">
+            <StatusBadge
+              :status="compBadgeStatus(String(value ?? ''))"
+              :label="compStatusLabel(String(value ?? ''))"
+            />
+          </template>
 
-      <div v-if="total > 0" class="pm-pagination">
-        <el-pagination
-          v-model:current-page="filters.page"
-          v-model:page-size="filters.page_size"
-          :page-sizes="[20, 50, 100]"
-          :total="total"
-          layout="total, sizes, prev, pager, next"
-          @current-change="fetchSpuList"
-          @size-change="handleSearch"
-        />
+          <template #costPrice="{ value }">
+            <span class="aj-num pm-cost-val">
+              {{ value !== null && value !== undefined && value !== '' ? `¥ ${value}` : '—' }}
+            </span>
+          </template>
+
+          <template #erpStatus="{ row }">
+            <div class="pm-erp-cell">
+              <StatusBadge
+                v-if="row.promotion_paused === true"
+                status="danger"
+                pulse
+                label="已暂停推广 · CHK-055"
+                data-testid="promotion-paused-tag"
+              />
+              <StatusBadge
+                v-else
+                :status="erpBadgeStatus(String(row.erp_sync_status ?? ''))"
+                :label="erpStatusLabel(String(row.erp_sync_status ?? ''))"
+              />
+            </div>
+          </template>
+
+          <template #masterStatus="{ value }">
+            <StatusBadge
+              :status="masterBadgeStatus(String(value ?? ''))"
+              :label="masterStatusLabel(String(value ?? ''))"
+            />
+          </template>
+
+          <template #actions>
+            <el-table-column label="操作" width="164" fixed="right">
+              <template #default="{ row }">
+                <div class="row-actions">
+                  <el-button
+                    size="small"
+                    text
+                    :icon="Edit"
+                    :data-testid="`edit-spu-${row.spu_code}`"
+                    @click.stop="openEditDrawer(row as SpuSummaryItem, 'basic')"
+                  >
+                    {{ canWriteSpu ? '编辑/校验' : '详情' }}
+                  </el-button>
+                  <el-button
+                    v-perm="'product:erp:sync'"
+                    size="small"
+                    text
+                    :data-testid="`erp-sync-${row.spu_code}`"
+                    @click.stop="openErpDrawerForRow(row as SpuSummaryItem, 'single')"
+                  >
+                    ERP
+                  </el-button>
+                </div>
+              </template>
+            </el-table-column>
+          </template>
+        </SmartBizTable>
+
+        <div v-if="total > 0" class="pm-pagination">
+          <el-pagination
+            v-model:current-page="filters.page"
+            v-model:page-size="filters.page_size"
+            :page-sizes="[20, 50, 100]"
+            :total="total"
+            layout="total, sizes, prev, pager, next"
+            @current-change="fetchSpuList"
+            @size-change="handleSearch"
+          />
+        </div>
       </div>
-    </el-card>
+
+      <!-- 右侧规范与洗唛 OCR 快捷检查面板（严格零成本字段泄漏） -->
+      <aside class="aj-panel pm-aside-panel" data-testid="pm-compliance-inspector">
+        <template v-if="selectedSummary">
+          <div class="pm-aside__head">
+            <h2 class="aj-section-title aj-num">
+              {{ selectedSummary.spu_code }} 洗唛与吊牌 OCR 核验
+            </h2>
+            <span class="aj-section-sub">{{ selectedSummary.spu_name }}</span>
+          </div>
+
+          <div class="pm-aside__section">
+            <div class="pm-aside__section-head">
+              <span class="pm-aside__label">执行标准与洗唛合规</span>
+              <StatusBadge
+                :status="compBadgeStatus(selectedSummary.comp_check_status)"
+                :label="compStatusLabel(selectedSummary.comp_check_status)"
+              />
+            </div>
+            <div class="pm-aside__kv-list">
+              <div class="pm-aside__kv">
+                <span>执行标准</span>
+                <strong class="aj-num">{{ selectedSummary.exec_standard || '-' }}</strong>
+              </div>
+              <div class="pm-aside__kv">
+                <span>GB 18401 安全类别</span>
+                <strong>{{ selectedSummary.safety_category }}类</strong>
+              </div>
+              <div class="pm-aside__kv">
+                <span>品类路径</span>
+                <strong>{{ selectedSummary.category_path || '-' }}</strong>
+              </div>
+              <div class="pm-aside__kv">
+                <span>已建档 SKU 数</span>
+                <strong class="aj-num">{{ selectedSummary.sku_count }} 个</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="pm-aside__ocr-box">
+            <div class="pm-aside__ocr-head">
+              <span class="pm-aside__label">AI 预检 · 实拍吊牌 OCR 比对</span>
+              <StatusBadge status="violet" label="AI 预检" />
+            </div>
+            <p class="pm-aside__ocr-title">{{ selectedSummary.standard_title || selectedSummary.spu_name }}</p>
+            <div class="pm-aside__ocr-pills">
+              <StatusBadge
+                :status="selectedSummary.std_check_status === 'PASS' ? 'success' : 'warning'"
+                :label="
+                  selectedSummary.std_check_status === 'PASS'
+                    ? '标准号校验通过'
+                    : '待完成标准号核验'
+                "
+              />
+              <StatusBadge
+                :status="selectedSummary.promotion_paused ? 'danger' : 'success'"
+                :pulse="selectedSummary.promotion_paused"
+                :label="
+                  selectedSummary.promotion_paused
+                    ? 'ERP 未对齐暂停推广 · CHK-055'
+                    : '可正常推广上架'
+                "
+              />
+            </div>
+          </div>
+
+          <div class="pm-aside__actions">
+            <el-button
+              v-perm="'product:erp:sync'"
+              size="small"
+              plain
+              @click="openErpDrawerForRow(selectedSummary, 'single')"
+            >
+              同步至 ERP
+            </el-button>
+            <el-button
+              size="small"
+              type="primary"
+              @click="openEditDrawer(selectedSummary, 'compliance')"
+            >
+              打开洗唛与 OCR 校验
+            </el-button>
+          </div>
+        </template>
+        <div v-else class="pm-aside__empty">
+          选择左侧任意商品 SPU，可快速查看洗唛 100.0% 成分校验与实拍吊牌 OCR 比对摘要。
+        </div>
+      </aside>
+    </div>
 
     <!-- SPU + SKU 创建/编辑 + 洗唛 OCR 校验抽屉 -->
     <el-drawer
       v-model="editDrawerVisible"
-      :title="editForm.spu_id ? `编辑商品主数据 · ${editForm.spu_code}` : '新建标准商品主数据 (API-009)'"
+      :title="
+        editForm.spu_id
+          ? `编辑商品主数据 · ${editForm.spu_code}`
+          : '新建标准商品主数据 (API-009)'
+      "
       size="860px"
       data-testid="spu-edit-drawer"
     >
@@ -810,7 +1037,11 @@ defineExpose({
                       <el-input
                         v-model="editForm.spu_code"
                         size="small"
-                        :disabled="!canWriteSpu || editForm.spu_id !== null || editForm.master_status === 'VALIDATED_ACTIVE'"
+                        :disabled="
+                          !canWriteSpu ||
+                            editForm.spu_id !== null ||
+                            editForm.master_status === 'VALIDATED_ACTIVE'
+                        "
                         placeholder="如 SPU-2026AW-088"
                         data-testid="form-spu-code"
                         @input="markDirty"
@@ -844,7 +1075,9 @@ defineExpose({
                 </el-row>
 
                 <div class="form-field">
-                  <label class="form-label">标准商品标题（受控材质词与广告法防打假校验对象）</label>
+                  <label class="form-label">
+                    标准商品标题（受控材质词与广告法防打假校验对象）
+                  </label>
                   <el-input
                     v-model="editForm.standard_title"
                     size="small"
@@ -945,7 +1178,6 @@ defineExpose({
                     <el-button
                       v-if="canWriteSpu"
                       size="small"
-                      type="primary"
                       plain
                       :icon="Plus"
                       @click="addSkuRow"
@@ -965,10 +1197,7 @@ defineExpose({
                           <th>日常售卖价</th>
                           <th v-if="!isCsOnly" data-testid="sku-promo-floor-col">大促底价</th>
                           <th>福利/直播特批价</th>
-                          <th
-                            v-if="!authStore.maskCostPrice"
-                            data-testid="sku-cost-price-col"
-                          >
+                          <th v-if="!authStore.maskCostPrice" data-testid="sku-cost-price-col">
                             采购成本价
                           </th>
                           <th v-if="canWriteSpu" style="width: 50px">删</th>
@@ -1106,11 +1335,36 @@ defineExpose({
                   :version="editForm.version"
                   :readonly="!canWriteSpu && !canRunCompliance"
                   :can-run-compliance="canRunCompliance"
-                  @update:exec-standard="(val: string) => { editForm.exec_standard = val; markDirty() }"
-                  @update:safety-category="(val: SafetyCategory) => { editForm.safety_category = val; markDirty() }"
-                  @update:qc-report-url="(val: string) => { editForm.qc_report_url = val; markDirty() }"
-                  @update:customs-decl-url="(val: string) => { editForm.customs_decl_url = val; markDirty() }"
-                  @update:hangtag-img-url="(val: string) => { editForm.hangtag_img_url = val; markDirty() }"
+                  @update:exec-standard="
+                    (val: string) => {
+                      editForm.exec_standard = val
+                      markDirty()
+                    }
+                  "
+                  @update:safety-category="
+                    (val: SafetyCategory) => {
+                      editForm.safety_category = val
+                      markDirty()
+                    }
+                  "
+                  @update:qc-report-url="
+                    (val: string) => {
+                      editForm.qc_report_url = val
+                      markDirty()
+                    }
+                  "
+                  @update:customs-decl-url="
+                    (val: string) => {
+                      editForm.customs_decl_url = val
+                      markDirty()
+                    }
+                  "
+                  @update:hangtag-img-url="
+                    (val: string) => {
+                      editForm.hangtag_img_url = val
+                      markDirty()
+                    }
+                  "
                   @apply-title-suggestion="handleApplySuggestedTitle"
                   @validated="handleComplianceValidated"
                 />
@@ -1121,17 +1375,33 @@ defineExpose({
             <el-tab-pane label="③ ERP 同步与暂停推广状态" name="erp">
               <div class="tab-pane-body">
                 <div class="erp-quick-card">
-                  <div>当前主数据状态：<strong>{{ editForm.master_status }}</strong></div>
-                  <div>ERP 同步状态：<strong>{{ erpStatusLabel(editForm.erp_sync_status) }}</strong></div>
-                  <div>ERP 商品编码：<code>{{ editForm.erp_spu_code || '尚未同步' }}</code></div>
-                  <div>
-                    推广准入标记：
-                    <el-tag
-                      size="small"
-                      :type="editForm.promotion_paused ? 'danger' : 'success'"
-                    >
-                      {{ editForm.promotion_paused ? '异常暂停推广/直播 (CHK-055)' : '正常可推广' }}
-                    </el-tag>
+                  <div class="erp-quick-row">
+                    <span>当前主数据状态</span>
+                    <StatusBadge
+                      :status="masterBadgeStatus(editForm.master_status)"
+                      :label="editForm.master_status"
+                    />
+                  </div>
+                  <div class="erp-quick-row">
+                    <span>ERP 同步状态</span>
+                    <StatusBadge
+                      :status="erpBadgeStatus(editForm.erp_sync_status)"
+                      :label="erpStatusLabel(editForm.erp_sync_status)"
+                    />
+                  </div>
+                  <div class="erp-quick-row">
+                    <span>ERP 商品编码</span>
+                    <code class="aj-mono">{{ editForm.erp_spu_code || '尚未同步' }}</code>
+                  </div>
+                  <div class="erp-quick-row">
+                    <span>推广准入标记</span>
+                    <StatusBadge
+                      :status="editForm.promotion_paused ? 'danger' : 'success'"
+                      :pulse="editForm.promotion_paused"
+                      :label="
+                        editForm.promotion_paused ? '异常暂停推广/直播 (CHK-055)' : '正常可推广'
+                      "
+                    />
                   </div>
                   <div v-if="canSyncErp" class="erp-quick-card__btn">
                     <el-button
@@ -1178,10 +1448,12 @@ defineExpose({
       </template>
     </el-drawer>
 
-    <!-- Excel 批量导入错误行精确定位抽屉 -->
+    <!-- Excel 批量导入错误行精确定位抽屉（内置标准模板下载） -->
     <ExcelImportDrawer
       v-model="importDrawerVisible"
       title="商品主数据 Excel 批量导入（API-009）"
+      :template-columns="importTemplateColumns"
+      template-filename="spu-master-import-template.csv"
       :upload-handler="handleExcelImportUpload"
     />
 
@@ -1201,72 +1473,176 @@ defineExpose({
 </template>
 
 <style scoped>
-.product-master-page {
+.pm-main-panel {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
-.pm-hero {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.pm-hero__title-row {
+.pm-toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
-.pm-hero__title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.pm-hero__subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: #64748b;
-}
-
-.pm-hero__actions {
+.pm-filters {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 
-.pm-filter-card,
-.pm-table-card {
-  border-radius: 10px;
-  border-color: #e2e8f0;
+.pm-std-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.pm-filters {
+.pm-std-code {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.pm-std-sub {
+  font-size: 12px;
+  color: var(--aj-ink-3, #78736b);
+}
+
+.pm-cost-val {
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.pm-erp-cell {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .row-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .pm-pagination {
-  margin-top: 14px;
+  margin-top: 6px;
   display: flex;
   justify-content: flex-end;
 }
 
+/* 右侧洗唛与 OCR 速览面板 */
+.pm-aside-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-self: start;
+}
+
+.pm-aside__head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--aj-line, #e6e3de);
+}
+
+.pm-aside__section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pm-aside__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pm-aside__label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.pm-aside__kv-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--aj-line, #e6e3de);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.pm-aside__kv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--aj-ink-2, #5f5a53);
+  background-color: var(--aj-surface, #ffffff);
+  border-bottom: 1px solid var(--aj-line, #e6e3de);
+}
+
+.pm-aside__kv:last-child {
+  border-bottom: none;
+}
+
+.pm-aside__kv strong {
+  color: var(--aj-ink, #1f1f1f);
+  font-weight: 500;
+}
+
+.pm-aside__ocr-box {
+  padding: 14px;
+  border-radius: 12px;
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pm-aside__ocr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pm-aside__ocr-title {
+  margin: 0;
+  font-size: 13px;
+  color: var(--aj-ink-2, #5f5a53);
+  line-height: 1.5;
+}
+
+.pm-aside__ocr-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pm-aside__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--aj-line, #e6e3de);
+}
+
+.pm-aside__empty {
+  padding: 28px 14px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--aj-ink-3, #78736b);
+}
+
+/* 抽屉表单 */
 .edit-drawer {
   display: flex;
   flex-direction: column;
@@ -1283,18 +1659,18 @@ defineExpose({
 .form-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .form-label {
   font-size: 12px;
-  font-weight: 600;
-  color: #475569;
+  font-weight: 500;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .form-label.is-required::before {
   content: '* ';
-  color: #dc2626;
+  color: var(--aj-risk-high, #e5484d);
 }
 
 .sku-section {
@@ -1311,14 +1687,14 @@ defineExpose({
 
 .sku-section__title {
   font-size: 13px;
-  font-weight: 700;
-  color: #0f172a;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .sku-table-wrap {
   overflow-x: auto;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  border-radius: 10px;
 }
 
 .sku-table {
@@ -1328,17 +1704,18 @@ defineExpose({
 }
 
 .sku-table th {
-  background-color: #f8fafc;
-  color: #334155;
-  padding: 8px 6px;
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  color: var(--aj-ink-2, #5f5a53);
+  padding: 9px 8px;
   text-align: left;
-  border-bottom: 1px solid #e2e8f0;
+  font-weight: 500;
+  border-bottom: 1px solid var(--aj-line, #e6e3de);
   white-space: nowrap;
 }
 
 .sku-table td {
-  padding: 6px;
-  border-bottom: 1px solid #f1f5f9;
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--aj-grid, #efede9);
   vertical-align: top;
 }
 
@@ -1351,18 +1728,25 @@ defineExpose({
 
 .erp-quick-card {
   padding: 16px;
-  border-radius: 8px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   font-size: 13px;
-  color: #334155;
+  color: var(--aj-ink-2, #5f5a53);
+}
+
+.erp-quick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .erp-quick-card__btn {
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 .drawer-footer {

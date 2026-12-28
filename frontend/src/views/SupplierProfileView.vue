@@ -14,7 +14,10 @@ import {
   type SupplierSaveAndPatrolResponse,
   type SupplierType,
 } from '@/api/suppliers'
+import AjPageHeader from '@/components/AjPageHeader.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import SupplierIncidentPanel, {
   type IncidentPrefillParams,
 } from '@/components/SupplierIncidentPanel.vue'
@@ -105,15 +108,58 @@ const hasActiveFilters = computed<boolean>(() =>
   Boolean(filters.keyword.trim() || filters.profile_status || filters.supplier_type),
 )
 
+const tabSegmentOptions = computed<AjSegmentedOption[]>(() => {
+  const opts: AjSegmentedOption[] = []
+  if (canReadProfile.value) {
+    opts.push({
+      value: 'profiles',
+      label: '供应商档案准入',
+      count: total.value || supplierRows.value.length || undefined,
+      testId: 'page006-tab-profiles',
+    })
+  }
+  if (canAccessIncidents.value) {
+    opts.push({
+      value: 'incidents',
+      label: '履约异常与五大重大事项双签',
+      testId: 'page006-tab-incidents',
+    })
+  }
+  return opts
+})
+
+const warningSupplierCount = computed<number>(
+  () =>
+    supplierRows.value.filter(
+      (s) => s.license_expired || (s.missing_fields && s.missing_fields.length > 0),
+    ).length,
+)
+
+const headerSubtitle = computed<string>(() => {
+  if (activeTab.value === 'incidents') {
+    return '7 类履约异常整改与 5 大重大事项串行双签（商品主管初审 → 总经理终审签批），终审前供应商主档保持原值锁定'
+  }
+  return `7 项必填准入资料核验（未达 ACTIVE 禁下单），本页 ${warningSupplierCount.value} 家存在资质缺项或营业执照到期预警`
+})
+
 // 主表列定义：settlement_terms_json 命中 RULE-036，SmartBizTable 在 maskCostPrice=true 时自动物理移除
 const tableColumns = computed<SmartBizTableColumn[]>(() => [
-  { prop: 'supplier_code', label: '供应商编码', width: 145, fixed: 'left' },
-  { prop: 'supplier_name', label: '供应商名称', minWidth: 170 },
-  { prop: 'supplier_type', label: '类型', width: 88, align: 'center', slotName: 'supplierType' },
-  { prop: 'completeness_rate', label: '7项完整率', width: 112, align: 'center', slotName: 'completeness' },
-  { prop: 'missing_fields', label: '缺失资质 / 到期预警', minWidth: 220, slotName: 'missingFields' },
+  { prop: 'supplier_code', label: '供应商', minWidth: 195, fixed: 'left', slotName: 'supplierInfo' },
+  {
+    prop: 'completeness_rate',
+    label: '7项资质完整度',
+    width: 132,
+    align: 'center',
+    slotName: 'completeness',
+  },
+  {
+    prop: 'missing_fields',
+    label: '缺失资质 / 到期预警',
+    minWidth: 215,
+    slotName: 'missingFields',
+  },
   { prop: 'main_category', label: '主营品类', width: 120 },
-  { prop: 'weekly_capacity_qty', label: '周产能 (件)', width: 105, align: 'right' },
+  { prop: 'weekly_capacity_qty', label: '周产能 (件)', width: 108, align: 'right' },
   { prop: 'standard_lead_days', label: '标准交期 (天)', width: 112, align: 'right' },
   {
     prop: 'settlement_terms_json',
@@ -122,8 +168,7 @@ const tableColumns = computed<SmartBizTableColumn[]>(() => [
     sensitiveCost: true,
     slotName: 'settlementTerms',
   },
-  { prop: 'qc_contact_info', label: '质检联系人', minWidth: 140 },
-  { prop: 'profile_status', label: '合作状态', width: 128, align: 'center', slotName: 'profileStatus' },
+  { prop: 'profile_status', label: '合作状态', width: 132, align: 'center', slotName: 'profileStatus' },
 ])
 
 // 周一巡检结果面板
@@ -187,7 +232,7 @@ function applyProfileToForm(profile: SupplierProfileItem): void {
   editForm.version = profile.version
   editForm.supplier_code = profile.supplier_code
   editForm.supplier_name = profile.supplier_name
-  editForm.supplier_type = (profile.supplier_type === 'EXISTING' ? 'EXISTING' : 'NEW')
+  editForm.supplier_type = profile.supplier_type === 'EXISTING' ? 'EXISTING' : 'NEW'
   editForm.credit_code = profile.credit_code ?? ''
   editForm.license_urls_text = (profile.license_url ?? []).join('\n')
   editForm.license_expire_date = profile.license_expire_date ?? ''
@@ -277,7 +322,8 @@ async function handleSaveSupplier(): Promise<void> {
         throw new Error('结算条款必须为 JSON 对象')
       }
     } catch {
-      editFormError.value = '结算方式与条款 JSON 格式不合法，例如：{"cycle":"月结30天","deposit_pct":30}'
+      editFormError.value =
+        '结算方式与条款 JSON 格式不合法，例如：{"cycle":"月结30天","deposit_pct":30}'
       return
     }
   }
@@ -385,15 +431,21 @@ async function handleRunWeeklyPatrol(): Promise<void> {
 
 function progressColor(rate: number): string {
   if (rate >= 100) {
-    return '#16a34a'
+    return '#00A67E'
   }
   if (rate >= 70) {
-    return '#d97706'
+    return '#FFB800'
   }
-  return '#dc2626'
+  return '#E5484D'
 }
 
-function profileStatusTagType(status: string): 'success' | 'warning' | 'danger' | 'info' {
+function ringDashOffset(rate: number): number {
+  const clamped = Math.max(0, Math.min(100, rate))
+  const circumference = 2 * Math.PI * 13
+  return circumference * (1 - clamped / 100)
+}
+
+function profileBadgeStatus(status: string): BadgeStatus {
   switch (status) {
     case 'ACTIVE':
       return 'success'
@@ -402,7 +454,7 @@ function profileStatusTagType(status: string): 'success' | 'warning' | 'danger' 
     case 'ELIMINATED':
       return 'danger'
     default:
-      return 'info'
+      return 'muted'
   }
 }
 
@@ -466,288 +518,289 @@ defineExpose({
 </script>
 
 <template>
-  <section class="supplier-page" data-testid="supplier-profile-view">
-    <div class="sp-hero">
-      <div>
-        <div class="sp-hero__title-row">
-          <h1 class="sp-hero__title">供应商档案管理、准入巡检与履约异常双签台账</h1>
-          <el-tag size="small" type="primary" effect="plain">PAGE-006 · RULE-015 / RULE-016</el-tag>
-          <el-tag
-            v-if="authStore.maskCostPrice"
+  <section class="aj-page supplier-page" data-testid="supplier-profile-view">
+    <AjPageHeader
+      title="供应商档案与重大事项双签台账"
+      page-id="PAGE-006"
+      :subtitle="headerSubtitle"
+    >
+      <template #meta>
+        <StatusBadge
+          v-if="authStore.maskCostPrice"
+          status="warning"
+          label="RULE-036：成本与结算条款已物理脱敏"
+          data-testid="supplier-cost-masked-tag"
+        />
+      </template>
+
+      <template #actions>
+        <template v-if="activeTab === 'profiles'">
+          <el-button
+            v-perm="'supplier:profile:write'"
+            plain
             size="small"
-            type="warning"
-            effect="light"
-            data-testid="supplier-cost-masked-tag"
+            :icon="Refresh"
+            :loading="runningPatrol"
+            data-testid="run-supplier-patrol-btn"
+            @click="handleRunWeeklyPatrol"
           >
-            RULE-036：成本与结算条款已物理脱敏
-          </el-tag>
+            周一资料完整性巡检 (CHK-NEW1)
+          </el-button>
+          <el-button
+            v-perm="'supplier:profile:write'"
+            type="primary"
+            size="small"
+            :icon="Plus"
+            data-testid="create-supplier-btn"
+            @click="openCreateDrawer"
+          >
+            新增供应商档案
+          </el-button>
+        </template>
+      </template>
+    </AjPageHeader>
+
+    <div class="sp-tab-bar" data-testid="page006-tabs">
+      <AjSegmented
+        :model-value="activeTab"
+        :options="tabSegmentOptions"
+        tone="dark"
+        aria-label="供应商档案与重大事项双签切换"
+        @update:model-value="(val) => (activeTab = val as 'profiles' | 'incidents')"
+      />
+    </div>
+
+    <!-- Tab 1: 供应商 7 项准入档案与巡检 -->
+    <div v-if="canReadProfile && activeTab === 'profiles'" class="tab-stack">
+      <!-- 周一巡检结果预警卡片 (CHK-NEW1) -->
+      <div
+        v-if="patrolResult"
+        class="aj-panel patrol-panel"
+        data-testid="supplier-patrol-result"
+      >
+        <div class="patrol-panel__head">
+          <div class="patrol-panel__title">
+            <el-icon class="patrol-panel__icon"><WarningFilled /></el-icon>
+            <span class="aj-num">
+              供应商准入巡检结果：核查 {{ patrolResult.checked_count }} 家 · 正常合作
+              {{ patrolResult.active_count }} 家 · 缺失/过期预警
+              {{ patrolResult.warning_items.length }} 家
+            </span>
+          </div>
+          <el-button size="small" text @click="patrolResult = null">收起</el-button>
         </div>
-        <p class="sp-hero__subtitle">
-          Tab 1 核验 7 项必填准入资料（未达 ACTIVE 禁下单）；Tab 2 统筹 7 类履约异常与 5 大重大事项（商品/采购主管初审 → 总经理终审串行双签）
-        </p>
+
+        <div v-if="patrolResult.warning_items.length > 0" class="patrol-warning-list">
+          <div
+            v-for="item in patrolResult.warning_items"
+            :key="item.supplier_code"
+            class="patrol-warning-item"
+            :data-testid="`patrol-warning-${item.supplier_code}`"
+          >
+            <div class="patrol-warning-item__top">
+              <span class="aj-num fw-bold">{{ item.supplier_code }}</span>
+              <span>{{ item.supplier_name }}</span>
+              <StatusBadge status="warning" :label="`完整率 ${item.completeness_rate}%`" />
+              <StatusBadge
+                status="danger"
+                pulse
+                :label="`CHK-NEW1 · ${item.alert_ticket_no}`"
+              />
+            </div>
+            <div class="patrol-warning-item__missing">
+              <span
+                v-for="miss in item.missing_fields"
+                :key="miss"
+                class="aj-pill aj-pill--danger"
+              >
+                <span class="aj-pill__dot" aria-hidden="true" />
+                {{ miss }}
+              </span>
+            </div>
+          </div>
+        </div>
+        <el-alert
+          v-else
+          type="success"
+          show-icon
+          :closable="false"
+          title="全部在合作供应商 7 项必填资料齐全且营业执照均在有效期内。"
+        />
       </div>
 
-      <div v-if="activeTab === 'profiles'" class="sp-hero__actions">
-        <el-button
-          v-perm="'supplier:profile:write'"
-          type="primary"
-          size="small"
-          :icon="Plus"
-          data-testid="create-supplier-btn"
-          @click="openCreateDrawer"
+      <el-alert v-if="listError" type="error" show-icon :closable="false" :title="listError" />
+
+      <!-- 供应商台账主表白卡（复用 SmartBizTable 自动按 RULE-036 物理移除 settlement_terms_json 列） -->
+      <div class="aj-panel sp-main-panel">
+        <div class="sp-filters">
+          <el-input
+            v-model="filters.keyword"
+            clearable
+            size="small"
+            placeholder="搜索供应商编码 / 名称 / 信用代码"
+            :prefix-icon="Search"
+            style="width: 260px"
+            @keyup.enter="handleSearch"
+          />
+
+          <el-select
+            v-model="filters.profile_status"
+            clearable
+            size="small"
+            placeholder="合作状态"
+            style="width: 170px"
+            @change="handleSearch"
+          >
+            <el-option label="在合作 (ACTIVE)" value="ACTIVE" />
+            <el-option label="资料缺失预警 (INCOMPLETE_WARNING)" value="INCOMPLETE_WARNING" />
+            <el-option label="草稿 (DRAFT)" value="DRAFT" />
+            <el-option label="暂停合作 (PAUSED)" value="PAUSED" />
+            <el-option label="已淘汰 (ELIMINATED)" value="ELIMINATED" />
+          </el-select>
+
+          <el-select
+            v-model="filters.supplier_type"
+            clearable
+            size="small"
+            placeholder="新/老供应商"
+            style="width: 135px"
+            @change="handleSearch"
+          >
+            <el-option label="新供应商 (NEW)" value="NEW" />
+            <el-option label="老供应商 (EXISTING)" value="EXISTING" />
+          </el-select>
+
+          <el-button size="small" type="primary" @click="handleSearch">查询</el-button>
+          <el-button v-if="hasActiveFilters" size="small" plain @click="handleResetFilters">
+            一键清空筛选
+          </el-button>
+        </div>
+
+        <SmartBizTable
+          :columns="tableColumns"
+          :data="supplierRows as unknown as Record<string, unknown>[]"
+          row-key="supplier_code"
+          :loading="loadingList"
+          :show-mask-notice="true"
+          :has-active-filters="hasActiveFilters"
+          empty-text="暂无供应商档案，请点击右上角【新增供应商档案】建档"
+          @reset-filters="handleResetFilters"
         >
-          新增供应商档案
-        </el-button>
-        <el-button
-          v-perm="'supplier:profile:write'"
-          type="warning"
-          plain
-          size="small"
-          :icon="Refresh"
-          :loading="runningPatrol"
-          data-testid="run-supplier-patrol-btn"
-          @click="handleRunWeeklyPatrol"
-        >
-          执行周一资料完整性巡检 (CHK-NEW1)
-        </el-button>
+          <template #supplierInfo="{ row }">
+            <div class="supplier-cell">
+              <div class="supplier-cell__name">{{ row.supplier_name }}</div>
+              <div class="supplier-cell__sub">
+                <span class="aj-num">{{ row.supplier_code }}</span>
+                <span class="supplier-type-dot">·</span>
+                <span>{{ row.supplier_type === 'NEW' ? '新供应商' : '老供应商' }}</span>
+              </div>
+            </div>
+          </template>
+
+          <template #completeness="{ row }">
+            <div
+              class="completeness-ring-cell"
+              :data-testid="`completeness-ring-${row.supplier_code}`"
+            >
+              <svg class="ring-svg" viewBox="0 0 32 32" aria-hidden="true">
+                <circle cx="16" cy="16" r="13" class="ring-track" />
+                <circle
+                  cx="16"
+                  cy="16"
+                  r="13"
+                  class="ring-arc"
+                  :stroke="progressColor(Number(row.completeness_rate ?? 0))"
+                  :stroke-dasharray="2 * Math.PI * 13"
+                  :stroke-dashoffset="ringDashOffset(Number(row.completeness_rate ?? 0))"
+                />
+              </svg>
+              <span class="aj-num ring-pct">{{ Number(row.completeness_rate ?? 0) }}%</span>
+            </div>
+          </template>
+
+          <template #missingFields="{ row }">
+            <div class="missing-tags-cell">
+              <StatusBadge
+                v-if="row.license_expired === true"
+                status="danger"
+                pulse
+                label="营业执照已过期"
+                data-testid="license-expired-tag"
+              />
+              <template
+                v-if="Array.isArray(row.missing_fields) && row.missing_fields.length > 0"
+              >
+                <span
+                  v-for="field in row.missing_fields"
+                  :key="String(field)"
+                  class="aj-pill aj-pill--warning"
+                >
+                  <span class="aj-pill__dot" aria-hidden="true" />
+                  {{ field }}
+                </span>
+              </template>
+              <StatusBadge v-else status="success" label="7项准入资料齐全" />
+            </div>
+          </template>
+
+          <template #settlementTerms="{ value }">
+            <span class="aj-mono settlement-val">{{ value ? JSON.stringify(value) : '-' }}</span>
+          </template>
+
+          <template #profileStatus="{ value }">
+            <StatusBadge
+              :status="profileBadgeStatus(String(value ?? ''))"
+              :label="profileStatusLabel(String(value ?? ''))"
+            />
+          </template>
+
+          <template #actions>
+            <el-table-column label="操作" width="110" fixed="right">
+              <template #default="{ row }">
+                <el-button
+                  size="small"
+                  text
+                  :icon="Edit"
+                  :data-testid="`edit-supplier-${row.supplier_code}`"
+                  @click="openEditDrawer(row as SupplierProfileItem)"
+                >
+                  {{ canWriteSupplier ? '维护档案' : '查看' }}
+                </el-button>
+              </template>
+            </el-table-column>
+          </template>
+        </SmartBizTable>
+
+        <div v-if="total > 0" class="sp-pagination">
+          <el-pagination
+            v-model:current-page="filters.page"
+            v-model:page-size="filters.page_size"
+            :page-sizes="[20, 50, 100]"
+            :total="total"
+            layout="total, sizes, prev, pager, next"
+            @current-change="fetchSupplierList"
+            @size-change="handleSearch"
+          />
+        </div>
       </div>
     </div>
 
-    <el-tabs v-model="activeTab" type="border-card" class="page006-tabs" data-testid="page006-tabs">
-      <el-tab-pane
-        v-if="canReadProfile"
-        label="供应商 7 项准入档案与巡检 (API-013)"
-        name="profiles"
-      >
-        <div class="tab-stack">
-          <!-- 周一巡检结果预警卡片 (CHK-NEW1) -->
-          <el-card
-            v-if="patrolResult"
-            shadow="never"
-            class="patrol-card"
-            data-testid="supplier-patrol-result"
-          >
-            <div class="patrol-card__head">
-              <div class="patrol-card__title">
-                <el-icon class="patrol-card__icon"><WarningFilled /></el-icon>
-                <span>
-                  供应商准入巡检结果：核查 {{ patrolResult.checked_count }} 家 · 正常合作
-                  {{ patrolResult.active_count }} 家 · 缺失/过期预警
-                  {{ patrolResult.warning_items.length }} 家
-                </span>
-              </div>
-              <el-button size="small" text @click="patrolResult = null">收起</el-button>
-            </div>
-
-            <div v-if="patrolResult.warning_items.length > 0" class="patrol-warning-list">
-              <div
-                v-for="item in patrolResult.warning_items"
-                :key="item.supplier_code"
-                class="patrol-warning-item"
-                :data-testid="`patrol-warning-${item.supplier_code}`"
-              >
-                <div class="patrol-warning-item__top">
-                  <span class="mono fw-bold">{{ item.supplier_code }}</span>
-                  <span>{{ item.supplier_name }}</span>
-                  <el-tag size="small" type="warning" effect="dark">
-                    完整率 {{ item.completeness_rate }}%
-                  </el-tag>
-                  <el-tag size="small" type="danger" effect="plain">
-                    CHK-NEW1 · {{ item.alert_ticket_no }}
-                  </el-tag>
-                </div>
-                <div class="patrol-warning-item__missing">
-                  <el-tag
-                    v-for="miss in item.missing_fields"
-                    :key="miss"
-                    size="small"
-                    type="danger"
-                    effect="light"
-                  >
-                    {{ miss }}
-                  </el-tag>
-                </div>
-              </div>
-            </div>
-            <el-alert
-              v-else
-              type="success"
-              show-icon
-              :closable="false"
-              title="全部在合作供应商 7 项必填资料齐全且营业执照均在有效期内。"
-            />
-          </el-card>
-
-          <!-- 筛选栏 -->
-          <el-card shadow="never" class="sp-card">
-            <div class="sp-filters">
-              <el-input
-                v-model="filters.keyword"
-                clearable
-                size="small"
-                placeholder="搜索供应商编码 / 名称 / 信用代码"
-                :prefix-icon="Search"
-                style="width: 260px"
-                @keyup.enter="handleSearch"
-              />
-
-              <el-select
-                v-model="filters.profile_status"
-                clearable
-                size="small"
-                placeholder="合作状态"
-                style="width: 170px"
-              >
-                <el-option label="在合作 (ACTIVE)" value="ACTIVE" />
-                <el-option label="资料缺失预警 (INCOMPLETE_WARNING)" value="INCOMPLETE_WARNING" />
-                <el-option label="草稿 (DRAFT)" value="DRAFT" />
-                <el-option label="暂停合作 (PAUSED)" value="PAUSED" />
-                <el-option label="已淘汰 (ELIMINATED)" value="ELIMINATED" />
-              </el-select>
-
-              <el-select
-                v-model="filters.supplier_type"
-                clearable
-                size="small"
-                placeholder="新/老供应商"
-                style="width: 140px"
-              >
-                <el-option label="新供应商 (NEW)" value="NEW" />
-                <el-option label="老供应商 (EXISTING)" value="EXISTING" />
-              </el-select>
-
-              <el-button size="small" type="primary" @click="handleSearch">查询</el-button>
-              <el-button v-if="hasActiveFilters" size="small" plain @click="handleResetFilters">
-                一键清空筛选
-              </el-button>
-            </div>
-          </el-card>
-
-          <el-alert
-            v-if="listError"
-            type="error"
-            show-icon
-            :closable="false"
-            :title="listError"
-          />
-
-          <!-- 供应商台账表（复用 SmartBizTable 自动按 RULE-036 物理移除 settlement_terms_json 列） -->
-          <el-card shadow="never" class="sp-card">
-            <SmartBizTable
-              :columns="tableColumns"
-              :data="supplierRows as unknown as Record<string, unknown>[]"
-              row-key="supplier_code"
-              :loading="loadingList"
-              :show-mask-notice="true"
-              :has-active-filters="hasActiveFilters"
-              empty-text="暂无供应商档案，请点击【新增供应商档案】建档"
-              @reset-filters="handleResetFilters"
-            >
-              <template #supplierType="{ value }">
-                <el-tag size="small" :type="value === 'NEW' ? 'primary' : 'info'" effect="plain">
-                  {{ value === 'NEW' ? '新供应商' : '老供应商' }}
-                </el-tag>
-              </template>
-
-              <template #completeness="{ row }">
-                <div class="completeness-cell" :data-testid="`completeness-ring-${row.supplier_code}`">
-                  <el-progress
-                    type="circle"
-                    :percentage="Number(row.completeness_rate ?? 0)"
-                    :width="44"
-                    :stroke-width="5"
-                    :color="progressColor(Number(row.completeness_rate ?? 0))"
-                  />
-                </div>
-              </template>
-
-              <template #missingFields="{ row }">
-                <div class="missing-tags-cell">
-                  <el-tag
-                    v-if="row.license_expired === true"
-                    size="small"
-                    type="danger"
-                    effect="dark"
-                    data-testid="license-expired-tag"
-                  >
-                    营业执照已过期
-                  </el-tag>
-                  <template v-if="Array.isArray(row.missing_fields) && row.missing_fields.length > 0">
-                    <el-tag
-                      v-for="field in row.missing_fields"
-                      :key="String(field)"
-                      size="small"
-                      type="warning"
-                      effect="light"
-                    >
-                      {{ field }}
-                    </el-tag>
-                  </template>
-                  <el-tag v-else size="small" type="success" effect="plain">7项准入资料齐全</el-tag>
-                </div>
-              </template>
-
-              <template #settlementTerms="{ value }">
-                <span class="mono">{{ value ? JSON.stringify(value) : '-' }}</span>
-              </template>
-
-              <template #profileStatus="{ value }">
-                <el-tag size="small" :type="profileStatusTagType(String(value ?? ''))">
-                  {{ profileStatusLabel(String(value ?? '')) }}
-                </el-tag>
-              </template>
-
-              <template #actions>
-                <el-table-column label="操作" width="120" fixed="right">
-                  <template #default="{ row }">
-                    <el-button
-                      size="small"
-                      type="primary"
-                      text
-                      :icon="Edit"
-                      :data-testid="`edit-supplier-${row.supplier_code}`"
-                      @click="openEditDrawer(row as SupplierProfileItem)"
-                    >
-                      {{ canWriteSupplier ? '维护档案' : '查看' }}
-                    </el-button>
-                  </template>
-                </el-table-column>
-              </template>
-            </SmartBizTable>
-
-            <div v-if="total > 0" class="sp-pagination">
-              <el-pagination
-                v-model:current-page="filters.page"
-                v-model:page-size="filters.page_size"
-                :page-sizes="[20, 50, 100]"
-                :total="total"
-                layout="total, sizes, prev, pager, next"
-                @current-change="fetchSupplierList"
-                @size-change="handleSearch"
-              />
-            </div>
-          </el-card>
-        </div>
-      </el-tab-pane>
-
-      <el-tab-pane
-        v-if="canAccessIncidents"
-        label="7 类履约异常与 5 大重大事项双签 (API-014)"
-        name="incidents"
-        lazy
-      >
-        <SupplierIncidentPanel
-          :suppliers="supplierRows"
-          :prefill="incidentPrefill"
-          @supplier-updated="handleSupplierUpdatedFromIncident"
-        />
-      </el-tab-pane>
-    </el-tabs>
+    <!-- Tab 2: 7 类履约异常与 5 大重大事项双签 -->
+    <SupplierIncidentPanel
+      v-if="canAccessIncidents && activeTab === 'incidents'"
+      :suppliers="supplierRows"
+      :prefill="incidentPrefill"
+      @supplier-updated="handleSupplierUpdatedFromIncident"
+    />
 
     <!-- 供应商档案维护抽屉 (SAVE_ONE) -->
     <el-drawer
       v-model="editDrawerVisible"
-      :title="editForm.supplier_id ? `维护供应商档案 · ${editForm.supplier_code}` : '新增供应商档案 (API-013)'"
+      :title="
+        editForm.supplier_id
+          ? `维护供应商档案 · ${editForm.supplier_code}`
+          : '新增供应商档案 (API-013)'
+      "
       size="680px"
       data-testid="supplier-edit-drawer"
     >
@@ -763,30 +816,43 @@ defineExpose({
 
           <!-- 7 项准入完整度进度环与清单 -->
           <div class="seven-item-card">
-            <el-progress
-              type="circle"
-              :percentage="editForm.completeness_rate"
-              :width="68"
-              :stroke-width="6"
-              :color="progressColor(editForm.completeness_rate)"
-            />
+            <div class="seven-ring-box">
+              <svg class="ring-svg ring-svg--lg" viewBox="0 0 32 32" aria-hidden="true">
+                <circle cx="16" cy="16" r="13" class="ring-track" />
+                <circle
+                  cx="16"
+                  cy="16"
+                  r="13"
+                  class="ring-arc"
+                  :stroke="progressColor(editForm.completeness_rate)"
+                  :stroke-dasharray="2 * Math.PI * 13"
+                  :stroke-dashoffset="ringDashOffset(editForm.completeness_rate)"
+                />
+              </svg>
+              <span class="seven-ring-val aj-num">{{ editForm.completeness_rate }}%</span>
+            </div>
             <div class="seven-item-card__info">
               <div class="seven-item-card__head">
                 <strong>7 项必填准入资料核查</strong>
-                <el-tag size="small" :type="profileStatusTagType(editForm.status)">
-                  {{ profileStatusLabel(editForm.status) }}
-                </el-tag>
+                <StatusBadge
+                  :status="profileBadgeStatus(editForm.status)"
+                  :label="profileStatusLabel(editForm.status)"
+                />
               </div>
               <div class="seven-item-tags">
-                <el-tag
+                <span
                   v-for="item in SUPPLIER_SEVEN_REQUIRED_ITEMS"
                   :key="item.key"
-                  size="small"
-                  :type="isMissingChecklistItem(item.matchToken) ? 'danger' : 'success'"
-                  effect="plain"
+                  class="aj-pill"
+                  :class="
+                    isMissingChecklistItem(item.matchToken)
+                      ? 'aj-pill--danger'
+                      : 'aj-pill--success'
+                  "
                 >
+                  <span class="aj-pill__dot" aria-hidden="true" />
                   {{ item.label }}
-                </el-tag>
+                </span>
               </div>
             </div>
           </div>
@@ -936,7 +1002,9 @@ defineExpose({
             class="form-field"
             data-testid="supplier-settlement-terms-section"
           >
-            <label class="form-label">结算方式与商业条款 JSON (settlement_terms_json · 仅授权可见)</label>
+            <label class="form-label">
+              结算方式与商业条款 JSON (settlement_terms_json · 仅总经理与采购负责人可见)
+            </label>
             <el-input
               v-model="editForm.settlement_terms_text"
               type="textarea"
@@ -978,85 +1046,42 @@ defineExpose({
 </template>
 
 <style scoped>
-.supplier-page {
+.sp-tab-bar {
   display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.page006-tabs {
-  border-radius: 10px;
+  align-items: center;
 }
 
 .tab-stack {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-
-.sp-hero {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
   gap: 16px;
-  flex-wrap: wrap;
 }
 
-.sp-hero__title-row {
+.patrol-panel {
+  border: 1px solid rgba(255, 184, 0, 0.36);
+  background-color: var(--aj-sun-tint, #fff6db);
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 10px;
-  flex-wrap: wrap;
 }
 
-.sp-hero__title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.sp-hero__subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: #64748b;
-}
-
-.sp-hero__actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.sp-card,
-.patrol-card {
-  border-radius: 10px;
-  border-color: #e2e8f0;
-}
-
-.patrol-card {
-  border-color: #fde68a;
-  background-color: #fffbeb;
-}
-
-.patrol-card__head {
+.patrol-panel__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
 }
 
-.patrol-card__title {
+.patrol-panel__title {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  font-weight: 700;
-  color: #92400e;
+  font-weight: 600;
+  color: var(--aj-sun-ink, #8a6100);
 }
 
-.patrol-card__icon {
-  color: #d97706;
+.patrol-panel__icon {
+  color: var(--aj-sun-ink, #8a6100);
   font-size: 16px;
 }
 
@@ -1067,10 +1092,10 @@ defineExpose({
 }
 
 .patrol-warning-item {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background-color: #ffffff;
-  border: 1px solid #fde68a;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background-color: var(--aj-surface, #ffffff);
+  border: 1px solid var(--aj-line, #e6e3de);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1090,26 +1115,94 @@ defineExpose({
   flex-wrap: wrap;
 }
 
+.sp-main-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .sp-filters {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.completeness-cell {
+.supplier-cell {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.supplier-cell__name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.supplier-cell__sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--aj-ink-3, #78736b);
+}
+
+.supplier-type-dot {
+  color: var(--aj-line-strong, #d6d2cb);
+}
+
+.completeness-ring-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ring-svg {
+  width: 28px;
+  height: 28px;
+  transform: rotate(-90deg);
+  flex-shrink: 0;
+}
+
+.ring-svg--lg {
+  width: 60px;
+  height: 60px;
+}
+
+.ring-track {
+  fill: none;
+  stroke: var(--aj-surface-sunken, #f6f5f2);
+  stroke-width: 3.5;
+}
+
+.ring-arc {
+  fill: none;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset var(--aj-dur-data-update, 450ms) var(--aj-ease-data, cubic-bezier(0.33, 1, 0.68, 1));
+}
+
+.ring-pct {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .missing-tags-cell {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   flex-wrap: wrap;
+  align-items: center;
+}
+
+.settlement-val {
+  font-size: 12px;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .sp-pagination {
-  margin-top: 14px;
+  margin-top: 6px;
   display: flex;
   justify-content: flex-end;
 }
@@ -1123,11 +1216,28 @@ defineExpose({
 .seven-item-card {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 12px;
-  border-radius: 8px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
+}
+
+.seven-ring-box {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.seven-ring-val {
+  position: absolute;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .seven-item-card__info {
@@ -1153,18 +1263,18 @@ defineExpose({
 .form-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .form-label {
   font-size: 12px;
-  font-weight: 600;
-  color: #475569;
+  font-weight: 500;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .form-label.is-required::before {
   content: '* ';
-  color: #dc2626;
+  color: var(--aj-risk-high, #e5484d);
 }
 
 .drawer-footer {
@@ -1173,11 +1283,7 @@ defineExpose({
   gap: 10px;
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
 .fw-bold {
-  font-weight: 700;
+  font-weight: 600;
 }
 </style>

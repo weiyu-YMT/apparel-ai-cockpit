@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Lock, Unlock } from '@element-plus/icons-vue'
+import AjKpiCard from '@/components/AjKpiCard.vue'
+import AjPageHeader from '@/components/AjPageHeader.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { TIER_PROFILES, getTierNavItems } from '@/config/navigation'
@@ -33,9 +34,6 @@ const availableModules = computed(() =>
   ),
 )
 
-/**
- * Spec 02 PAGE-001 五部门期初基线职责盘点表（27 员工执行 / 30 管理检查 / 3 总经理汇总 = 60 项，7 项高风险）
- */
 const deptBaselineRows = [
   { dept: '商品组', emp: 7, mgmt: 5, gm: 0, total: 12, highRisk: 0 },
   { dept: '视觉组', emp: 7, mgmt: 9, gm: 0, total: 16, highRisk: 5 },
@@ -45,10 +43,6 @@ const deptBaselineRows = [
   { dept: '合计', emp: 27, mgmt: 30, gm: 3, total: 60, highRisk: 7 },
 ]
 
-/**
- * SmartBizTable RULE-036 脱敏防线示例数据：
- * 非授权角色 (maskCostPrice=true) 不会在 DOM 中渲染成本/金额/条款三列
- */
 const sampleBizColumns: SmartBizTableColumn[] = [
   { prop: 'spu_code', label: '商品款号 (SPU)', width: 150 },
   { prop: 'title', label: '商品名称', minWidth: 180 },
@@ -82,43 +76,40 @@ const sampleBizRows: Record<string, unknown>[] = [
   },
 ]
 
+const subtitleText = computed<string>(() => {
+  const user = authStore.user
+  if (!user) return currentProfile.value.guidanceText
+  const ch = user.managed_channels.length > 0 ? ` · 负责渠道：${user.managed_channels.join(' / ')}` : ''
+  return `${user.name}（${user.dept_name}）· 角色：${user.roles.join(' / ')}${ch}`
+})
+
 function openModule(path: string): void {
   void router.push(path)
 }
 </script>
 
 <template>
-  <section class="landing-page" :data-testid="`workbench-view-${authStore.activeTier}`">
-    <div class="landing-hero">
-      <div>
-        <div class="landing-hero__title-row">
-          <h1 class="landing-hero__title">{{ pageHeading }}</h1>
-          <el-tag v-if="route.meta.pageId" size="small" type="info" effect="plain">
-            {{ route.meta.pageId }}
-          </el-tag>
-          <StatusBadge
-            :status="alertStore.hasRedAlert ? 'HIGH' : 'healthy'"
-            :label="alertStore.hasRedAlert ? `活跃红灯 ${alertStore.redCount} 单` : '红灯风险清零'"
-            :pulse="alertStore.hasRedAlert"
-          />
-        </div>
-        <p class="landing-hero__meta">
-          当前登录：<strong>{{ authStore.user?.name }}</strong>（{{ authStore.user?.dept_name }}）·
-          角色：<code>{{ authStore.user?.roles.join(' / ') }}</code>
-          <template v-if="authStore.user && authStore.user.managed_channels.length > 0">
-            · 负责渠道：<code>{{ authStore.user.managed_channels.join(' / ') }}</code>
-          </template>
-        </p>
-      </div>
+  <section class="aj-page landing-page" :data-testid="`workbench-view-${authStore.activeTier}`">
+    <AjPageHeader
+      :title="pageHeading"
+      :subtitle="subtitleText"
+      :page-id="typeof route.meta.pageId === 'string' ? route.meta.pageId : ''"
+    >
+      <template #meta>
+        <StatusBadge
+          :status="alertStore.hasRedAlert ? 'HIGH' : 'healthy'"
+          :label="alertStore.hasRedAlert ? `活跃红灯 ${alertStore.redCount} 单` : '红灯风险清零'"
+          :pulse="alertStore.hasRedAlert"
+        />
+      </template>
 
-      <!-- v-perm 按钮级权限演示操作区 -->
-      <div class="landing-hero__actions">
+      <template #actions>
         <el-button
           v-perm="'cockpit:alerts:supervise'"
-          type="danger"
           plain
           size="small"
           data-testid="perm-btn-supervise"
+          @click="openModule('/alerts')"
         >
           发起当日红灯督办
         </el-button>
@@ -127,29 +118,30 @@ function openModule(path: string): void {
           type="primary"
           size="small"
           data-testid="perm-btn-lock-roi"
+          @click="openModule('/reports?tab=ad-roi')"
         >
           总经理锁定 ROI 目标
         </el-button>
         <el-button
           v-perm="'product:spu:write'"
-          type="success"
           plain
           size="small"
           data-testid="perm-btn-spu-write"
+          @click="openModule('/products/master')"
         >
           新建标准商品 SPU
         </el-button>
         <el-button
           v-perm="'proc:po:write'"
-          type="warning"
           plain
           size="small"
           data-testid="perm-btn-po-write"
+          @click="openModule('/procurement/workbench')"
         >
           发起三要素采购测算
         </el-button>
-      </div>
-    </div>
+      </template>
+    </AjPageHeader>
 
     <el-alert
       v-if="!guidanceDismissed"
@@ -160,61 +152,41 @@ function openModule(path: string): void {
       @close="guidanceDismissed = true"
     />
 
-    <!-- 安全上下文与 RULE-036 状态概览 -->
-    <el-row :gutter="16" class="summary-row">
-      <el-col :xs="24" :md="8">
-        <el-card shadow="never" class="info-card">
-          <div class="info-card__label">工作台权限范围</div>
-          <div class="info-card__value">
-            {{ authStore.availableTiers.map((t) => TIER_PROFILES[t].shortLabel).join(' / ') }}
-          </div>
-          <div class="info-card__sub">
-            已授权功能权限码 {{ authStore.permCodes.size }} 项（API-001 动态下发）
-          </div>
-        </el-card>
-      </el-col>
-
-      <el-col :xs="24" :md="8">
-        <el-card shadow="never" class="info-card">
-          <div class="info-card__label">RULE-036 采购成本保护状态</div>
-          <div class="info-card__value is-flex">
-            <el-icon :class="authStore.maskCostPrice ? 'tone-safe' : 'tone-open'">
-              <Lock v-if="authStore.maskCostPrice" />
-              <Unlock v-else />
-            </el-icon>
-            <span>{{ authStore.maskCostPrice ? '强制物理脱敏（隐藏成本）' : '已授权可见采购成本' }}</span>
-          </div>
-          <div class="info-card__sub">
-            SmartBizTable 与后端 ASGI 切面双重守护 9 个成本敏感键
-          </div>
-        </el-card>
-      </el-col>
-
-      <el-col :xs="24" :md="8">
-        <el-card shadow="never" class="info-card">
-          <div class="info-card__label">红 / 黄 / 蓝未闭环工单</div>
-          <div class="info-card__value alert-counters">
-            <span class="c-red">红 {{ alertStore.redCount }}</span>
-            <span class="c-yellow">黄 {{ alertStore.yellowCount }}</span>
-            <span class="c-blue">蓝 {{ alertStore.blueCount }}</span>
-          </div>
-          <div class="info-card__sub">
-            实时规则引擎与督办闭环将于 DEV-006 / DEV-021 接入
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
+    <!-- 3-Card Atelier Jewel Status Summary -->
+    <div class="landing-kpi-grid">
+      <AjKpiCard
+        variant="hero"
+        label="工作台权限层级"
+        :value="authStore.availableTiers.map((t) => TIER_PROFILES[t].shortLabel).join(' / ')"
+        :delta="`已授权功能权限码 ${authStore.permCodes.size} 项`"
+        delta-tone="champagne"
+      />
+      <AjKpiCard
+        label="RULE-036 采购成本保护"
+        :value="authStore.maskCostPrice ? '物理脱敏已开启' : '已授权可见成本'"
+        :dot-tone="authStore.maskCostPrice ? 'warning' : 'success'"
+        delta="20 个敏感成本键双端物理隔离"
+        :delta-tone="authStore.maskCostPrice ? 'neutral' : 'up'"
+      />
+      <AjKpiCard
+        label="红 / 黄 / 蓝未闭环工单"
+        :value="`${alertStore.redCount} / ${alertStore.yellowCount} / ${alertStore.blueCount}`"
+        :dot-tone="alertStore.hasRedAlert ? 'danger' : 'info'"
+        :pulse="alertStore.hasRedAlert"
+        delta="同步至总经理驾驶舱与 PAGE-003 督办抽屉"
+        clickable
+        @click="openModule('/alerts')"
+      />
+    </div>
 
     <!-- PAGE-001 五部门 60 项基线盘点矩阵 -->
-    <el-card v-if="isCockpitOverview" shadow="never" class="panel-card">
-      <template #header>
-        <div class="panel-card__header">
-          <span>五部门职责盘点基线（27 员工执行 / 30 管理检查 / 3 总经理汇总 = 60 项）</span>
-          <el-tag size="small" type="primary" effect="plain">PAGE-001 底座</el-tag>
-        </div>
-      </template>
+    <section v-if="isCockpitOverview" class="aj-panel">
+      <div class="aj-section-head">
+        <h3 class="aj-section-title">五部门职责盘点基线（27 执行 / 30 检查 / 3 汇总 = 60 项）</h3>
+        <span class="aj-pill aj-pill--info">PAGE-001 底座</span>
+      </div>
 
-      <el-table :data="deptBaselineRows" border stripe size="small" style="width: 100%">
+      <el-table :data="deptBaselineRows" size="small" style="width: 100%">
         <el-table-column prop="dept" label="部门" width="120" />
         <el-table-column prop="emp" label="员工执行事项" align="right" />
         <el-table-column prop="mgmt" label="管理检查标准" align="right" />
@@ -222,231 +194,117 @@ function openModule(path: string): void {
         <el-table-column prop="total" label="事项合计" align="right" />
         <el-table-column prop="highRisk" label="红色高风险配置项" align="right" />
       </el-table>
-    </el-card>
+    </section>
 
     <!-- 当前层级已授权模块导航卡 -->
-    <el-card shadow="never" class="panel-card">
-      <template #header>
-        <div class="panel-card__header">
-          <span>当前视角可用业务模块</span>
-          <span class="panel-card__hint">仅展示您拥有权限码的业务入口</span>
-        </div>
-      </template>
+    <section class="aj-panel">
+      <div class="aj-section-head">
+        <h3 class="aj-section-title">当前视角可用业务模块</h3>
+        <span class="aj-section-sub">仅展示当前岗位拥有权限码的业务入口</span>
+      </div>
 
       <div class="module-grid">
-        <div
+        <button
           v-for="mod in availableModules"
           :key="mod.key"
+          type="button"
           class="module-card"
           @click="openModule(mod.path)"
         >
           <div class="module-card__head">
-            <span class="module-card__id">{{ mod.pageId }}</span>
-            <el-tag size="small" :type="mod.status === 'live' ? 'success' : 'info'" effect="plain">
-              {{ mod.status === 'live' ? '已就绪' : '待后续迭代接入' }}
-            </el-tag>
+            <span class="module-card__id aj-mono">{{ mod.pageId }}</span>
+            <StatusBadge
+              :status="mod.status === 'live' ? 'success' : 'muted'"
+              :label="mod.status === 'live' ? '已就绪' : '规划中'"
+            />
           </div>
           <div class="module-card__title">{{ mod.title }}</div>
           <p class="module-card__desc">{{ mod.description }}</p>
-        </div>
+        </button>
       </div>
-    </el-card>
+    </section>
 
     <!-- SmartBizTable RULE-036 列级成本脱敏实时验证 -->
-    <el-card shadow="never" class="panel-card">
-      <template #header>
-        <div class="panel-card__header">
-          <span>SmartBizTable 成本列动态裁剪防线（RULE-036）</span>
-          <el-tag size="small" :type="authStore.maskCostPrice ? 'warning' : 'success'" effect="plain">
-            {{ authStore.maskCostPrice ? '当前角色：已移除成本列' : '当前角色：完整展示成本列' }}
-          </el-tag>
-        </div>
-      </template>
+    <section class="aj-panel">
+      <div class="aj-section-head">
+        <h3 class="aj-section-title">SmartBizTable 成本列动态裁剪防线（RULE-036）</h3>
+        <StatusBadge
+          :status="authStore.maskCostPrice ? 'warning' : 'success'"
+          :label="authStore.maskCostPrice ? '当前角色：已物理移除成本列' : '当前角色：完整展示成本列'"
+        />
+      </div>
 
       <SmartBizTable
         :columns="sampleBizColumns"
         :data="sampleBizRows"
         :show-mask-notice="true"
       />
-    </el-card>
+    </section>
   </section>
 </template>
 
 <style scoped>
-.landing-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.landing-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--aj-gap);
 }
 
-.landing-hero {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.landing-hero__title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.landing-hero__title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.landing-hero__meta {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: #475569;
-}
-
-.landing-hero__meta code {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background-color: #e2e8f0;
-  color: #0f172a;
-  font-size: 12px;
-}
-
-.landing-hero__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.summary-row {
-  row-gap: 16px;
-}
-
-.info-card {
-  height: 100%;
-  border-radius: 10px;
-  border-color: #e2e8f0;
-}
-
-.info-card__label {
-  font-size: 12px;
-  color: #64748b;
-  margin-bottom: 8px;
-}
-
-.info-card__value {
-  font-size: 16px;
-  font-weight: 700;
-  color: #0f172a;
-  margin-bottom: 6px;
-}
-
-.info-card__value.is-flex {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.tone-safe {
-  color: #d97706;
-}
-
-.tone-open {
-  color: #16a34a;
-}
-
-.info-card__sub {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.alert-counters {
-  display: flex;
-  gap: 12px;
-}
-
-.c-red {
-  color: #b91c1c;
-}
-
-.c-yellow {
-  color: #b45309;
-}
-
-.c-blue {
-  color: #1d4ed8;
-}
-
-.panel-card {
-  border-radius: 10px;
-  border-color: #e2e8f0;
-}
-
-.panel-card__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 14px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.panel-card__hint {
-  font-size: 12px;
-  font-weight: 400;
-  color: #64748b;
+@media (max-width: 960px) {
+  .landing-kpi-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .module-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
   gap: 12px;
 }
 
 .module-card {
-  padding: 14px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background-color: #f8fafc;
+  padding: 16px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
+  text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition:
+    border-color var(--aj-dur-hover) var(--aj-ease-standard),
+    background-color var(--aj-dur-hover) var(--aj-ease-standard),
+    transform var(--aj-dur-hover) var(--aj-ease-standard);
 }
 
 .module-card:hover {
-  border-color: #93c5fd;
-  background-color: #ffffff;
+  border-color: var(--aj-line-strong);
+  background-color: var(--aj-surface);
+  transform: translateY(-2px);
 }
 
 .module-card__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .module-card__id {
-  font-size: 11px;
-  font-weight: 700;
-  color: #2563eb;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--aj-cobalt-ink);
 }
 
 .module-card__title {
-  font-size: 14px;
-  font-weight: 700;
-  color: #0f172a;
-  margin-bottom: 4px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--aj-ink);
+  margin-bottom: 5px;
 }
 
 .module-card__desc {
   margin: 0;
-  font-size: 12px;
-  color: #64748b;
-  line-height: 1.5;
+  font-size: 12.5px;
+  color: var(--aj-ink-2);
+  line-height: 1.55;
 }
 </style>

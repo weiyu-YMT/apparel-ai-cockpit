@@ -16,8 +16,13 @@ import {
   type CsSpuSearchCandidate,
   type CsStockStatus,
 } from '@/api/cs'
+import AjChannelChip from '@/components/AjChannelChip.vue'
+import AjGarmentCell from '@/components/AjGarmentCell.vue'
+import AjPageHeader from '@/components/AjPageHeader.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import CsImageSearchPanel from '@/components/CsImageSearchPanel.vue'
 import CsModeBWorkbench from '@/components/CsModeBWorkbench.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useAuthStore } from '@/stores/authStore'
 
 const RECENT_STORAGE_KEY = 'apparel_cockpit_cs_recent_spus'
@@ -27,6 +32,11 @@ interface RecentSpuEntry {
   spu_code: string
   spu_name: string
 }
+
+const MODE_OPTIONS: AjSegmentedOption[] = [
+  { value: 'modeA', label: 'Mode A 一线秒查与以图搜款', testId: 'cs-mode-a-btn' },
+  { value: 'modeB', label: 'Mode B 话术审批与次品双闭环', testId: 'cs-mode-b-btn' },
+]
 
 const route = useRoute()
 const authStore = useAuthStore()
@@ -334,7 +344,7 @@ function clampNonNegative(qty: unknown): number {
   return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0
 }
 
-function stockStatusTagType(status: CsStockStatus | string): 'success' | 'warning' | 'danger' {
+function stockBadgeStatus(status: CsStockStatus | string): BadgeStatus {
   if (status === 'IN_STOCK') {
     return 'success'
   }
@@ -382,7 +392,7 @@ onMounted(() => {
     modeBSpuCode.value = initialSpu
     return
   }
-  // 非一线客服且无 Mode A 权限的角色（如仅持品控/话术审批权限）自动落位 Mode B
+  // 非一线客服且无 Mode A 权限的角色自动落位 Mode B
   if (authStore.user && !authStore.hasPerm('cs:assistant:use')) {
     activeMode.value = 'modeB'
     if (authStore.hasPerm('cs:qc_defect:warehouse_sign') || authStore.hasPerm('cs:qc_defect:import')) {
@@ -425,46 +435,44 @@ defineExpose({
 </script>
 
 <template>
-  <section class="cs-page" data-testid="cs-assistant-view">
-    <div class="cs-hero">
-      <div>
-        <div class="cs-hero__title-row">
-          <h1 class="cs-hero__title">一线客服款号参数秒查与标准话术助手</h1>
-          <el-tag size="small" type="primary" effect="plain">PAGE-014 · API-032</el-tag>
-        </div>
-        <p class="cs-hero__subtitle">
-          支持 Ctrl+V 局部细节图秒搜 TOP5 相似款，或输入货号、SKU、平台商品 ID、商品简称秒级展示吊牌成分、实测尺码表、洗护说明、实时可售库存与已审核标准话术（仅含公开接待参数）
-        </p>
-      </div>
-
-      <div class="cs-hero__right">
-        <el-radio-group
-          v-model="activeMode"
-          size="small"
-          data-testid="cs-mode-switcher"
+  <section class="aj-page cs-page" data-testid="cs-assistant-view">
+    <!-- 顶部非 KPI 双模工作台页头 -->
+    <AjPageHeader
+      title="客服 AI 赋能助手"
+      subtitle="Ctrl+V 粘贴买家局部截图 3 秒内搜出同款，右侧一屏查看合规吊牌成分、实测尺码、实时可售库存与已核准标准话术"
+      page-id="PAGE-014"
+      badge="仅公开接待参数"
+    >
+      <template #actions>
+        <div
+          v-if="activeMode === 'modeA' && lastResponse"
+          class="cs-perf-pills"
+          data-testid="cs-latency-badge"
         >
-          <el-radio-button value="modeA">Mode A 一线秒查</el-radio-button>
-          <el-radio-button value="modeB">Mode B 话术协同与品控双闭环</el-radio-button>
-        </el-radio-group>
-
-        <div v-if="activeMode === 'modeA' && lastResponse" class="cs-perf-pills" data-testid="cs-latency-badge">
-          <el-tag size="small" type="success" effect="light">
+          <span class="aj-pill aj-pill--success aj-num">
             <el-icon><Timer /></el-icon>
-            <span> {{ lastResponse.query_ms }} ms</span>
-          </el-tag>
-          <el-tag
-            size="small"
-            :type="lastResponse.cache_hit ? 'primary' : 'info'"
-            effect="plain"
+            <span>{{ lastResponse.query_ms }} ms</span>
+          </span>
+          <span
+            class="aj-pill"
+            :class="lastResponse.cache_hit ? 'aj-pill--info' : 'aj-pill--muted'"
           >
             {{ lastResponse.cache_hit ? 'Redis 热点缓存命中' : '实时聚合查询' }}
-          </el-tag>
-          <el-tag size="small" type="info" effect="plain">
+          </span>
+          <span class="aj-pill aj-pill--muted">
             {{ matchedByLabel(lastResponse.matched_by) }}
-          </el-tag>
+          </span>
         </div>
-      </div>
-    </div>
+
+        <AjSegmented
+          v-model="activeMode"
+          :options="MODE_OPTIONS"
+          tone="dark"
+          aria-label="客服助手工作模式切换"
+          data-testid="cs-mode-switcher"
+        />
+      </template>
+    </AjPageHeader>
 
     <CsModeBWorkbench
       v-if="activeMode === 'modeB'"
@@ -472,12 +480,13 @@ defineExpose({
       :initial-spu-code="modeBSpuCode"
     />
 
+    <!-- Mode A：左 42% 秒查与以图搜款 + 右 58% 一屏通参数与核准话术 -->
     <div v-else class="cs-workspace">
-      <!-- 左栏：秒查搜索、渠道聚焦、最近查款与候选列表 -->
       <aside class="cs-left-col">
-        <el-card shadow="never" class="cs-card">
+        <!-- 1. 款号/简称快速检索卡 -->
+        <div class="aj-panel cs-search-panel">
           <div class="cs-search-block">
-            <label class="block-label" for="cs-search-box">款号 / SKU / 简称快速检索</label>
+            <label class="block-label" for="cs-search-box">货号 / SKU / 简称秒查 (≤200ms)</label>
             <div class="search-input-row">
               <input
                 id="cs-search-box"
@@ -514,12 +523,12 @@ defineExpose({
                 :data-testid="`cs-channel-${opt.value || 'ALL'}`"
                 @click="handleChannelChange(opt.value)"
               >
-                {{ opt.label }}
+                <AjChannelChip v-if="opt.value" :channel="opt.value" :label="opt.label" size="sm" />
+                <span v-else>{{ opt.label }}</span>
               </button>
             </div>
           </div>
 
-          <!-- 最近查询历史快捷切换 -->
           <div v-if="recentSpus.length > 0" class="recent-block">
             <span class="block-label">最近查款记录</span>
             <div class="recent-pills">
@@ -527,16 +536,15 @@ defineExpose({
                 v-for="item in recentSpus"
                 :key="item.spu_code"
                 type="button"
-                class="recent-pill"
+                class="recent-pill aj-num"
                 :class="{ 'is-active': card?.spu_code === item.spu_code }"
                 @click="handleSelectSpuCode(item.spu_code)"
               >
-                <span class="mono">{{ item.spu_code }}</span>
+                {{ item.spu_code }}
               </button>
             </div>
           </div>
 
-          <!-- 候选款列表 -->
           <div class="candidate-block">
             <div class="candidate-block__head">
               <span class="block-label">候选商品 ({{ candidates.length }})</span>
@@ -557,14 +565,11 @@ defineExpose({
                 @click="handleSelectSpuCode(cand.spu_code)"
               >
                 <div class="candidate-item__top">
-                  <span class="mono fw-bold">{{ cand.spu_code }}</span>
-                  <el-tag
-                    size="small"
-                    :type="cand.has_stock ? 'success' : 'danger'"
-                    effect="light"
-                  >
-                    {{ cand.has_stock ? `可售 ${clampNonNegative(cand.total_sellable_qty)}` : '无现货' }}
-                  </el-tag>
+                  <span class="aj-num fw-bold">{{ cand.spu_code }}</span>
+                  <StatusBadge
+                    :status="cand.has_stock ? 'success' : 'danger'"
+                    :label="cand.has_stock ? `可售 ${clampNonNegative(cand.total_sellable_qty)}` : '无现货'"
+                  />
                 </div>
                 <div class="candidate-item__name">{{ cand.spu_name }}</div>
                 <div class="candidate-item__meta">
@@ -574,9 +579,9 @@ defineExpose({
               </button>
             </div>
           </div>
-        </el-card>
+        </div>
 
-        <!-- DEV-031 V1.2: 局部细节 Ctrl+V 以图搜款 TOP5 联动右侧参数卡 -->
+        <!-- 2. Ctrl+V 局部细节图以图搜款 TOP5 联动面板 -->
         <CsImageSearchPanel
           :active-spu-code="card?.spu_code ?? ''"
           :focus-channel="focusChannel"
@@ -584,7 +589,7 @@ defineExpose({
         />
       </aside>
 
-      <!-- 右栏：一屏通参数卡与一键复制话术面板 -->
+      <!-- 右栏 58%：一屏通参数卡与 APPROVED 生效话术 -->
       <div class="cs-right-col">
         <el-alert
           v-if="queryError"
@@ -598,73 +603,76 @@ defineExpose({
         <el-skeleton :loading="loadingCard" animated :rows="10">
           <template v-if="card">
             <!-- 1. SPU 核心概览卡 -->
-            <el-card shadow="never" class="cs-card" data-testid="cs-spu-param-card">
+            <section class="aj-panel cs-overview-card" data-testid="cs-spu-param-card">
               <div class="card-header">
-                <div>
-                  <div class="card-header__code-row">
-                    <span class="mono card-spu-code">{{ card.spu_code }}</span>
-                    <el-tag
-                      size="small"
-                      :type="card.compliance_verified ? 'success' : 'warning'"
-                      effect="light"
-                    >
-                      {{ card.compliance_verified ? '合规洗唛已核验' : '待核验' }}
-                    </el-tag>
-                    <el-tag size="small" type="primary" effect="plain">
+                <div class="card-header__main">
+                  <AjGarmentCell
+                    :title="card.standard_title || card.spu_name"
+                    :code="card.spu_code"
+                    :subtitle="`${card.category_path} · ${card.skin_contact_label} · ${card.origin_label}`"
+                  />
+                  <div class="card-header__badges">
+                    <StatusBadge
+                      :status="card.compliance_verified ? 'success' : 'warning'"
+                      :label="card.compliance_verified ? '合规洗唛已核验' : '待核验'"
+                    />
+                    <span class="aj-pill aj-pill--info">
                       {{ card.safety_category_label || `${card.safety_category}类` }}
-                    </el-tag>
-                    <el-tag size="small" type="info" effect="plain">
+                    </span>
+                    <span class="aj-pill aj-pill--muted">
                       {{ card.exec_standard || '执行标准待补' }}
-                    </el-tag>
-                    <el-tag
+                    </span>
+                    <StatusBadge
                       v-if="card.promotion_paused"
-                      size="small"
-                      type="danger"
-                      effect="dark"
-                    >
-                      暂停推广/直播
-                    </el-tag>
+                      status="danger"
+                      label="暂停推广/直播"
+                      :pulse="true"
+                    />
                   </div>
-                  <h2 class="card-title">{{ card.standard_title || card.spu_name }}</h2>
                   <div class="card-sub-meta">
                     <span>款名：{{ card.spu_name }}</span>
-                    <span>· 品类：{{ card.category_path }}</span>
-                    <span>· 贴身属性：{{ card.skin_contact_label }}</span>
-                    <span>· 产地：{{ card.origin_label }}</span>
                     <span>· 发货时效：<strong>{{ card.ship_window_desc }}</strong></span>
+                  </div>
+                  <div class="channel-stock-chips">
+                    <AjChannelChip
+                      v-for="ch in (['TMALL', 'DOUYIN', 'WECHAT_VIDEO', 'XIAOHONGSHU'] as const)"
+                      :key="ch"
+                      :channel="ch"
+                      :label="`${CS_CHANNEL_LABELS[ch]} ${clampNonNegative(card.channel_totals[ch])}`"
+                    />
                   </div>
                 </div>
 
                 <div class="card-price-box">
                   <div class="price-line">
                     <span class="price-label">日常售卖价</span>
-                    <strong class="price-daily">
+                    <strong class="price-daily aj-num">
                       ¥{{ card.price_range.daily_min ?? '-' }}
-                      <template v-if="card.price_range.daily_max && card.price_range.daily_max !== card.price_range.daily_min">
+                      <template
+                        v-if="card.price_range.daily_max && card.price_range.daily_max !== card.price_range.daily_min"
+                      >
                         ~ ¥{{ card.price_range.daily_max }}
                       </template>
                     </strong>
                   </div>
                   <div class="price-line">
                     <span class="price-label">吊牌原价</span>
-                    <span class="price-tag">¥{{ card.price_range.tag_min ?? '-' }}</span>
+                    <span class="price-tag aj-num">¥{{ card.price_range.tag_min ?? '-' }}</span>
                   </div>
                   <div class="price-line">
                     <span class="price-label">全渠道可售</span>
-                    <strong class="stock-total">{{ clampNonNegative(card.total_sellable_qty) }} 件</strong>
+                    <strong class="stock-total aj-num">{{ clampNonNegative(card.total_sellable_qty) }} 件</strong>
                   </div>
                 </div>
               </div>
-            </el-card>
+            </section>
 
             <!-- 2. 四大高频咨询场景一键复制快捷话术 -->
-            <el-card shadow="never" class="cs-card" data-testid="cs-quick-snippets">
-              <template #header>
-                <div class="section-head">
-                  <span>四大高频咨询一键复制答复（REQ-055）</span>
-                  <span class="section-hint">点击按钮立即写入剪贴板，可直接粘贴回复客户</span>
-                </div>
-              </template>
+            <section class="aj-panel" data-testid="cs-quick-snippets">
+              <div class="aj-section-head">
+                <h3 class="aj-section-title">四大高频咨询一键复制答复 (REQ-055)</h3>
+                <span class="aj-section-sub">点击立即写入剪贴板，可直接粘贴回复客户</span>
+              </div>
 
               <div class="snippet-grid">
                 <div
@@ -679,7 +687,7 @@ defineExpose({
                     <el-button
                       size="small"
                       :type="copiedKey === `snippet:${snippet.scenario_code}` ? 'success' : 'primary'"
-                      plain
+                      :plain="copiedKey !== `snippet:${snippet.scenario_code}`"
                       :icon="copiedKey === `snippet:${snippet.scenario_code}` ? Check : CopyDocument"
                       :data-testid="`copy-snippet-btn-${snippet.scenario_code}`"
                       @click="handleCopyText(`snippet:${snippet.scenario_code}`, snippet.copy_text)"
@@ -690,183 +698,166 @@ defineExpose({
                   <p class="snippet-card__text">{{ snippet.copy_text }}</p>
                 </div>
               </div>
-            </el-card>
+            </section>
 
-            <!-- 3. 吊牌成分 + 实测尺码表 + 洗护与卖点 -->
-            <el-row :gutter="14" class="info-row">
-              <el-col :xs="24" :lg="12">
-                <el-card shadow="never" class="cs-card full-h">
-                  <template #header>
-                    <div class="section-head">
-                      <span>吊牌面料成分与洗护卖点</span>
-                    </div>
-                  </template>
+            <!-- 3. 吊牌成分洗护 + 实测尺码表 -->
+            <div class="aj-grid-2">
+              <section class="aj-panel detail-group">
+                <div class="aj-section-head">
+                  <h3 class="aj-section-title">吊牌成分与洗护卖点</h3>
+                </div>
 
-                  <div class="detail-group">
-                    <div class="detail-subtitle">权威吊牌成分摘要</div>
-                    <div class="composition-summary" data-testid="cs-composition-summary">
-                      {{ card.fabric_composition_summary || '暂无成分摘要' }}
-                    </div>
+                <div class="detail-subtitle">权威吊牌成分摘要</div>
+                <div class="composition-summary" data-testid="cs-composition-summary">
+                  {{ card.fabric_composition_summary || '暂无成分摘要' }}
+                </div>
 
-                    <div v-if="card.fabric_composition_json.length > 0" class="part-chips">
-                      <div
-                        v-for="(part, idx) in card.fabric_composition_json"
-                        :key="idx"
-                        class="part-chip"
-                      >
-                        <strong>{{ String(part.part ?? '面料') }}：</strong>
-                        <span>{{ formatPartFibers(part) }}</span>
-                      </div>
-                    </div>
-
-                    <div class="detail-subtitle mt-10">洗护保养说明</div>
-                    <div class="wash-care-box" data-testid="cs-wash-care">
-                      {{ card.wash_care_instructions || '请参考水洗唛常规轻柔护理' }}
-                    </div>
-
-                    <div v-if="card.selling_points.length > 0" class="selling-points">
-                      <el-tag
-                        v-for="pt in card.selling_points"
-                        :key="pt"
-                        size="small"
-                        type="success"
-                        effect="plain"
-                      >
-                        {{ pt }}
-                      </el-tag>
-                    </div>
-
-                    <div
-                      v-if="card.missing_experience_fields.length > 0"
-                      class="missing-exp-box"
-                      data-testid="cs-missing-exp-box"
-                    >
-                      <el-icon><WarningFilled /></el-icon>
-                      <span>
-                        以下试穿体感信息待补充（{{ card.missing_experience_fields.join('、') }}），后续版本支持一键向商品专员发起协同提问。
-                      </span>
-                    </div>
-                  </div>
-                </el-card>
-              </el-col>
-
-              <el-col :xs="24" :lg="12">
-                <el-card shadow="never" class="cs-card full-h">
-                  <template #header>
-                    <div class="section-head">
-                      <span>实测尺码表与可选色码</span>
-                      <span class="section-hint">
-                        颜色：{{ card.available_colors.join('/') || '-' }} · 尺码：{{ card.available_sizes.join('/') || '-' }}
-                      </span>
-                    </div>
-                  </template>
-
+                <div v-if="card.fabric_composition_json.length > 0" class="part-chips">
                   <div
-                    v-if="normalizedSizeTable.rows.length > 0"
-                    class="size-table-wrap"
-                    data-testid="cs-size-table"
+                    v-for="(part, idx) in card.fabric_composition_json"
+                    :key="idx"
+                    class="part-chip"
                   >
-                    <table class="size-table">
-                      <thead>
-                        <tr>
-                          <th v-for="col in normalizedSizeTable.columns" :key="col">{{ col }}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="(row, rIdx) in normalizedSizeTable.rows" :key="rIdx">
-                          <td v-for="col in normalizedSizeTable.columns" :key="col">
-                            {{ row[col] }}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
+                    <strong>{{ String(part.part ?? '面料') }}：</strong>
+                    <span>{{ formatPartFibers(part) }}</span>
                   </div>
-                  <div v-else class="empty-block">该款暂未录入结构化尺码表</div>
-                </el-card>
-              </el-col>
-            </el-row>
+                </div>
+
+                <div class="detail-subtitle">洗护保养说明</div>
+                <div class="wash-care-box" data-testid="cs-wash-care">
+                  {{ card.wash_care_instructions || '请参考水洗唛常规轻柔护理' }}
+                </div>
+
+                <div v-if="card.selling_points.length > 0" class="selling-points">
+                  <span v-for="pt in card.selling_points" :key="pt" class="aj-pill aj-pill--success">
+                    <span class="aj-pill__dot" />
+                    <span>{{ pt }}</span>
+                  </span>
+                </div>
+
+                <div
+                  v-if="card.missing_experience_fields.length > 0"
+                  class="missing-exp-box"
+                  data-testid="cs-missing-exp-box"
+                >
+                  <el-icon><WarningFilled /></el-icon>
+                  <span>
+                    以下试穿体感信息待补充（{{ card.missing_experience_fields.join('、') }}），可切换至 Mode B 向商品专员发起协同提问。
+                  </span>
+                </div>
+              </section>
+
+              <section class="aj-panel detail-group">
+                <div class="aj-section-head">
+                  <h3 class="aj-section-title">实测尺码表与可选色码</h3>
+                  <span class="aj-section-sub">
+                    颜色：{{ card.available_colors.join('/') || '-' }} · 尺码：{{ card.available_sizes.join('/') || '-' }}
+                  </span>
+                </div>
+
+                <div
+                  v-if="normalizedSizeTable.rows.length > 0"
+                  class="size-table-wrap"
+                  data-testid="cs-size-table"
+                >
+                  <table class="size-table aj-num">
+                    <thead>
+                      <tr>
+                        <th v-for="col in normalizedSizeTable.columns" :key="col">{{ col }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="(row, rIdx) in normalizedSizeTable.rows" :key="rIdx">
+                        <td v-for="col in normalizedSizeTable.columns" :key="col">
+                          {{ row[col] }}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div v-else class="empty-block">该款暂未录入结构化尺码表</div>
+              </section>
+            </div>
 
             <!-- 4. SKU 颜色/尺码与四渠道实时可售库存矩阵 -->
-            <el-card shadow="never" class="cs-card" data-testid="cs-sku-stock-card">
-              <template #header>
-                <div class="section-head">
-                  <span>SKU 颜色尺码与四渠道实时可售库存</span>
-                  <div class="channel-totals">
-                    <span
-                      v-for="ch in (['DOUYIN', 'TMALL', 'WECHAT_VIDEO', 'XIAOHONGSHU'] as const)"
-                      :key="ch"
-                      class="ch-total-pill"
-                      :class="{ 'is-focused': focusChannel === ch }"
-                    >
-                      {{ CS_CHANNEL_LABELS[ch] }}：{{ clampNonNegative(card.channel_totals[ch]) }}
-                    </span>
-                  </div>
+            <section class="aj-panel" data-testid="cs-sku-stock-card">
+              <div class="aj-section-head">
+                <h3 class="aj-section-title">SKU 颜色尺码与四渠道实时可售库存</h3>
+                <div class="channel-totals">
+                  <span
+                    v-for="ch in (['DOUYIN', 'TMALL', 'WECHAT_VIDEO', 'XIAOHONGSHU'] as const)"
+                    :key="ch"
+                    class="ch-total-pill aj-num"
+                    :class="{ 'is-focused': focusChannel === ch }"
+                  >
+                    {{ CS_CHANNEL_LABELS[ch] }}：{{ clampNonNegative(card.channel_totals[ch]) }}
+                  </span>
                 </div>
-              </template>
+              </div>
 
-              <el-table :data="card.skus" border stripe size="small" style="width: 100%">
-                <el-table-column prop="sku_code" label="SKU 编码" width="175" />
-                <el-table-column prop="color_name" label="颜色" width="90" />
-                <el-table-column prop="size_code" label="尺码" width="68" align="center" />
-                <el-table-column prop="tag_orig_price" label="吊牌价" width="92" align="right" />
-                <el-table-column label="日常售卖价 / 福利活动价" min-width="155">
-                  <template #default="{ row }">
-                    <div class="sku-price-cell">
-                      <strong>¥{{ row.daily_sell_price }}</strong>
-                      <el-tag
-                        v-if="row.welfare_active && row.welfare_price"
-                        size="small"
-                        type="danger"
-                        effect="light"
-                      >
-                        福利价 ¥{{ row.welfare_price }}
-                      </el-tag>
-                    </div>
-                  </template>
-                </el-table-column>
-                <el-table-column label="抖/猫/视/红可售" min-width="180">
-                  <template #default="{ row }">
-                    <div class="sku-ch-stock">
-                      <span>抖:{{ clampNonNegative(row.channel_sellable?.DOUYIN) }}</span>
-                      <span>猫:{{ clampNonNegative(row.channel_sellable?.TMALL) }}</span>
-                      <span>视:{{ clampNonNegative(row.channel_sellable?.WECHAT_VIDEO) }}</span>
-                      <span>红:{{ clampNonNegative(row.channel_sellable?.XIAOHONGSHU) }}</span>
-                    </div>
-                  </template>
-                </el-table-column>
-                <el-table-column label="库存状态" width="110" align="center">
-                  <template #default="{ row }">
-                    <el-tag size="small" :type="stockStatusTagType(row.stock_status)">
-                      {{ stockStatusLabel(row.stock_status) }} ({{ clampNonNegative(row.total_sellable_qty) }})
-                    </el-tag>
-                  </template>
-                </el-table-column>
-              </el-table>
-            </el-card>
+              <div class="aj-table aj-table--compact">
+                <el-table :data="card.skus" style="width: 100%">
+                  <el-table-column prop="sku_code" label="SKU 编码" width="175" />
+                  <el-table-column prop="color_name" label="颜色" width="88" />
+                  <el-table-column prop="size_code" label="尺码" width="64" align="center" />
+                  <el-table-column prop="tag_orig_price" label="吊牌价" width="88" align="right" />
+                  <el-table-column label="日常售卖价 / 福利活动价" min-width="155">
+                    <template #default="{ row }">
+                      <div class="sku-price-cell">
+                        <strong class="aj-num">¥{{ row.daily_sell_price }}</strong>
+                        <StatusBadge
+                          v-if="row.welfare_active && row.welfare_price"
+                          status="fuchsia"
+                          :label="`福利价 ¥${row.welfare_price}`"
+                        />
+                      </div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="抖/猫/视/红可售" min-width="175">
+                    <template #default="{ row }">
+                      <div class="sku-ch-stock aj-num">
+                        <span>抖:{{ clampNonNegative(row.channel_sellable?.DOUYIN) }}</span>
+                        <span>猫:{{ clampNonNegative(row.channel_sellable?.TMALL) }}</span>
+                        <span>视:{{ clampNonNegative(row.channel_sellable?.WECHAT_VIDEO) }}</span>
+                        <span>红:{{ clampNonNegative(row.channel_sellable?.XIAOHONGSHU) }}</span>
+                      </div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="库存状态" width="128" align="center">
+                    <template #default="{ row }">
+                      <StatusBadge
+                        :status="stockBadgeStatus(row.stock_status)"
+                        :label="`${stockStatusLabel(row.stock_status)} (${clampNonNegative(row.total_sellable_qty)})`"
+                      />
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </section>
 
             <!-- 5. 已审核标准应答话术与商品专业 QA（仅展示 APPROVED） -->
-            <el-card shadow="never" class="cs-card" data-testid="cs-approved-scripts-card">
-              <template #header>
-                <div class="section-head">
-                  <span>已审核标准话术与商品专业问答（仅展示 APPROVED 生效条目）</span>
-                  <div class="scripts-toolbar">
-                    <el-checkbox
-                      v-model="includeGeneralScripts"
-                      size="small"
-                      @change="handleToggleGeneralScripts"
-                    >
-                      包含全店通用话术
-                    </el-checkbox>
-                    <el-input
-                      v-model="scriptFilterKeyword"
-                      clearable
-                      size="small"
-                      placeholder="筛选话术主题或正文"
-                      style="width: 185px"
-                    />
-                  </div>
+            <section class="aj-panel" data-testid="cs-approved-scripts-card">
+              <div class="aj-section-head">
+                <div>
+                  <h3 class="aj-section-title">已核准上线标准话术与商品专业问答 (仅展示 APPROVED)</h3>
                 </div>
-              </template>
+                <div class="scripts-toolbar">
+                  <el-checkbox
+                    v-model="includeGeneralScripts"
+                    size="small"
+                    @change="handleToggleGeneralScripts"
+                  >
+                    包含全店通用话术
+                  </el-checkbox>
+                  <el-input
+                    v-model="scriptFilterKeyword"
+                    clearable
+                    size="small"
+                    placeholder="筛选话术主题或正文"
+                    style="width: 185px"
+                  />
+                </div>
+              </div>
 
               <div v-if="filteredScripts.length === 0" class="empty-block">
                 当前款号暂无已审核发布的标准应答话术
@@ -880,22 +871,19 @@ defineExpose({
                 >
                   <div class="script-item__head">
                     <div class="script-item__tags">
-                      <el-tag
-                        size="small"
-                        :type="item.scope === 'SPU_SPECIFIC' ? 'primary' : 'info'"
-                      >
+                      <StatusBadge status="success" label="APPROVED" />
+                      <span class="aj-pill" :class="item.scope === 'SPU_SPECIFIC' ? 'aj-pill--info' : 'aj-pill--muted'">
                         {{ item.scope === 'SPU_SPECIFIC' ? '本款专属' : '全店通用' }}
-                      </el-tag>
-                      <el-tag size="small" type="success" effect="plain">
+                      </span>
+                      <span class="aj-pill aj-pill--violet">
                         {{ item.entry_type === 'PRODUCT_QA' ? '商品专业 QA' : '标准客诉话术' }}
-                      </el-tag>
+                      </span>
                       <strong class="script-theme">{{ item.issue_theme_tag }}</strong>
                     </div>
 
                     <el-button
                       size="small"
                       :type="copiedKey === `script:${item.id}` ? 'success' : 'primary'"
-                      plain
                       :icon="copiedKey === `script:${item.id}` ? Check : CopyDocument"
                       :data-testid="`copy-script-btn-${item.id}`"
                       @click="handleCopyText(`script:${item.id}`, item.approved_standard_text)"
@@ -906,15 +894,15 @@ defineExpose({
                   <p class="script-item__text">{{ item.approved_standard_text }}</p>
                 </div>
               </div>
-            </el-card>
+            </section>
           </template>
 
-          <el-card v-else shadow="never" class="cs-card cs-empty-state">
-            <div class="cs-empty-state__title">欢迎使用一线客服款号参数秒查助手</div>
+          <section v-else class="aj-panel cs-empty-state">
+            <div class="cs-empty-state__title">欢迎使用客服 AI 赋能助手</div>
             <p class="cs-empty-state__desc">
-              请在左侧输入框录入货号（如 <code>SPU-2026AW-088</code>）、SKU 编码、平台商品 ID 或商品简称后按回车，系统将在 500ms 内完整呈现吊牌成分、实测尺码、洗护说明、实时可售库存与一键复制标准话术。
+              请在左侧粘贴局部细节图（Ctrl+V），或录入货号（如 <code>SPU-2026AW-088</code>）、SKU 编码、平台商品 ID 或商品简称后按回车，系统将在毫秒级呈现吊牌成分、实测尺码、洗护说明、实时可售库存与已核准标准话术。
             </p>
-          </el-card>
+          </section>
         </el-skeleton>
       </div>
     </div>
@@ -922,47 +910,6 @@ defineExpose({
 </template>
 
 <style scoped>
-.cs-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.cs-hero {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.cs-hero__title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.cs-hero__title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.cs-hero__subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: #64748b;
-}
-
-.cs-hero__right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-
 .cs-perf-pills {
   display: flex;
   align-items: center;
@@ -972,8 +919,8 @@ defineExpose({
 
 .cs-workspace {
   display: grid;
-  grid-template-columns: 330px minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(350px, 0.42fr) minmax(0, 0.58fr);
+  gap: var(--aj-gap);
   align-items: start;
 }
 
@@ -981,17 +928,14 @@ defineExpose({
 .cs-right-col {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--aj-gap);
   min-width: 0;
 }
 
-.cs-card {
-  border-radius: 10px;
-  border-color: #e2e8f0;
-}
-
-.full-h {
-  height: 100%;
+.cs-search-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .cs-search-block,
@@ -1003,37 +947,33 @@ defineExpose({
   gap: 8px;
 }
 
-.channel-block,
-.recent-block,
-.candidate-block {
-  margin-top: 14px;
-}
-
 .block-label {
-  font-size: 12px;
-  font-weight: 700;
-  color: #475569;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aj-ink-2);
 }
 
 .search-input-row {
   display: flex;
-  gap: 6px;
+  gap: 8px;
 }
 
 .cs-search-input {
   flex: 1;
   min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--aj-line-strong);
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface);
   font-size: 13px;
-  color: #0f172a;
+  color: var(--aj-ink);
+  transition: border-color var(--aj-dur-hover) var(--aj-ease-standard);
 }
 
 .cs-search-input:focus {
   outline: none;
-  border-color: #2563eb;
+  border-color: var(--aj-focus);
 }
 
 .channel-pills,
@@ -1045,21 +985,27 @@ defineExpose({
 
 .channel-pill,
 .recent-pill {
-  border: 1px solid #e2e8f0;
-  background-color: #f8fafc;
-  color: #475569;
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
+  color: var(--aj-ink-2);
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--aj-r-full);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  transition:
+    border-color var(--aj-dur-hover) var(--aj-ease-standard),
+    background-color var(--aj-dur-hover) var(--aj-ease-standard),
+    color var(--aj-dur-hover) var(--aj-ease-standard);
 }
 
 .channel-pill.is-active,
 .recent-pill.is-active {
-  background-color: #2563eb;
-  border-color: #2563eb;
-  color: #ffffff;
+  background-color: var(--aj-ink);
+  border-color: var(--aj-ink);
+  color: var(--aj-on-hero);
 }
 
 .candidate-block__head {
@@ -1069,45 +1015,47 @@ defineExpose({
 }
 
 .searching-hint {
-  font-size: 11px;
-  color: #2563eb;
+  font-size: 11.5px;
+  color: var(--aj-cobalt-ink);
 }
 
 .candidate-empty {
   padding: 14px;
   text-align: center;
-  font-size: 12px;
-  color: #94a3b8;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--aj-ink-3);
+  border: 1px dashed var(--aj-line-strong);
+  border-radius: var(--aj-r-md);
 }
 
 .candidate-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 340px;
+  max-height: 300px;
   overflow-y: auto;
 }
 
 .candidate-item {
   width: 100%;
   text-align: left;
-  border: 1px solid #e2e8f0;
-  background-color: #f8fafc;
-  border-radius: 8px;
-  padding: 10px;
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
+  border-radius: var(--aj-r-md);
+  padding: 10px 12px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  transition: border-color 0.15s ease;
+  transition:
+    border-color var(--aj-dur-hover) var(--aj-ease-standard),
+    background-color var(--aj-dur-hover) var(--aj-ease-standard);
 }
 
 .candidate-item:hover,
 .candidate-item.is-active {
-  border-color: #2563eb;
-  background-color: #eff6ff;
+  border-color: var(--aj-cobalt);
+  background-color: var(--aj-cobalt-tint);
 }
 
 .candidate-item__top {
@@ -1115,53 +1063,18 @@ defineExpose({
   justify-content: space-between;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .candidate-item__name {
   font-size: 13px;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--aj-ink);
 }
 
 .candidate-item__meta {
-  font-size: 11px;
-  color: #64748b;
-}
-
-.v12-slot-card {
-  background-color: #f8fafc;
-  border-style: dashed;
-}
-
-.v12-slot {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-}
-
-.v12-slot__icon {
-  font-size: 22px;
-  color: #64748b;
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-
-.v12-slot__title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 700;
-  color: #334155;
-  flex-wrap: wrap;
-}
-
-.v12-slot__desc {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #64748b;
-  line-height: 1.5;
+  font-size: 11.5px;
+  color: var(--aj-ink-3);
 }
 
 .card-header {
@@ -1171,106 +1084,86 @@ defineExpose({
   flex-wrap: wrap;
 }
 
-.card-header__code-row {
+.card-header__main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.card-header__badges,
+.channel-stock-chips {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
-.card-spu-code {
-  font-size: 16px;
-  font-weight: 700;
-  color: #1d4ed8;
-}
-
-.card-title {
-  margin: 8px 0 4px;
-  font-size: 17px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
 .card-sub-meta {
-  font-size: 12px;
-  color: #475569;
+  font-size: 12.5px;
+  color: var(--aj-ink-2);
   display: flex;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .card-price-box {
   min-width: 190px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
   display: flex;
   flex-direction: column;
   gap: 6px;
+  align-self: flex-start;
 }
 
 .price-line {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .price-label {
-  color: #64748b;
+  color: var(--aj-ink-3);
 }
 
 .price-daily {
-  font-size: 15px;
-  color: #dc2626;
+  font-size: 16px;
+  color: var(--aj-ink);
 }
 
 .price-tag {
-  color: #64748b;
+  color: var(--aj-ink-3);
   text-decoration: line-through;
 }
 
 .stock-total {
-  color: #15803d;
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  font-size: 14px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.section-hint {
-  font-size: 12px;
-  font-weight: 400;
-  color: #64748b;
+  color: var(--aj-emerald-ink);
 }
 
 .snippet-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 10px;
 }
 
 .snippet-card {
-  padding: 12px;
-  border-radius: 8px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
 .snippet-card.is-unready {
-  background-color: #fffbeb;
-  border-color: #fde68a;
+  background-color: var(--aj-sun-tint);
+  border-color: rgba(255, 184, 0, 0.35);
 }
 
 .snippet-card__head {
@@ -1279,18 +1172,15 @@ defineExpose({
   justify-content: space-between;
   gap: 8px;
   font-size: 13px;
+  color: var(--aj-ink);
 }
 
 .snippet-card__text {
   margin: 0;
-  font-size: 12px;
-  color: #334155;
+  font-size: 12.5px;
+  color: var(--aj-ink-2);
   line-height: 1.6;
   white-space: pre-wrap;
-}
-
-.info-row {
-  row-gap: 14px;
 }
 
 .detail-group {
@@ -1300,19 +1190,19 @@ defineExpose({
 }
 
 .detail-subtitle {
-  font-size: 12px;
-  font-weight: 700;
-  color: #475569;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aj-ink-2);
 }
 
 .composition-summary {
   padding: 10px 12px;
-  border-radius: 8px;
-  background-color: #eff6ff;
-  border: 1px solid #bfdbfe;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-cobalt-tint);
+  border: 1px solid rgba(45, 91, 255, 0.22);
   font-size: 13px;
   font-weight: 600;
-  color: #1e3a8a;
+  color: var(--aj-cobalt-ink);
 }
 
 .part-chips {
@@ -1322,20 +1212,20 @@ defineExpose({
 }
 
 .part-chip {
-  font-size: 12px;
-  color: #334155;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background-color: #f8fafc;
+  font-size: 12.5px;
+  color: var(--aj-ink);
+  padding: 6px 10px;
+  border-radius: var(--aj-r-sm);
+  background-color: var(--aj-surface-sunken);
 }
 
 .wash-care-box {
   padding: 10px 12px;
-  border-radius: 8px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
-  font-size: 12px;
-  color: #1e293b;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
+  font-size: 12.5px;
+  color: var(--aj-ink);
   line-height: 1.6;
 }
 
@@ -1350,58 +1240,60 @@ defineExpose({
   align-items: flex-start;
   gap: 6px;
   padding: 8px 10px;
-  border-radius: 8px;
-  background-color: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-sun-tint);
+  border: 1px solid rgba(255, 184, 0, 0.35);
+  color: var(--aj-sun-ink);
   font-size: 12px;
   line-height: 1.5;
 }
 
 .size-table-wrap {
   overflow-x: auto;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  border: 1px solid var(--aj-line);
+  border-radius: var(--aj-r-md);
 }
 
 .size-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .size-table th {
-  background-color: #f8fafc;
-  color: #334155;
+  background-color: var(--aj-surface-sunken);
+  color: var(--aj-ink-2);
+  font-weight: 500;
   padding: 8px 10px;
   text-align: left;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--aj-line);
 }
 
 .size-table td {
   padding: 8px 10px;
-  border-bottom: 1px solid #f1f5f9;
-  color: #1e293b;
+  border-bottom: 1px solid var(--aj-line);
+  color: var(--aj-ink);
 }
 
 .channel-totals {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .ch-total-pill {
   font-size: 12px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background-color: #f1f5f9;
-  color: #475569;
+  font-weight: 500;
+  padding: 3px 10px;
+  border-radius: var(--aj-r-full);
+  background-color: var(--aj-surface-sunken);
+  color: var(--aj-ink-2);
 }
 
 .ch-total-pill.is-focused {
-  background-color: #dbeafe;
-  color: #1d4ed8;
+  background-color: var(--aj-cobalt-tint);
+  color: var(--aj-cobalt-ink);
+  font-weight: 600;
 }
 
 .sku-price-cell {
@@ -1415,7 +1307,6 @@ defineExpose({
   display: flex;
   gap: 8px;
   font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .scripts-toolbar {
@@ -1432,10 +1323,10 @@ defineExpose({
 }
 
 .script-item {
-  padding: 12px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background-color: #f8fafc;
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1458,13 +1349,13 @@ defineExpose({
 
 .script-theme {
   font-size: 13px;
-  color: #0f172a;
+  color: var(--aj-ink);
 }
 
 .script-item__text {
   margin: 0;
   font-size: 13px;
-  color: #1e293b;
+  color: var(--aj-ink);
   line-height: 1.6;
   white-space: pre-wrap;
 }
@@ -1472,19 +1363,19 @@ defineExpose({
 .empty-block {
   padding: 20px;
   text-align: center;
-  font-size: 12px;
-  color: #64748b;
+  font-size: 12.5px;
+  color: var(--aj-ink-3);
 }
 
 .cs-empty-state {
-  padding: 36px 24px;
+  padding: 40px 24px;
   text-align: center;
 }
 
 .cs-empty-state__title {
   font-size: 16px;
-  font-weight: 700;
-  color: #0f172a;
+  font-weight: 600;
+  color: var(--aj-ink);
   margin-bottom: 8px;
 }
 
@@ -1492,23 +1383,15 @@ defineExpose({
   margin: 0 auto;
   max-width: 560px;
   font-size: 13px;
-  color: #64748b;
+  color: var(--aj-ink-2);
   line-height: 1.7;
 }
 
-.mt-10 {
-  margin-top: 8px;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
 .fw-bold {
-  font-weight: 700;
+  font-weight: 600;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1080px) {
   .cs-workspace {
     grid-template-columns: 1fr;
   }

@@ -34,8 +34,15 @@ import {
   type RateLimitErrorDetail,
   type RiskChannelCode,
 } from '@/api/riskCompliance'
+import AjChannelChip from '@/components/AjChannelChip.vue'
+import AjGarmentCell from '@/components/AjGarmentCell.vue'
+import AjKpiCard from '@/components/AjKpiCard.vue'
+import AjPageHeader from '@/components/AjPageHeader.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import BannerLinkPatrolPanel from '@/components/BannerLinkPatrolPanel.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
+import { shouldAnimateRouteEnter } from '@/composables/useAtelierMotion'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
@@ -50,7 +57,10 @@ interface PromoTierFormRow {
   reduce_amt: string
 }
 
+type RiskTabKey = 'priceLedger' | 'promoCalc' | 'liveScript' | 'shopPatrol' | 'bannerPatrol'
+
 const authStore = useAuthStore()
+const animateEnter = shouldAnimateRouteEnter('page010-risk')
 
 const CHANNELS: { code: RiskChannelCode; label: string }[] = [
   { code: 'TMALL', label: '天猫旗舰店' },
@@ -67,9 +77,15 @@ const SCAN_SCOPE_OPTIONS: { code: PatrolScanScope; label: string; badge: string 
   { code: 'BANNER_LINK', label: '首页海报死链与货号匹配', badge: 'CHK-017 黄' },
 ]
 
-const activeTab = ref<'priceLedger' | 'promoCalc' | 'liveScript' | 'shopPatrol' | 'bannerPatrol'>(
-  'priceLedger',
-)
+const TAB_OPTIONS: AjSegmentedOption[] = [
+  { value: 'priceLedger', label: '四级价格台账', testId: 'risk-tab-priceLedger' },
+  { value: 'promoCalc', label: '满减券后价复算', testId: 'risk-tab-promoCalc' },
+  { value: 'liveScript', label: '直播话术预检', testId: 'risk-tab-liveScript' },
+  { value: 'shopPatrol', label: '全维防打假巡店', testId: 'risk-tab-shopPatrol' },
+  { value: 'bannerPatrol', label: '海报死链巡检', testId: 'risk-tab-bannerPatrol' },
+]
+
+const activeTab = ref<RiskTabKey>('priceLedger')
 
 // =========================================================================
 // Tab 1: 四级价格台账与福利款报备 (API-023)
@@ -134,7 +150,7 @@ const lastPriceOperateResp = ref<PriceLedgerResponse | null>(null)
 
 // SmartBizTable 列定义：显式标记 unit_cost_price sensitiveCost=true，未授权角色物理裁剪
 const ledgerColumns: SmartBizTableColumn[] = [
-  { prop: 'sku_code', label: 'SKU / 货号与规格', width: 210, fixed: 'left', slotName: 'skuInfo' },
+  { prop: 'sku_code', label: 'SKU / 货号与规格', minWidth: 215, fixed: 'left', slotName: 'skuInfo' },
   { prop: 'tag_orig_price', label: '① 吊牌原价', width: 112, align: 'right', slotName: 'tagPrice' },
   { prop: 'daily_sell_price', label: '② 核准日常价', width: 120, align: 'right', slotName: 'sellPrice' },
   { prop: 'promo_floor_price', label: '③ 保护底价', width: 115, align: 'right', slotName: 'floorPrice' },
@@ -147,8 +163,8 @@ const ledgerColumns: SmartBizTableColumn[] = [
     sensitiveCost: true,
     slotName: 'costPrice',
   },
-  { prop: 'price_freeze_flag', label: '风控冻结态', width: 145, align: 'center', slotName: 'freezeCol' },
-  { prop: 'actions', label: '台账操作', width: 235, fixed: 'right', slotName: 'rowActions' },
+  { prop: 'price_freeze_flag', label: '风控冻结态', width: 150, align: 'center', slotName: 'freezeCol' },
+  { prop: 'actions', label: '台账操作', width: 220, fixed: 'right', slotName: 'rowActions' },
 ]
 
 const ledgerTableRows = computed<Record<string, unknown>[]>(
@@ -446,7 +462,7 @@ const scriptTicketNos = computed<string[]>(() => {
 })
 
 /**
- * 安全分段高亮：纯 Vue 数组切片渲染，0 v-html XSS 风险
+ * 安全分段高亮：纯 Vue 数组切片渲染，零原始 HTML 注入风险
  */
 const highlightedScriptSegments = computed<HighlightSegment[]>(() => {
   const source = scriptForm.text
@@ -560,17 +576,17 @@ const patrolScanning = ref<boolean>(false)
 const patrolRateLimitError = ref<RateLimitErrorDetail | null>(null)
 const patrolReport = ref<PatrolScanResponse | null>(null)
 
-function severityTagType(sev: string): 'danger' | 'warning' | 'primary' | 'info' {
+function severityBadgeStatus(sev: string): BadgeStatus {
   if (sev === 'HIGH') {
-    return 'danger'
+    return 'HIGH'
   }
   if (sev === 'MEDIUM') {
-    return 'warning'
+    return 'MEDIUM'
   }
   if (sev === 'LOW') {
-    return 'primary'
+    return 'LOW'
   }
-  return 'info'
+  return 'muted'
 }
 
 async function handleRunShopPatrol(): Promise<void> {
@@ -614,6 +630,29 @@ async function handleRunShopPatrol(): Promise<void> {
   }
 }
 
+// =========================================================================
+// 顶部 4-KPI 概览数据（1 深炭主卡 + 3 白卡）
+// =========================================================================
+const frozenSkuCount = computed<number>(
+  () => ledgerRows.value.filter((row) => row.price_freeze_flag).length,
+)
+
+const highRiskTotal = computed<number>(() => {
+  const fromPatrol = patrolReport.value?.hit_summary.HIGH ?? 0
+  const fromPromo = promoResult.value?.error_count ?? 0
+  const fromScript = scriptReplacements.value.length
+  return Math.max(frozenSkuCount.value, fromPatrol) + fromPromo + fromScript
+})
+
+const headerSubtitle = computed<string>(
+  () =>
+    `当前监管 ${ledgerTotal.value || ledgerRows.value.length} 条 SKU 台账，${highRiskTotal.value} 项高风险待处置，直播手卡实时扫描 ${scriptReplacements.value.length} 处违禁词`,
+)
+
+function handleQuickShopPatrol(): void {
+  activeTab.value = 'shopPatrol'
+}
+
 onMounted(() => {
   if (authStore.hasPerm(['ops:price:read', 'ops:price:apply', 'ops:price:approve'])) {
     void fetchPriceLedger()
@@ -626,34 +665,102 @@ defineExpose({
 </script>
 
 <template>
-  <div class="risk-compliance-page" data-testid="risk-compliance-page">
-    <!-- 顶部横幅 -->
-    <section class="page-hero">
-      <div>
-        <div class="hero-tags">
-          <span class="page-id-badge">PAGE-010</span>
-          <span class="redline-badge">
-            6 大红色高压线 (CHK-008/011/018/020/021/022) + 尺码表蓝灯 (CHK-019)
-          </span>
-        </div>
-        <h2 class="page-title">店铺合规巡检与价格 / 促销 / 直播话术风控中心</h2>
-        <p class="page-subtitle">
-          一站式管控四级价格台账与福利款特批冻结、跨店满减叠加券后价实时纯 Decimal 复算与过期巡检、直播话术手卡违禁词高亮替换及全店防打假巡检。
-        </p>
-      </div>
+  <div class="aj-page risk-compliance-page" data-testid="risk-compliance-page">
+    <!-- 顶部页头 + 分段控件 -->
+    <AjPageHeader
+      title="店铺合规与风控巡检中心"
+      :subtitle="headerSubtitle"
+      page-id="PAGE-010"
+      badge="6 大红灯高压线"
+    >
+      <template #actions>
+        <AjSegmented
+          v-model="activeTab"
+          :options="TAB_OPTIONS"
+          tone="dark"
+          aria-label="风控巡检功能分区"
+          data-testid="risk-tabs"
+        />
+        <el-button
+          v-perm="'ops:patrol:scan'"
+          type="primary"
+          @click="handleQuickShopPatrol"
+        >
+          全店合规巡检
+        </el-button>
+      </template>
+    </AjPageHeader>
+
+    <!-- 4 卡指标行：唯一 1 张深炭主卡 + 3 张白卡 -->
+    <section class="aj-kpi-grid" aria-label="店铺合规风控核心指标">
+      <AjKpiCard
+        variant="hero"
+        label="今日巡检在管 SKU"
+        :value="ledgerTotal || ledgerRows.length"
+        unit="条"
+        delta="6 大红灯防线实时守卫"
+        delta-tone="champagne"
+        :spark-data="[84, 96, 92, 108, 118, 128]"
+        :animate-enter="animateEnter"
+        :stagger-index="0"
+      />
+      <AjKpiCard
+        label="6 大红灯拦截"
+        :value="highRiskTotal"
+        unit="项"
+        dot-tone="danger"
+        :pulse="highRiskTotal > 0"
+        delta="CHK-008 / 011 / 021 / 022"
+        :delta-tone="highRiskTotal > 0 ? 'down' : 'up'"
+        :spark-data="[4, 3, 5, 2, 3, Math.max(1, highRiskTotal)]"
+        spark-color="#E5484D"
+        :animate-enter="animateEnter"
+        :stagger-index="1"
+      />
+      <AjKpiCard
+        label="红灯冻结 SKU"
+        :value="frozenSkuCount"
+        unit="款"
+        dot-tone="warning"
+        delta="含过期福利款自动锁价"
+        delta-tone="neutral"
+        :spark-data="[2, 3, 2, 4, 3, Math.max(1, frozenSkuCount)]"
+        spark-color="#FFB800"
+        :animate-enter="animateEnter"
+        :stagger-index="2"
+      />
+      <AjKpiCard
+        label="话术预检与巡店提示"
+        :value="(patrolReport?.hit_summary.LOW ?? 0) + scriptReplacements.length"
+        unit="处"
+        dot-tone="info"
+        delta="CHK-017 / CHK-019"
+        delta-tone="neutral"
+        :spark-data="[1, 2, 1, 3, 2, 1]"
+        spark-color="#2D5BFF"
+        :animate-enter="animateEnter"
+        :stagger-index="3"
+      />
     </section>
 
-    <!-- 四大功能分区 Tab -->
-    <el-tabs v-model="activeTab" type="border-card" class="risk-tabs" data-testid="risk-tabs">
-      <!-- ==================== Tab 1: 四级价格台账与福利款报备 ==================== -->
-      <el-tab-pane label="1. 四级价格台账与福利款报备 (CHK-008/020)" name="priceLedger">
-        <div class="tab-content" data-testid="tab-price-ledger">
+    <!-- ==================== Tab 1: 四级价格台账与福利款报备 ==================== -->
+    <section
+      v-show="activeTab === 'priceLedger'"
+      class="tab-stack"
+      data-testid="tab-price-ledger"
+    >
+      <div class="aj-panel">
+        <div class="aj-section-head">
+          <div>
+            <h3 class="aj-section-title">四级价格台账与福利款特批冻结 (CHK-008 / CHK-020)</h3>
+            <span class="aj-section-sub">未授权角色由后端及前端双重物理裁剪敏感成本列</span>
+          </div>
           <div class="filter-bar">
             <el-input
               v-model="ledgerFilters.keyword"
               placeholder="按 SPU/SKU 货号或款名检索"
               clearable
-              style="width: 240px"
+              style="width: 230px"
               @keyup.enter="handleLedgerSearch"
             >
               <template #prefix>
@@ -661,683 +768,716 @@ defineExpose({
               </template>
             </el-input>
             <el-checkbox v-model="ledgerFilters.price_freeze_only" @change="handleLedgerSearch">
-              仅看红灯冻结 SKU
+              仅看红灯冻结
             </el-checkbox>
             <el-checkbox v-model="ledgerFilters.welfare_only" @change="handleLedgerSearch">
               仅看福利款备案
             </el-checkbox>
-            <el-button type="primary" plain :icon="Search" @click="handleLedgerSearch">
-              查询
-            </el-button>
+            <el-button plain :icon="Search" @click="handleLedgerSearch">查询</el-button>
             <el-button plain :icon="Refresh" @click="fetchPriceLedger">刷新</el-button>
           </div>
+        </div>
 
-          <el-alert
-            v-if="ledgerError"
-            :title="ledgerError"
-            type="error"
-            show-icon
-            style="margin-bottom: 12px"
-          />
+        <el-alert
+          v-if="ledgerError"
+          :title="ledgerError"
+          type="error"
+          show-icon
+          style="margin-bottom: 12px"
+        />
 
-          <SmartBizTable
-            :data="ledgerTableRows"
-            :columns="ledgerColumns"
-            :loading="loadingLedger"
-            :show-mask-notice="true"
-            row-key="sku_id"
-            data-testid="price-ledger-table"
-          >
-            <template #skuInfo="{ row }">
-              <div class="sku-cell">
-                <strong>{{ asLedgerRow(row).sku_code }}</strong>
-                <div class="sku-sub">
-                  {{ asLedgerRow(row).spu_code }} · {{ asLedgerRow(row).color_name }} /
-                  {{ asLedgerRow(row).size_code }} · v{{ asLedgerRow(row).version }}
-                </div>
+        <SmartBizTable
+          :data="ledgerTableRows"
+          :columns="ledgerColumns"
+          :loading="loadingLedger"
+          :show-mask-notice="true"
+          density="compact"
+          row-key="sku_id"
+          data-testid="price-ledger-table"
+        >
+          <template #skuInfo="{ row }">
+            <AjGarmentCell
+              :title="asLedgerRow(row).sku_code"
+              :code="asLedgerRow(row).spu_code"
+              :subtitle="`${asLedgerRow(row).color_name} / ${asLedgerRow(row).size_code} · v${asLedgerRow(row).version}`"
+              compact
+            />
+          </template>
+
+          <template #tagPrice="{ row }">
+            <span class="aj-num">¥{{ asLedgerRow(row).tag_orig_price }}</span>
+          </template>
+
+          <template #sellPrice="{ row }">
+            <strong class="aj-num">¥{{ asLedgerRow(row).daily_sell_price }}</strong>
+          </template>
+
+          <template #floorPrice="{ row }">
+            <span class="aj-num floor-price">¥{{ asLedgerRow(row).promo_floor_price }}</span>
+          </template>
+
+          <template #welfareCol="{ row }">
+            <div v-if="asLedgerRow(row).welfare_registered" class="welfare-cell">
+              <StatusBadge
+                :status="isWelfareExpiredRow(asLedgerRow(row)) ? 'danger' : 'success'"
+                :label="`福利价 ¥${asLedgerRow(row).welfare_price} · ${isWelfareExpiredRow(asLedgerRow(row)) ? '已过期(须恢复原价)' : '有效期内豁免'}`"
+              />
+              <div v-if="asLedgerRow(row).welfare_valid_until" class="sku-sub aj-num">
+                截止：{{ asLedgerRow(row).welfare_valid_until }}
               </div>
-            </template>
+            </div>
+            <span v-else class="muted">未备案福利款</span>
+          </template>
 
-            <template #tagPrice="{ row }">
-              <span class="mono-num">¥{{ asLedgerRow(row).tag_orig_price }}</span>
-            </template>
+          <template #costPrice="{ row }">
+            <span class="aj-num">
+              {{ asLedgerRow(row).unit_cost_price ? `¥${asLedgerRow(row).unit_cost_price}` : '—' }}
+            </span>
+          </template>
 
-            <template #sellPrice="{ row }">
-              <strong class="mono-num">¥{{ asLedgerRow(row).daily_sell_price }}</strong>
-            </template>
+          <template #freezeCol="{ row }">
+            <span
+              v-if="asLedgerRow(row).price_freeze_flag"
+              class="aj-pill aj-pill--danger"
+              :data-testid="`freeze-badge-${asLedgerRow(row).sku_code}`"
+            >
+              <span class="aj-pill__dot aj-breathe-dot" />
+              <el-icon><Lock /></el-icon>
+              <span>红灯冻结 (CHK-008)</span>
+            </span>
+            <StatusBadge v-else status="success" label="正常在售" />
+          </template>
 
-            <template #floorPrice="{ row }">
-              <span class="mono-num floor-price">¥{{ asLedgerRow(row).promo_floor_price }}</span>
-            </template>
-
-            <template #welfareCol="{ row }">
-              <div v-if="asLedgerRow(row).welfare_registered" class="welfare-cell">
-                <el-tag
-                  :type="isWelfareExpiredRow(asLedgerRow(row)) ? 'danger' : 'success'"
-                  size="small"
-                  effect="dark"
-                >
-                  福利价 ¥{{ asLedgerRow(row).welfare_price }} ·
-                  {{ isWelfareExpiredRow(asLedgerRow(row)) ? '已过期(须恢复原价)' : '有效期内豁免' }}
-                </el-tag>
-                <div v-if="asLedgerRow(row).welfare_valid_until" class="sku-sub">
-                  截止：{{ asLedgerRow(row).welfare_valid_until }}
-                </div>
-              </div>
-              <span v-else class="muted">未备案福利款</span>
-            </template>
-
-            <template #costPrice="{ row }">
-              <span class="mono-num">
-                {{ asLedgerRow(row).unit_cost_price ? `¥${asLedgerRow(row).unit_cost_price}` : '—' }}
-              </span>
-            </template>
-
-            <template #freezeCol="{ row }">
-              <el-tag
-                v-if="asLedgerRow(row).price_freeze_flag"
-                type="danger"
-                effect="dark"
+          <template #rowActions="{ row }">
+            <div class="row-actions">
+              <el-button
+                v-perm="['ops:price:apply', 'ops:price:approve']"
+                link
+                type="primary"
                 size="small"
-                :data-testid="`freeze-badge-${asLedgerRow(row).sku_code}`"
+                :icon="Edit"
+                :data-testid="`edit-price-btn-${asLedgerRow(row).sku_code}`"
+                @click="openPriceDrawer(asLedgerRow(row), 'UPDATE_PRICE')"
               >
-                <el-icon><Lock /></el-icon> 红灯冻结 (CHK-008)
-              </el-tag>
-              <el-tag v-else type="success" size="small" effect="plain">正常在售</el-tag>
-            </template>
-
-            <template #rowActions="{ row }">
-              <div class="row-actions">
-                <el-button
-                  v-perm="['ops:price:apply', 'ops:price:approve']"
-                  link
-                  type="primary"
-                  size="small"
-                  :icon="Edit"
-                  :data-testid="`edit-price-btn-${asLedgerRow(row).sku_code}`"
-                  @click="openPriceDrawer(asLedgerRow(row), 'UPDATE_PRICE')"
-                >
-                  调价
-                </el-button>
-                <el-button
-                  v-perm="'ops:price:approve'"
-                  link
-                  type="warning"
-                  size="small"
-                  :data-testid="`register-welfare-btn-${asLedgerRow(row).sku_code}`"
-                  @click="openPriceDrawer(asLedgerRow(row), 'REGISTER_WELFARE')"
-                >
-                  审批福利款
-                </el-button>
-                <el-button
-                  v-if="asLedgerRow(row).price_freeze_flag"
-                  v-perm="'ops:price:approve'"
-                  link
-                  type="success"
-                  size="small"
-                  :data-testid="`unfreeze-btn-${asLedgerRow(row).sku_code}`"
-                  @click="openPriceDrawer(asLedgerRow(row), 'UNFREEZE_AFTER_FIX')"
-                >
-                  复核解冻
-                </el-button>
-              </div>
-            </template>
-          </SmartBizTable>
-
-          <div
-            v-if="ledgerTotal > ledgerFilters.page_size"
-            class="pager-bar"
-            data-testid="ledger-pagination"
-          >
-            <el-pagination
-              v-model:current-page="ledgerFilters.page"
-              v-model:page-size="ledgerFilters.page_size"
-              :total="ledgerTotal"
-              :page-sizes="[20, 50, 100]"
-              layout="total, sizes, prev, pager, next"
-              @change="fetchPriceLedger"
-            />
-          </div>
-
-          <!-- 价格与主图展示价巡检区 (PATROL_PRICE_LEDGER -> CHK-008 / CHK-020) -->
-          <div class="sub-panel" data-testid="price-patrol-panel">
-            <div class="sub-panel-header">
-              <strong>线上售卖价 & 主图展示价即时巡检 (CHK-008 / CHK-020)</strong>
-              <span class="sub-hint">
-                未备案低价或过期福利款自动置 price_freeze_flag=TRUE 并触发 CHK-008；氛围图展示价不符触发 CHK-020
-              </span>
-            </div>
-            <div class="patrol-inline-form">
-              <el-input
-                v-model="pricePatrolForm.sku_code"
-                placeholder="SKU 编码 (如 SKU-088-CAM-M)"
-                style="width: 210px"
-                data-testid="price-patrol-sku-input"
-              />
-              <el-select v-model="pricePatrolForm.channel_code" style="width: 145px">
-                <el-option
-                  v-for="ch in CHANNELS"
-                  :key="ch.code"
-                  :label="ch.label"
-                  :value="ch.code"
-                />
-              </el-select>
-              <el-input
-                v-model="pricePatrolForm.online_sell_price"
-                placeholder="线上实售价 (元)"
-                style="width: 145px"
-                data-testid="price-patrol-sell-input"
-              />
-              <el-input
-                v-model="pricePatrolForm.display_price"
-                placeholder="主图展示价 OCR (元)"
-                style="width: 165px"
-                data-testid="price-patrol-display-input"
-              />
-              <el-button
-                v-perm="['ops:price:apply', 'ops:price:approve', 'ops:patrol:scan']"
-                type="danger"
-                :loading="pricePatrolling"
-                data-testid="run-price-patrol-btn"
-                @click="handleRunPricePatrol"
-              >
-                执行价格红灯巡检
+                调价
               </el-button>
-            </div>
-
-            <div
-              v-if="lastPriceOperateResp && lastPriceOperateResp.patrol_results.length > 0"
-              class="findings-list"
-              data-testid="price-patrol-findings"
-            >
-              <div
-                v-for="item in lastPriceOperateResp.patrol_results"
-                :key="`${item.sku_code}-${item.channel_code}`"
-                class="finding-card"
-                :class="item.reasons.length > 0 ? 'finding-card--high' : 'finding-card--ok'"
-              >
-                <div class="finding-head">
-                  <div class="finding-left">
-                    <strong>{{ item.sku_code }} ({{ item.channel_code }})</strong>
-                    <span class="sku-sub">锚定价 ¥{{ item.expected_anchor_price }}</span>
-                    <el-tag v-if="item.price_freeze_flag" type="danger" effect="dark" size="small">
-                      已冻结新活动
-                    </el-tag>
-                    <el-tag v-if="item.is_exempt_welfare" type="success" size="small">
-                      有效福利款豁免
-                    </el-tag>
-                  </div>
-                  <div class="ticket-chips">
-                    <el-tag
-                      v-for="tno in item.ticket_nos"
-                      :key="tno"
-                      type="danger"
-                      effect="dark"
-                      size="small"
-                    >
-                      {{ tno }}
-                    </el-tag>
-                  </div>
-                </div>
-                <p class="finding-body">
-                  {{ item.reasons.length > 0 ? item.reasons.join('；') : '价格与展示价均核对无误' }}
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </el-tab-pane>
-
-      <!-- ==================== Tab 2: 满减叠加券后价实时复算器 ==================== -->
-      <el-tab-pane label="2. 满减券后价实时复算与到期巡检 (CHK-022)" name="promoCalc">
-        <div class="tab-content" data-testid="tab-promo-calc">
-          <div v-if="promo40002Error" class="error-banner-red" data-testid="promo-40002-banner">
-            <strong>40002 满减阶梯规则自相矛盾：</strong>{{ promo40002Error }}
-          </div>
-
-          <div class="calc-grid">
-            <el-form label-position="top" class="calc-form-card">
-              <div class="form-row-3">
-                <el-form-item label="活动编号">
-                  <el-input v-model="promoForm.activity_id" />
-                </el-form-item>
-                <el-form-item label="目标渠道">
-                  <el-select v-model="promoForm.channel_code" style="width: 100%">
-                    <el-option
-                      v-for="ch in CHANNELS"
-                      :key="ch.code"
-                      :label="ch.label"
-                      :value="ch.code"
-                    />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="参与活动 SKU 编码" required>
-                  <el-input
-                    v-model="promoForm.sku_code"
-                    placeholder="如 SKU-088-CAM-M"
-                    data-testid="promo-sku-input"
-                  />
-                </el-form-item>
-              </div>
-
-              <div class="form-row-3">
-                <el-form-item label="活动标价 (元)">
-                  <el-input v-model="promoForm.activity_price" data-testid="promo-activity-price" />
-                </el-form-item>
-                <el-form-item label="页面宣传券后到手价 (元)" required>
-                  <el-input
-                    v-model="promoForm.page_claimed_final_price"
-                    data-testid="promo-claimed-price"
-                  />
-                </el-form-item>
-                <el-form-item label="满减计算模式">
-                  <el-select v-model="promoForm.full_reduce_mode" style="width: 100%">
-                    <el-option label="阶梯满减 (TIERED)" value="TIERED" />
-                    <el-option label="每满 X 减 Y (EVERY_STEP)" value="EVERY_STEP" />
-                    <el-option label="凑单平行满减 (PROPORTIONAL_POOL)" value="PROPORTIONAL_POOL" />
-                    <el-option label="无满减 (NONE)" value="NONE" />
-                  </el-select>
-                </el-form-item>
-              </div>
-
-              <div v-if="isStepOrPoolMode" class="form-row-2">
-                <el-form-item label="满减门槛 X (元)">
-                  <el-input v-model="promoForm.step_threshold" />
-                </el-form-item>
-                <el-form-item label="满减扣减 Y (元)">
-                  <el-input v-model="promoForm.step_reduce_amt" />
-                </el-form-item>
-              </div>
-
-              <div v-if="promoForm.full_reduce_mode === 'TIERED'" class="tiers-box">
-                <div class="tiers-header">
-                  <strong>阶梯满减档位配置（严格递增，防矛盾 40002）</strong>
-                  <el-button size="small" plain :icon="Plus" @click="addPromoTier">
-                    新增阶梯档位
-                  </el-button>
-                </div>
-                <div v-for="(tier, idx) in promoForm.tiers" :key="idx" class="tier-row">
-                  <el-input v-model="tier.threshold" placeholder="满门槛 (元)" style="width: 160px" />
-                  <span>减</span>
-                  <el-input v-model="tier.reduce_amt" placeholder="减金额 (元)" style="width: 160px" />
-                  <el-button
-                    :icon="Delete"
-                    circle
-                    plain
-                    type="danger"
-                    :disabled="promoForm.tiers.length <= 1"
-                    @click="removePromoTier(idx)"
-                  />
-                </div>
-              </div>
-
-              <div class="form-row-3">
-                <el-form-item label="店铺优惠券门槛 (元)">
-                  <el-input v-model="promoForm.coupon_min_spend" placeholder="可选，如 1000" />
-                </el-form-item>
-                <el-form-item label="优惠券面额 (元)">
-                  <el-input v-model="promoForm.coupon_discount_amt" placeholder="可选，如 50" />
-                </el-form-item>
-                <el-form-item label="官方立减金额 (元)">
-                  <el-input v-model="promoForm.instant_discount_amt" />
-                </el-form-item>
-              </div>
-
-              <div class="form-row-2">
-                <el-form-item label="活动结束时间 (ISO-8601 +08:00，超时+15min 仍在线触发 CHK-022)">
-                  <el-input
-                    v-model="promoForm.activity_end_at"
-                    placeholder="如 2026-12-25T00:00:00+08:00"
-                  />
-                </el-form-item>
-                <el-form-item label="线上活动氛围横幅状态">
-                  <el-switch
-                    v-model="promoForm.banner_still_online"
-                    active-text="活动横幅仍在线"
-                    inactive-text="已下线"
-                    data-testid="promo-banner-online-switch"
-                  />
-                </el-form-item>
-              </div>
-
-              <div class="calc-actions">
-                <el-button
-                  v-perm="'ops:promo:recalc'"
-                  plain
-                  type="primary"
-                  :loading="promoCalculating"
-                  data-testid="promo-dryrun-btn"
-                  @click="handleRunPromoCalc(true)"
-                >
-                  实时试算预览 (dry_run)
-                </el-button>
-                <el-button
-                  v-perm="'ops:promo:recalc'"
-                  type="danger"
-                  :loading="promoCalculating"
-                  data-testid="promo-formal-patrol-btn"
-                  @click="handleRunPromoCalc(false)"
-                >
-                  提交正式复算与到期巡检 (CHK-022)
-                </el-button>
-              </div>
-            </el-form>
-
-            <!-- 复算结果卡片 -->
-            <div v-if="promoResult" class="promo-result-panel" data-testid="promo-calc-results">
-              <div class="result-top">
-                <strong>复算结果 ({{ promoResult.dry_run ? '预览模式' : '正式巡检落库' }})</strong>
-                <el-tag :type="promoResult.error_count > 0 ? 'danger' : 'success'" effect="dark">
-                  {{ promoResult.error_count > 0 ? `命中 ${promoResult.error_count} 项异常` : '全部合规' }}
-                </el-tag>
-              </div>
-
-              <div
-                v-for="item in promoResult.calc_results"
-                :key="item.sku_code"
-                class="promo-sku-card"
-                :class="item.is_error ? 'promo-sku-card--error' : 'promo-sku-card--ok'"
-                :data-testid="`promo-result-${item.sku_code}`"
-              >
-                <div class="promo-sku-head">
-                  <strong>{{ item.sku_code }} ({{ item.spu_code }})</strong>
-                  <el-tag
-                    v-if="item.red_ticket_no"
-                    type="danger"
-                    effect="dark"
-                    size="small"
-                    data-testid="chk022-ticket-badge"
-                  >
-                    CHK-022 · {{ item.red_ticket_no }}
-                  </el-tag>
-                </div>
-
-                <div v-if="item.formula_desc" class="sku-sub" style="margin-top: 4px">
-                  复算公式：{{ item.formula_desc }}
-                </div>
-
-                <div class="promo-metrics-row">
-                  <div class="metric-box">
-                    <span class="metric-label">系统复算券后价</span>
-                    <strong class="metric-val" data-testid="promo-system-price">
-                      ¥{{ item.system_calc_price }}
-                    </strong>
-                  </div>
-                  <div class="metric-box">
-                    <span class="metric-label">页面宣传到手价</span>
-                    <strong class="metric-val">¥{{ item.claimed_price }}</strong>
-                  </div>
-                  <div class="metric-box">
-                    <span class="metric-label">价差 (宣传 - 复算)</span>
-                    <strong
-                      class="metric-val"
-                      :class="item.diff_amt !== '0.00' ? 'text-danger' : 'text-ok'"
-                      data-testid="promo-diff-amt"
-                    >
-                      {{ item.diff_amt }}
-                    </strong>
-                  </div>
-                </div>
-
-                <div class="promo-flags-row">
-                  <el-tag v-if="item.below_floor" type="danger" size="small">
-                    跌破保护底价 (¥{{ item.protection_floor_price }})
-                  </el-tag>
-                  <el-tag
-                    v-if="item.is_expired_online"
-                    type="danger"
-                    effect="dark"
-                    size="small"
-                    data-testid="promo-expired-badge"
-                  >
-                    活动结束超 15min 仍在线
-                  </el-tag>
-                </div>
-
-                <ul v-if="item.error_reasons.length > 0" class="reason-list">
-                  <li v-for="(reason, i) in item.error_reasons" :key="i">{{ reason }}</li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
-      </el-tab-pane>
-
-      <!-- ==================== Tab 3: 直播话术手卡即时预检高亮替换器 ==================== -->
-      <el-tab-pane label="3. 直播话术手卡预检高亮替换 (CHK-011)" name="liveScript">
-        <div class="tab-content" data-testid="tab-live-script">
-          <div class="script-toolbar">
-            <el-input
-              v-model="scriptForm.spu_code"
-              placeholder="关联 SPU 货号（选填，如 SPU-2026AW-088）"
-              style="width: 240px"
-            />
-            <el-select v-model="scriptForm.channel_code" style="width: 150px">
-              <el-option v-for="ch in CHANNELS" :key="ch.code" :label="ch.label" :value="ch.code" />
-            </el-select>
-            <el-button
-              v-perm="'ops:patrol:scan'"
-              type="primary"
-              :icon="DocumentChecked"
-              :loading="scriptScanning"
-              data-testid="script-dryrun-scan-btn"
-              @click="handleRunLiveScriptScan(true)"
-            >
-              即时 AI 预检高亮 (dry_run)
-            </el-button>
-            <el-button
-              v-perm="'ops:patrol:scan'"
-              type="danger"
-              :loading="scriptScanning"
-              data-testid="script-formal-scan-btn"
-              @click="handleRunLiveScriptScan(false)"
-            >
-              正式扫描入库 (CHK-011)
-            </el-button>
-          </div>
-
-          <el-input
-            v-model="scriptForm.text"
-            type="textarea"
-            :rows="5"
-            placeholder="粘贴晚场直播主播手卡话术或详情页宣传文案，系统自动标红广告法极限词、医疗功效诱导词与虚假材质表述..."
-            data-testid="live-script-input"
-          />
-
-          <div
-            v-if="scriptScanResult"
-            class="script-result-box"
-            data-testid="live-script-result-panel"
-          >
-            <div class="result-top">
-              <div class="result-title-group">
-                <strong>AI 话术风险高亮预览</strong>
-                <el-tag
-                  :type="scriptReplacements.length > 0 ? 'danger' : 'success'"
-                  effect="dark"
-                  size="small"
-                >
-                  {{
-                    scriptReplacements.length > 0
-                      ? `命中 ${scriptReplacements.length} 处高风险违禁词`
-                      : '0 违禁词 · 通过'
-                  }}
-                </el-tag>
-                <el-tag
-                  v-for="tno in scriptTicketNos"
-                  :key="tno"
-                  type="danger"
-                  effect="dark"
-                  size="small"
-                  data-testid="chk011-ticket-badge"
-                >
-                  CHK-011 · {{ tno }}
-                </el-tag>
-              </div>
               <el-button
-                v-if="scriptReplacements.length > 0"
+                v-perm="'ops:price:approve'"
+                link
+                size="small"
+                :data-testid="`register-welfare-btn-${asLedgerRow(row).sku_code}`"
+                @click="openPriceDrawer(asLedgerRow(row), 'REGISTER_WELFARE')"
+              >
+                审批福利款
+              </el-button>
+              <el-button
+                v-if="asLedgerRow(row).price_freeze_flag"
+                v-perm="'ops:price:approve'"
+                link
                 type="success"
                 size="small"
-                :icon="CircleCheck"
-                data-testid="apply-safe-script-btn"
-                @click="applyAllSafeReplacements"
+                :data-testid="`unfreeze-btn-${asLedgerRow(row).sku_code}`"
+                @click="openPriceDrawer(asLedgerRow(row), 'UNFREEZE_AFTER_FIX')"
               >
-                一键替换为合规话术
+                复核解冻
               </el-button>
             </div>
+          </template>
+        </SmartBizTable>
 
-            <div class="highlight-preview" data-testid="script-highlight-preview">
-              <template v-for="(seg, idx) in highlightedScriptSegments" :key="idx">
-                <mark v-if="seg.highlighted" class="risk-mark" data-testid="script-risk-mark">
-                  {{ seg.text }}
-                </mark>
-                <span v-else>{{ seg.text }}</span>
-              </template>
-            </div>
+        <div
+          v-if="ledgerTotal > ledgerFilters.page_size"
+          class="pager-bar"
+          data-testid="ledger-pagination"
+        >
+          <el-pagination
+            v-model:current-page="ledgerFilters.page"
+            v-model:page-size="ledgerFilters.page_size"
+            :total="ledgerTotal"
+            :page-sizes="[20, 50, 100]"
+            layout="total, sizes, prev, pager, next"
+            @change="fetchPriceLedger"
+          />
+        </div>
+      </div>
 
-            <div v-if="scriptReplacements.length > 0" class="matches-table">
-              <div
-                v-for="(m, idx) in scriptReplacements"
-                :key="`${m.term}-${idx}`"
-                class="match-row"
-              >
-                <el-tag type="danger" effect="dark" size="small">{{ m.term }}</el-tag>
-                <span class="match-arrow">→</span>
-                <el-tag type="success" size="small">
-                  {{ m.replacement || '删除该违禁词' }}
-                </el-tag>
-                <span class="match-cat">{{ m.guidance }}</span>
-              </div>
-            </div>
+      <!-- 价格与主图展示价巡检区 (PATROL_PRICE_LEDGER -> CHK-008 / CHK-020) -->
+      <div class="aj-panel" data-testid="price-patrol-panel">
+        <div class="aj-section-head">
+          <div>
+            <h3 class="aj-section-title">线上售卖价 & 主图展示价即时巡检 (CHK-008 / CHK-020)</h3>
+            <span class="aj-section-sub">
+              未备案低价或过期福利款自动置冻结并派发 CHK-008；氛围图展示价不符触发 CHK-020
+            </span>
           </div>
         </div>
-      </el-tab-pane>
-
-      <!-- ==================== Tab 4: 在售链接全维防打假巡店报告 ==================== -->
-      <el-tab-pane label="4. 在售链接全维防打假巡店报告 (CHK-018/019/021/011)" name="shopPatrol">
-        <div class="tab-content" data-testid="tab-shop-patrol">
-          <div
-            v-if="patrolRateLimitError"
-            class="rate-limit-banner"
-            data-testid="patrol-42901-banner"
+        <div class="patrol-inline-form">
+          <el-input
+            v-model="pricePatrolForm.sku_code"
+            placeholder="SKU 编码 (如 SKU-088-CAM-M)"
+            style="width: 210px"
+            data-testid="price-patrol-sku-input"
+          />
+          <el-select v-model="pricePatrolForm.channel_code" style="width: 145px">
+            <el-option
+              v-for="ch in CHANNELS"
+              :key="ch.code"
+              :label="ch.label"
+              :value="ch.code"
+            />
+          </el-select>
+          <el-input
+            v-model="pricePatrolForm.online_sell_price"
+            placeholder="线上实售价 (元)"
+            style="width: 145px"
+            data-testid="price-patrol-sell-input"
+          />
+          <el-input
+            v-model="pricePatrolForm.display_price"
+            placeholder="主图展示价 OCR (元)"
+            style="width: 165px"
+            data-testid="price-patrol-display-input"
+          />
+          <el-button
+            v-perm="['ops:price:apply', 'ops:price:approve', 'ops:patrol:scan']"
+            type="primary"
+            :loading="pricePatrolling"
+            data-testid="run-price-patrol-btn"
+            @click="handleRunPricePatrol"
           >
-            <el-icon><WarningFilled /></el-icon>
-            <div>
-              <strong>42901 全店巡检冷却保护：{{ patrolRateLimitError.message }}</strong>
-              <div>
-                全店无范围扫描每 5 分钟限触发 1 次（剩余冷却约 {{ patrolRateLimitError.cooldown_sec }} 秒）；输入指定 SPU 货号可立即定向扫描不受限！
+            执行价格红灯巡检
+          </el-button>
+        </div>
+
+        <div
+          v-if="lastPriceOperateResp && lastPriceOperateResp.patrol_results.length > 0"
+          class="findings-list"
+          data-testid="price-patrol-findings"
+        >
+          <div
+            v-for="item in lastPriceOperateResp.patrol_results"
+            :key="`${item.sku_code}-${item.channel_code}`"
+            class="finding-card"
+            :class="item.reasons.length > 0 ? 'finding-card--high' : 'finding-card--ok'"
+          >
+            <div class="finding-head">
+              <div class="finding-left">
+                <strong class="aj-num">{{ item.sku_code }}</strong>
+                <AjChannelChip :channel="item.channel_code" size="sm" />
+                <span class="sku-sub aj-num">锚定价 ¥{{ item.expected_anchor_price }}</span>
+                <StatusBadge v-if="item.price_freeze_flag" status="danger" label="已冻结新活动" />
+                <StatusBadge v-if="item.is_exempt_welfare" status="success" label="有效福利款豁免" />
+              </div>
+              <div class="ticket-chips">
+                <StatusBadge
+                  v-for="tno in item.ticket_nos"
+                  :key="tno"
+                  status="danger"
+                  :label="tno"
+                />
               </div>
             </div>
+            <p class="finding-body">
+              {{ item.reasons.length > 0 ? item.reasons.join('；') : '价格与展示价均核对无误' }}
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== Tab 2: 满减叠加券后价实时复算器 ==================== -->
+    <section
+      v-show="activeTab === 'promoCalc'"
+      class="tab-stack"
+      data-testid="tab-promo-calc"
+    >
+      <div v-if="promo40002Error" class="aj-callout aj-callout--danger" data-testid="promo-40002-banner">
+        <strong>40002 满减阶梯规则自相矛盾：</strong>{{ promo40002Error }}
+      </div>
+
+      <div class="aj-grid-main-aside">
+        <div class="aj-panel">
+          <div class="aj-section-head">
+            <div>
+              <h3 class="aj-section-title">大促满减叠加券后价实时 Decimal 复算器 (CHK-022)</h3>
+              <span class="aj-section-sub">纯高精度 Decimal 扣减校验，支持阶梯/每满减/平行凑单及活动结束 +15min 到期巡检</span>
+            </div>
+            <AjChannelChip :channel="promoForm.channel_code" />
           </div>
 
-          <div class="patrol-controls-card">
-            <div class="scope-row">
-              <span class="scope-label">巡检维度：</span>
-              <el-checkbox-group v-model="patrolForm.scan_scopes">
-                <el-checkbox
-                  v-for="opt in SCAN_SCOPE_OPTIONS"
-                  :key="opt.code"
-                  :value="opt.code"
-                >
-                  {{ opt.label }} ({{ opt.badge }})
-                </el-checkbox>
-              </el-checkbox-group>
+          <el-form label-position="top">
+            <div class="form-row-3">
+              <el-form-item label="活动编号">
+                <el-input v-model="promoForm.activity_id" />
+              </el-form-item>
+              <el-form-item label="目标渠道">
+                <el-select v-model="promoForm.channel_code" style="width: 100%">
+                  <el-option
+                    v-for="ch in CHANNELS"
+                    :key="ch.code"
+                    :label="ch.label"
+                    :value="ch.code"
+                  />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="参与活动 SKU 编码" required>
+                <el-input
+                  v-model="promoForm.sku_code"
+                  placeholder="如 SKU-088-CAM-M"
+                  data-testid="promo-sku-input"
+                />
+              </el-form-item>
             </div>
 
-            <div class="patrol-inline-form">
-              <el-input
-                v-model="patrolForm.spu_codes_text"
-                placeholder="指定 SPU 货号（留空则全店巡检，受 5 分钟 42901 频控保护）"
-                style="width: 380px"
-                data-testid="patrol-spus-input"
-              />
-              <el-select
-                v-model="patrolForm.channel_code"
-                placeholder="全部渠道"
-                clearable
-                style="width: 150px"
-              >
-                <el-option
-                  v-for="ch in CHANNELS"
-                  :key="ch.code"
-                  :label="ch.label"
-                  :value="ch.code"
+            <div class="form-row-3">
+              <el-form-item label="活动标价 (元)">
+                <el-input v-model="promoForm.activity_price" data-testid="promo-activity-price" />
+              </el-form-item>
+              <el-form-item label="页面宣传券后到手价 (元)" required>
+                <el-input
+                  v-model="promoForm.page_claimed_final_price"
+                  data-testid="promo-claimed-price"
                 />
-              </el-select>
+              </el-form-item>
+              <el-form-item label="满减计算模式">
+                <el-select v-model="promoForm.full_reduce_mode" style="width: 100%">
+                  <el-option label="阶梯满减 (TIERED)" value="TIERED" />
+                  <el-option label="每满 X 减 Y (EVERY_STEP)" value="EVERY_STEP" />
+                  <el-option label="凑单平行满减 (PROPORTIONAL_POOL)" value="PROPORTIONAL_POOL" />
+                  <el-option label="无满减 (NONE)" value="NONE" />
+                </el-select>
+              </el-form-item>
+            </div>
+
+            <div v-if="isStepOrPoolMode" class="form-row-2">
+              <el-form-item label="满减门槛 X (元)">
+                <el-input v-model="promoForm.step_threshold" />
+              </el-form-item>
+              <el-form-item label="满减扣减 Y (元)">
+                <el-input v-model="promoForm.step_reduce_amt" />
+              </el-form-item>
+            </div>
+
+            <div v-if="promoForm.full_reduce_mode === 'TIERED'" class="tiers-box">
+              <div class="tiers-header">
+                <strong>阶梯满减档位配置（严格递增，防矛盾 40002）</strong>
+                <el-button size="small" plain :icon="Plus" @click="addPromoTier">
+                  新增阶梯档位
+                </el-button>
+              </div>
+              <div v-for="(tier, idx) in promoForm.tiers" :key="idx" class="tier-row">
+                <el-input v-model="tier.threshold" placeholder="满门槛 (元)" style="width: 150px" />
+                <span class="sku-sub">减</span>
+                <el-input v-model="tier.reduce_amt" placeholder="减金额 (元)" style="width: 150px" />
+                <el-button
+                  :icon="Delete"
+                  circle
+                  plain
+                  type="danger"
+                  :disabled="promoForm.tiers.length <= 1"
+                  @click="removePromoTier(idx)"
+                />
+              </div>
+            </div>
+
+            <div class="form-row-3">
+              <el-form-item label="店铺优惠券门槛 (元)">
+                <el-input v-model="promoForm.coupon_min_spend" placeholder="可选，如 1000" />
+              </el-form-item>
+              <el-form-item label="优惠券面额 (元)">
+                <el-input v-model="promoForm.coupon_discount_amt" placeholder="可选，如 50" />
+              </el-form-item>
+              <el-form-item label="官方立减金额 (元)">
+                <el-input v-model="promoForm.instant_discount_amt" />
+              </el-form-item>
+            </div>
+
+            <div class="form-row-2">
+              <el-form-item label="活动结束时间 (ISO-8601 +08:00，超时+15min 仍在线触发 CHK-022)">
+                <el-input
+                  v-model="promoForm.activity_end_at"
+                  placeholder="如 2026-12-25T00:00:00+08:00"
+                />
+              </el-form-item>
+              <el-form-item label="线上活动氛围横幅状态">
+                <el-switch
+                  v-model="promoForm.banner_still_online"
+                  active-text="活动横幅仍在线"
+                  inactive-text="已下线"
+                  data-testid="promo-banner-online-switch"
+                />
+              </el-form-item>
+            </div>
+
+            <div class="calc-actions">
               <el-button
-                v-perm="'ops:patrol:scan'"
-                type="danger"
-                :loading="patrolScanning"
-                data-testid="run-shop-patrol-btn"
-                @click="handleRunShopPatrol"
+                v-perm="'ops:promo:recalc'"
+                plain
+                :loading="promoCalculating"
+                data-testid="promo-dryrun-btn"
+                @click="handleRunPromoCalc(true)"
               >
-                立即执行全维防打假巡店
+                实时试算预览 (dry_run)
+              </el-button>
+              <el-button
+                v-perm="'ops:promo:recalc'"
+                type="primary"
+                :loading="promoCalculating"
+                data-testid="promo-formal-patrol-btn"
+                @click="handleRunPromoCalc(false)"
+              >
+                提交正式复算与到期巡检 (CHK-022)
               </el-button>
             </div>
+          </el-form>
+        </div>
+
+        <!-- 右侧复算账单结果面板 -->
+        <aside class="aj-panel promo-result-aside">
+          <div class="aj-section-head">
+            <h3 class="aj-section-title">实付折算核验回执</h3>
+            <StatusBadge
+              v-if="promoResult"
+              :status="promoResult.error_count > 0 ? 'danger' : 'success'"
+              :label="promoResult.error_count > 0 ? `命中 ${promoResult.error_count} 项异常` : '未破底价 · 一致'"
+            />
           </div>
 
-          <div v-if="patrolReport" class="patrol-report-box" data-testid="shop-patrol-report">
-            <div class="hit-kpi-grid">
-              <div class="hit-kpi-card">
-                <span class="kpi-label">本次扫描条目</span>
-                <strong class="kpi-num">{{ patrolReport.scanned_cnt }}</strong>
+          <div v-if="promoResult" class="promo-result-stack" data-testid="promo-calc-results">
+            <div
+              v-for="item in promoResult.calc_results"
+              :key="item.sku_code"
+              class="promo-sku-card"
+              :class="item.is_error ? 'promo-sku-card--error' : 'promo-sku-card--ok'"
+              :data-testid="`promo-result-${item.sku_code}`"
+            >
+              <div class="promo-sku-head">
+                <strong class="aj-num">{{ item.sku_code }} ({{ item.spu_code }})</strong>
+                <StatusBadge
+                  v-if="item.red_ticket_no"
+                  status="danger"
+                  :label="`CHK-022 · ${item.red_ticket_no}`"
+                  :pulse="true"
+                  data-testid="chk022-ticket-badge"
+                />
               </div>
-              <div class="hit-kpi-card hit-kpi-card--high">
-                <span class="kpi-label">红灯高风险 (HIGH)</span>
-                <strong class="kpi-num" data-testid="patrol-high-count">
-                  {{ patrolReport.hit_summary.HIGH }}
-                </strong>
-              </div>
-              <div class="hit-kpi-card hit-kpi-card--medium">
-                <span class="kpi-label">黄灯中风险 (MEDIUM)</span>
-                <strong class="kpi-num">{{ patrolReport.hit_summary.MEDIUM }}</strong>
-              </div>
-              <div class="hit-kpi-card hit-kpi-card--low">
-                <span class="kpi-label">蓝灯提示 (LOW · CHK-019)</span>
-                <strong class="kpi-num" data-testid="patrol-low-count">
-                  {{ patrolReport.hit_summary.LOW }}
-                </strong>
-              </div>
-            </div>
 
-            <div class="findings-list">
-              <div
-                v-for="(hit, idx) in patrolReport.hit_details"
-                :key="`${hit.rule_code}-${hit.ticket_no ?? idx}`"
-                class="finding-card"
-                :class="`finding-card--${hit.severity_level.toLowerCase()}`"
-                :data-testid="`patrol-finding-${hit.rule_code}`"
-              >
-                <div class="finding-head">
-                  <div class="finding-left">
-                    <el-tag :type="severityTagType(hit.severity_level)" effect="dark" size="small">
-                      {{ hit.severity_level }} · {{ hit.rule_code }}
-                    </el-tag>
-                    <strong>{{ hit.spu_code || '直播间/店铺全局' }}</strong>
-                    <span v-if="hit.channel_code" class="sku-sub">{{ hit.channel_code }}</span>
-                  </div>
-                  <el-tag v-if="hit.ticket_no" type="warning" effect="dark" size="small">
-                    工单 {{ hit.ticket_no }}
-                  </el-tag>
+              <div v-if="item.formula_desc" class="sku-sub aj-num">
+                复算公式：{{ item.formula_desc }}
+              </div>
+
+              <div class="receipt-rows aj-num">
+                <div class="receipt-row">
+                  <span>活动标价</span>
+                  <span>¥ {{ item.activity_price }}</span>
                 </div>
-                <div class="finding-summary">{{ hit.evidence_snippet }}</div>
-                <p class="finding-body">整改建议：{{ hit.suggested_fix }}</p>
+                <div class="receipt-row">
+                  <span>− 跨店/阶梯满减</span>
+                  <span>− ¥ {{ item.full_reduce_amt }}</span>
+                </div>
+                <div class="receipt-row">
+                  <span>− 店铺券 & 立减</span>
+                  <span>− ¥ {{ item.coupon_discount_amt }} / ¥ {{ item.instant_discount_amt }}</span>
+                </div>
+                <div class="receipt-row receipt-row--total">
+                  <span>= 系统复算券后价</span>
+                  <strong data-testid="promo-system-price">¥{{ item.system_calc_price }}</strong>
+                </div>
+                <div class="receipt-row">
+                  <span>页面宣传到手价</span>
+                  <strong>¥{{ item.claimed_price }}</strong>
+                </div>
+                <div class="receipt-row">
+                  <span>价差 (宣传 − 复算)</span>
+                  <strong
+                    :class="item.diff_amt !== '0.00' ? 'text-danger' : 'text-ok'"
+                    data-testid="promo-diff-amt"
+                  >
+                    {{ item.diff_amt }}
+                  </strong>
+                </div>
               </div>
+
+              <div class="promo-flags-row">
+                <StatusBadge
+                  v-if="item.below_floor"
+                  status="danger"
+                  :label="`跌破保护底价 (¥${item.protection_floor_price})`"
+                />
+                <StatusBadge
+                  v-else
+                  status="success"
+                  :label="`≥ 大促底价 ¥${item.protection_floor_price} · 未破价`"
+                />
+                <StatusBadge
+                  v-if="item.is_expired_online"
+                  status="danger"
+                  label="活动结束超 15min 仍在线"
+                  data-testid="promo-expired-badge"
+                />
+              </div>
+
+              <ul v-if="item.error_reasons.length > 0" class="reason-list">
+                <li v-for="(reason, i) in item.error_reasons" :key="i">{{ reason }}</li>
+              </ul>
             </div>
           </div>
+          <div v-else class="empty-receipt">
+            输入 SKU 与活动规则后点击「实时试算预览」或「提交正式复算」，系统将按纯 Decimal 展示券后价明细与底价比对结论。
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== Tab 3: 直播话术手卡即时预检高亮替换器 ==================== -->
+    <section
+      v-show="activeTab === 'liveScript'"
+      class="aj-panel tab-stack"
+      data-testid="tab-live-script"
+    >
+      <div class="aj-section-head">
+        <div class="script-title-group">
+          <h3 class="aj-section-title">AI 预检 · 直播间话术手卡实时扫描 (CHK-011)</h3>
+          <StatusBadge
+            status="violet"
+            :label="scriptReplacements.length > 0 ? `AI 预检 · ${scriptReplacements.length} 处违禁词` : 'AI 预检'"
+          />
+          <AjChannelChip :channel="scriptForm.channel_code" size="sm" />
         </div>
-      </el-tab-pane>
-      <!-- ==================== Tab 5: 首页海报死链与货号匹配巡检 (REQ-026 / CHK-017) ==================== -->
-      <el-tab-pane
-        label="5. 首页海报死链与货号匹配巡检 (CHK-017)"
-        name="bannerPatrol"
-        lazy
+
+        <div class="script-toolbar">
+          <el-input
+            v-model="scriptForm.spu_code"
+            placeholder="关联 SPU 货号（选填）"
+            style="width: 210px"
+          />
+          <el-select v-model="scriptForm.channel_code" style="width: 145px">
+            <el-option v-for="ch in CHANNELS" :key="ch.code" :label="ch.label" :value="ch.code" />
+          </el-select>
+          <el-button
+            v-perm="'ops:patrol:scan'"
+            plain
+            :icon="DocumentChecked"
+            :loading="scriptScanning"
+            data-testid="script-dryrun-scan-btn"
+            @click="handleRunLiveScriptScan(true)"
+          >
+            即时 AI 预检高亮 (dry_run)
+          </el-button>
+          <el-button
+            v-perm="'ops:patrol:scan'"
+            type="primary"
+            :loading="scriptScanning"
+            data-testid="script-formal-scan-btn"
+            @click="handleRunLiveScriptScan(false)"
+          >
+            正式扫描入库 (CHK-011)
+          </el-button>
+        </div>
+      </div>
+
+      <el-input
+        v-model="scriptForm.text"
+        type="textarea"
+        :rows="5"
+        placeholder="粘贴晚场直播主播手卡话术或详情页宣传文案，系统自动标红广告法极限词、医疗功效诱导词与虚假材质表述..."
+        data-testid="live-script-input"
+      />
+
+      <div class="script-foot-meta">
+        <span class="sku-sub aj-num">
+          已录入 {{ scriptForm.text.length }} 字 · 命中 {{ scriptReplacements.length }} 处红线词
+        </span>
+      </div>
+
+      <div
+        v-if="scriptScanResult"
+        class="script-result-box"
+        data-testid="live-script-result-panel"
       >
-        <div class="tab-content" data-testid="tab-banner-patrol">
-          <BannerLinkPatrolPanel />
+        <div class="result-top">
+          <div class="result-title-group">
+            <strong>AI 预检风险高亮预览</strong>
+            <StatusBadge
+              :status="scriptReplacements.length > 0 ? 'danger' : 'success'"
+              :label="scriptReplacements.length > 0 ? `命中 ${scriptReplacements.length} 处高风险违禁词` : '0 违禁词 · 通过'"
+              :pulse="scriptReplacements.length > 0"
+            />
+            <StatusBadge
+              v-for="tno in scriptTicketNos"
+              :key="tno"
+              status="danger"
+              :label="`CHK-011 · ${tno}`"
+              data-testid="chk011-ticket-badge"
+            />
+          </div>
+          <el-button
+            v-if="scriptReplacements.length > 0"
+            type="primary"
+            size="small"
+            :icon="CircleCheck"
+            data-testid="apply-safe-script-btn"
+            @click="applyAllSafeReplacements"
+          >
+            一键替换为合规话术
+          </el-button>
         </div>
-      </el-tab-pane>
-    </el-tabs>
+
+        <!-- 纯 Vue Token 数组切片高亮，零原始 HTML 拼接 -->
+        <div class="highlight-preview" data-testid="script-highlight-preview">
+          <template v-for="(seg, idx) in highlightedScriptSegments" :key="idx">
+            <mark v-if="seg.highlighted" class="risk-mark" data-testid="script-risk-mark">{{ seg.text }}</mark>
+            <span v-else>{{ seg.text }}</span>
+          </template>
+        </div>
+
+        <div v-if="scriptReplacements.length > 0" class="matches-table">
+          <div
+            v-for="(m, idx) in scriptReplacements"
+            :key="`${m.term}-${idx}`"
+            class="match-row"
+          >
+            <span class="aj-pill aj-pill--danger">
+              <span class="aj-pill__dot" />
+              <span>{{ m.term }}</span>
+            </span>
+            <span class="match-arrow">→</span>
+            <span class="aj-pill aj-pill--success">
+              <span class="aj-pill__dot" />
+              <span>{{ m.replacement || '删除该违禁词' }}</span>
+            </span>
+            <span class="match-cat">{{ m.guidance }}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== Tab 4: 在售链接全维防打假巡店报告 ==================== -->
+    <section
+      v-show="activeTab === 'shopPatrol'"
+      class="tab-stack"
+      data-testid="tab-shop-patrol"
+    >
+      <div
+        v-if="patrolRateLimitError"
+        class="aj-callout aj-callout--warning rate-limit-banner"
+        data-testid="patrol-42901-banner"
+      >
+        <el-icon><WarningFilled /></el-icon>
+        <div>
+          <strong>42901 全店巡检冷却保护：{{ patrolRateLimitError.message }}</strong>
+          <div>
+            全店无范围扫描每 5 分钟限触发 1 次（剩余冷却约 {{ patrolRateLimitError.cooldown_sec }} 秒）；输入指定 SPU 货号可立即定向扫描不受限！
+          </div>
+        </div>
+      </div>
+
+      <div class="aj-panel patrol-controls-card">
+        <div class="aj-section-head">
+          <h3 class="aj-section-title">在售链接全维防打假巡店扫描 (CHK-018 / 019 / 021 / 011)</h3>
+          <StatusBadge status="violet" label="AI 预检 + 人工复核" />
+        </div>
+
+        <div class="scope-row">
+          <span class="scope-label">巡检维度：</span>
+          <el-checkbox-group v-model="patrolForm.scan_scopes">
+            <el-checkbox
+              v-for="opt in SCAN_SCOPE_OPTIONS"
+              :key="opt.code"
+              :value="opt.code"
+            >
+              {{ opt.label }} ({{ opt.badge }})
+            </el-checkbox>
+          </el-checkbox-group>
+        </div>
+
+        <div class="patrol-inline-form">
+          <el-input
+            v-model="patrolForm.spu_codes_text"
+            placeholder="指定 SPU 货号（留空则全店巡检，受 5 分钟 42901 频控保护）"
+            style="width: 380px"
+            data-testid="patrol-spus-input"
+          />
+          <el-select
+            v-model="patrolForm.channel_code"
+            placeholder="全部渠道"
+            clearable
+            style="width: 150px"
+          >
+            <el-option
+              v-for="ch in CHANNELS"
+              :key="ch.code"
+              :label="ch.label"
+              :value="ch.code"
+            />
+          </el-select>
+          <el-button
+            v-perm="'ops:patrol:scan'"
+            type="primary"
+            :loading="patrolScanning"
+            data-testid="run-shop-patrol-btn"
+            @click="handleRunShopPatrol"
+          >
+            立即执行全维防打假巡店
+          </el-button>
+        </div>
+      </div>
+
+      <div v-if="patrolReport" class="aj-panel patrol-report-box" data-testid="shop-patrol-report">
+        <div class="hit-kpi-grid">
+          <div class="hit-stat">
+            <span class="sku-sub">本次扫描条目</span>
+            <strong class="hit-stat-val aj-num">{{ patrolReport.scanned_cnt }}</strong>
+          </div>
+          <div class="hit-stat hit-stat--high">
+            <span class="sku-sub">红灯高风险 (HIGH)</span>
+            <strong class="hit-stat-val aj-num" data-testid="patrol-high-count">{{ patrolReport.hit_summary.HIGH }}</strong>
+          </div>
+          <div class="hit-stat hit-stat--medium">
+            <span class="sku-sub">黄灯中风险 (MEDIUM)</span>
+            <strong class="hit-stat-val aj-num">{{ patrolReport.hit_summary.MEDIUM }}</strong>
+          </div>
+          <div class="hit-stat hit-stat--low">
+            <span class="sku-sub">蓝灯提示 (LOW · CHK-019)</span>
+            <strong class="hit-stat-val aj-num" data-testid="patrol-low-count">{{ patrolReport.hit_summary.LOW }}</strong>
+          </div>
+        </div>
+
+        <div class="findings-list">
+          <div
+            v-for="(hit, idx) in patrolReport.hit_details"
+            :key="`${hit.rule_code}-${hit.ticket_no ?? idx}`"
+            class="finding-card"
+            :class="`finding-card--${hit.severity_level.toLowerCase()}`"
+            :data-testid="`patrol-finding-${hit.rule_code}`"
+          >
+            <div class="finding-head">
+              <div class="finding-left">
+                <StatusBadge
+                  :status="severityBadgeStatus(hit.severity_level)"
+                  :label="`${hit.severity_level} · ${hit.rule_code}`"
+                  :pulse="hit.severity_level === 'HIGH'"
+                />
+                <strong class="aj-num">{{ hit.spu_code || '直播间/店铺全局' }}</strong>
+                <AjChannelChip v-if="hit.channel_code" :channel="hit.channel_code" size="sm" />
+              </div>
+              <StatusBadge v-if="hit.ticket_no" status="warning" :label="`工单 ${hit.ticket_no}`" />
+            </div>
+            <div class="finding-summary">{{ hit.evidence_snippet }}</div>
+            <p class="finding-body">整改建议：{{ hit.suggested_fix }}</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== Tab 5: 首页海报死链与货号匹配巡检 (REQ-026 / CHK-017) ==================== -->
+    <section
+      v-if="activeTab === 'bannerPatrol'"
+      class="aj-panel"
+      data-testid="tab-banner-patrol"
+    >
+      <BannerLinkPatrolPanel />
+    </section>
 
     <!-- 四级价格编辑 / 福利款审批 / 复核解冻抽屉 -->
     <el-drawer
@@ -1346,7 +1486,12 @@ defineExpose({
       size="520px"
       data-testid="price-ledger-drawer"
     >
-      <div v-if="welfare40305Error" class="error-banner-red" data-testid="welfare-40305-banner">
+      <div
+        v-if="welfare40305Error"
+        class="aj-callout aj-callout--danger"
+        style="margin-bottom: 12px"
+        data-testid="welfare-40305-banner"
+      >
         <strong>40305 福利款审批拦截：</strong>{{ welfare40305Error }}
       </div>
       <el-alert
@@ -1426,88 +1571,29 @@ defineExpose({
 </template>
 
 <style scoped>
-.risk-compliance-page {
+.tab-stack {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.page-hero {
-  padding: 18px 22px;
-  background: linear-gradient(135deg, #ffffff 0%, #fef2f2 100%);
-  border: 1px solid #fecaca;
-  border-radius: 12px;
-}
-
-.hero-tags {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.page-id-badge {
-  font-size: 12px;
-  font-weight: 700;
-  color: #991b1b;
-  background: #fee2e2;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
-.redline-badge {
-  font-size: 12px;
-  font-weight: 600;
-  color: #b91c1c;
-  background: #ffffff;
-  border: 1px solid #fca5a5;
-  padding: 2px 10px;
-  border-radius: 999px;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.page-subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: #475569;
-}
-
-.tab-content {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.filter-bar {
+.filter-bar,
+.patrol-inline-form,
+.script-toolbar,
+.script-title-group {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-}
-
-.sku-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  gap: 10px;
 }
 
 .sku-sub {
   font-size: 12px;
-  color: #64748b;
-}
-
-.mono-num {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--aj-ink-3);
 }
 
 .floor-price {
-  color: #b45309;
+  color: var(--aj-sun-ink);
   font-weight: 600;
 }
 
@@ -1518,8 +1604,8 @@ defineExpose({
 }
 
 .muted {
-  color: #94a3b8;
-  font-size: 12px;
+  color: var(--aj-ink-3);
+  font-size: 12.5px;
 }
 
 .row-actions {
@@ -1529,71 +1615,33 @@ defineExpose({
 }
 
 .pager-bar {
+  margin-top: 12px;
   display: flex;
   justify-content: flex-end;
 }
 
-.sub-panel {
-  padding: 14px 16px;
-  background: #f8fafc;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.sub-panel-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.sub-hint {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.patrol-inline-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.error-banner-red {
+.aj-callout {
   padding: 12px 14px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
-  border-radius: 8px;
-  color: #991b1b;
+  border-radius: var(--aj-r-md);
   font-size: 13px;
+}
+
+.aj-callout--danger {
+  background-color: var(--aj-risk-high-tint);
+  color: var(--aj-risk-high-ink);
+  border: 1px solid rgba(229, 72, 77, 0.28);
+}
+
+.aj-callout--warning {
+  background-color: var(--aj-sun-tint);
+  color: var(--aj-sun-ink);
+  border: 1px solid rgba(255, 184, 0, 0.35);
 }
 
 .rate-limit-banner {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 12px 14px;
-  background: #fffbeb;
-  border: 1px solid #f59e0b;
-  border-radius: 8px;
-  color: #92400e;
-  font-size: 13px;
-}
-
-.calc-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.calc-form-card {
-  padding: 16px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
 }
 
 .form-row-2 {
@@ -1609,10 +1657,10 @@ defineExpose({
 }
 
 .tiers-box {
-  padding: 12px;
-  background: #ffffff;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
+  padding: 12px 14px;
+  background-color: var(--aj-surface-sunken);
+  border: 1px dashed var(--aj-line-strong);
+  border-radius: var(--aj-r-md);
   margin-bottom: 14px;
 }
 
@@ -1621,6 +1669,7 @@ defineExpose({
   justify-content: space-between;
   align-items: center;
   margin-bottom: 10px;
+  font-size: 13px;
 }
 
 .tier-row {
@@ -1632,14 +1681,117 @@ defineExpose({
 
 .calc-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
-.promo-result-panel {
+.promo-result-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.promo-result-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.promo-sku-card {
+  padding: 14px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.promo-sku-card--error {
+  background-color: var(--aj-risk-high-tint);
+  border-color: rgba(229, 72, 77, 0.35);
+}
+
+.promo-sku-card--ok {
+  background-color: var(--aj-emerald-tint);
+  border-color: rgba(0, 166, 126, 0.25);
+}
+
+.promo-sku-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.receipt-rows {
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.receipt-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--aj-ink-2);
+}
+
+.receipt-row--total {
+  padding-top: 6px;
+  border-top: 1px solid var(--aj-line);
+  color: var(--aj-ink);
+  font-size: 15px;
+}
+
+.text-danger {
+  color: var(--aj-risk-high-ink);
+}
+
+.text-ok {
+  color: var(--aj-emerald-ink);
+}
+
+.promo-flags-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reason-list {
+  margin: 0 0 0 18px;
+  padding: 0;
+  color: var(--aj-risk-high-ink);
+  font-size: 12.5px;
+}
+
+.empty-receipt {
+  padding: 28px 16px;
+  text-align: center;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  color: var(--aj-ink-3);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.script-foot-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.script-result-box {
   padding: 16px;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
+  border-radius: var(--aj-r-md);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1660,113 +1812,30 @@ defineExpose({
   gap: 8px;
 }
 
-.promo-sku-card {
-  padding: 14px;
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
-}
-
-.promo-sku-card--error {
-  background: #fef2f2;
-  border-color: #f87171;
-}
-
-.promo-sku-card--ok {
-  background: #f0fdf4;
-  border-color: #86efac;
-}
-
-.promo-sku-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.promo-metrics-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.metric-box {
-  padding: 10px 12px;
-  background: #ffffff;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  display: flex;
-  flex-direction: column;
-}
-
-.metric-label {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.metric-val {
-  font-size: 18px;
-  margin-top: 4px;
-}
-
-.text-danger {
-  color: #dc2626;
-}
-
-.text-ok {
-  color: #15803d;
-}
-
-.promo-flags-row {
-  margin-top: 10px;
-  display: flex;
-  gap: 8px;
-}
-
-.reason-list {
-  margin: 8px 0 0 18px;
-  color: #991b1b;
-  font-size: 13px;
-}
-
-.script-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.script-result-box {
-  padding: 14px 16px;
-  background: #f8fafc;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .highlight-preview {
-  padding: 12px 14px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  line-height: 1.8;
+  padding: 14px 16px;
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
+  border-radius: var(--aj-r-md);
+  line-height: 1.9;
   font-size: 14px;
+  color: var(--aj-ink);
   white-space: pre-wrap;
 }
 
 .risk-mark {
-  background: #fecaca;
-  color: #991b1b;
-  padding: 1px 4px;
-  border-radius: 4px;
-  font-weight: 700;
+  background-color: var(--aj-risk-high-tint);
+  color: var(--aj-risk-high-ink);
+  border: 1px solid rgba(229, 72, 77, 0.35);
+  padding: 1px 6px;
+  border-radius: var(--aj-r-sm);
+  font-weight: 600;
 }
 
 .matches-table {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .match-row {
@@ -1777,19 +1846,16 @@ defineExpose({
   font-size: 13px;
 }
 
-.match-cat {
-  color: #64748b;
+.match-arrow {
+  color: var(--aj-ink-3);
 }
 
-.match-arrow {
-  color: #334155;
+.match-cat {
+  color: var(--aj-ink-2);
+  font-size: 12.5px;
 }
 
 .patrol-controls-card {
-  padding: 14px 16px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1805,119 +1871,125 @@ defineExpose({
 .scope-label {
   font-weight: 600;
   font-size: 13px;
+  color: var(--aj-ink);
 }
 
 .patrol-report-box {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .hit-kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
-.hit-kpi-card {
+.hit-stat {
   padding: 12px 14px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
   display: flex;
   flex-direction: column;
+  gap: 4px;
 }
 
-.hit-kpi-card--high {
-  border-left: 4px solid #dc2626;
+.hit-stat--high {
+  background-color: var(--aj-risk-high-tint);
+  border-color: rgba(229, 72, 77, 0.28);
 }
 
-.hit-kpi-card--medium {
-  border-left: 4px solid #d97706;
+.hit-stat--medium {
+  background-color: var(--aj-sun-tint);
+  border-color: rgba(255, 184, 0, 0.35);
 }
 
-.hit-kpi-card--low {
-  border-left: 4px solid #2563eb;
+.hit-stat--low {
+  background-color: var(--aj-cobalt-tint);
+  border-color: rgba(45, 91, 255, 0.25);
 }
 
-.kpi-label {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.kpi-num {
-  font-size: 24px;
-  margin-top: 4px;
-  color: #0f172a;
+.hit-stat-val {
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--aj-ink);
+  line-height: 1.1;
 }
 
 .findings-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .finding-card {
   padding: 12px 14px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface);
 }
 
 .finding-card--high {
-  background: #fef2f2;
-  border-color: #fca5a5;
+  background-color: var(--aj-risk-high-tint);
+  border-color: rgba(229, 72, 77, 0.3);
 }
 
 .finding-card--medium {
-  background: #fffbeb;
-  border-color: #fcd34d;
+  background-color: var(--aj-sun-tint);
+  border-color: rgba(255, 184, 0, 0.35);
 }
 
 .finding-card--low {
-  background: #eff6ff;
-  border-color: #93c5fd;
+  background-color: var(--aj-cobalt-tint);
+  border-color: rgba(45, 91, 255, 0.25);
 }
 
 .finding-card--ok {
-  background: #f0fdf4;
-  border-color: #86efac;
+  background-color: var(--aj-emerald-tint);
+  border-color: rgba(0, 166, 126, 0.25);
 }
 
 .finding-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-.finding-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
+.finding-left,
 .ticket-chips {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .finding-summary {
   margin-top: 6px;
   font-weight: 600;
   font-size: 13px;
-  color: #0f172a;
+  color: var(--aj-ink);
 }
 
 .finding-body {
   margin: 4px 0 0;
-  font-size: 12px;
-  color: #475569;
+  font-size: 12.5px;
+  color: var(--aj-ink-2);
 }
 
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+@media (max-width: 960px) {
+  .form-row-3,
+  .hit-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

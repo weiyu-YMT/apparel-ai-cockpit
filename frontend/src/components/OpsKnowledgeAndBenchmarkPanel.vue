@@ -27,10 +27,14 @@ import {
   type ReviewClusterResponse,
   type SopGapItem,
 } from '@/api/opsInsightProgress'
+import AjKpiCard from '@/components/AjKpiCard.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import EChartPanel from '@/components/EChartPanel.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
+import { buildAjBarGradient, buildAjTooltip } from '@/utils/ajCharts'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
 
 interface ReviewDraftRow {
@@ -62,6 +66,13 @@ const CHANNEL_OPTIONS: { code: ReviewChannelCode; label: string }[] = [
   { code: 'DOUYIN', label: '抖音' },
   { code: 'WECHAT_VIDEO', label: '微信视频号' },
   { code: 'XIAOHONGSHU', label: '小红书' },
+]
+
+const KB_CAT_SEG_OPTIONS: AjSegmentedOption[] = [
+  { value: '', label: '全部' },
+  { value: 'SOP_REVIEW', label: '复盘 SOP' },
+  { value: 'WEEKLY_SELLING_POINT', label: '每周新品卖点' },
+  { value: 'AI_PROMPT_TEMPLATE', label: 'AI 提示词库' },
 ]
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -132,11 +143,11 @@ const benchUnsavedGuard = useUnsavedGuard({
 })
 
 const diffTableColumns: SmartBizTableColumn[] = [
-  { prop: 'theme_label', label: '服饰体验维度', width: 145, slotName: 'dimLabel' },
+  { prop: 'theme_label', label: '服饰体验维度', width: 150, slotName: 'dimLabel' },
   { prop: 'self_neg_rate_pct', label: '我方差评率', width: 120, align: 'right', slotName: 'selfNeg' },
   { prop: 'comp_neg_rate_pct', label: '竞品差评率', width: 120, align: 'right', slotName: 'compNeg' },
   { prop: 'diff_pp', label: '差值 (pp)', width: 110, align: 'right', slotName: 'diffPp' },
-  { prop: 'diagnosis', label: '对标诊断结论', minWidth: 160, slotName: 'diagTag' },
+  { prop: 'diagnosis', label: '对标诊断结论', minWidth: 155, slotName: 'diagTag' },
   { prop: 'quotes', label: '脱敏原声证据', minWidth: 220, slotName: 'quotesCol' },
 ]
 
@@ -154,23 +165,53 @@ const benchChartOption = computed<ECBasicOption | null>(() => {
     return null
   }
   return {
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['我方差评率 (%)', '竞品差评率 (%)'], top: 4 },
-    grid: { left: 48, right: 20, top: 40, bottom: 32 },
-    xAxis: { type: 'category', data: diffs.map((d) => d.theme_label) },
-    yAxis: { type: 'value', name: '差评率 %' },
+    tooltip: buildAjTooltip(),
+    legend: {
+      data: ['我方差评率 (%)', '竞品差评率 (%)'],
+      top: 0,
+      right: 4,
+      icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
+      textStyle: { color: '#5F5A53', fontSize: 12 },
+    },
+    grid: { left: 48, right: 16, top: 36, bottom: 28 },
+    xAxis: {
+      type: 'category',
+      data: diffs.map((d) => d.theme_label),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#78736B', fontSize: 12 },
+    },
+    yAxis: {
+      type: 'value',
+      name: '差评率 %',
+      nameTextStyle: { color: '#78736B', fontSize: 12 },
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#78736B', fontSize: 12 },
+      splitLine: { lineStyle: { color: '#EFEDE9', width: 1 } },
+    },
     series: [
       {
         name: '我方差评率 (%)',
         type: 'bar',
+        barMaxWidth: 24,
         data: diffs.map((d) => Number(d.self_neg_rate_pct || 0)),
-        itemStyle: { color: '#dc2626' },
+        itemStyle: {
+          color: buildAjBarGradient('#E8458B'),
+          borderRadius: [6, 6, 0, 0],
+        },
       },
       {
         name: '竞品差评率 (%)',
         type: 'bar',
+        barMaxWidth: 24,
         data: diffs.map((d) => Number(d.comp_neg_rate_pct || 0)),
-        itemStyle: { color: '#64748b' },
+        itemStyle: {
+          color: buildAjBarGradient('#2D5BFF', 0.6, 0.45),
+          borderRadius: [6, 6, 0, 0],
+        },
       },
     ],
   }
@@ -368,14 +409,14 @@ function categoryLabel(cat: string): string {
   return CATEGORY_LABELS[cat] ?? cat
 }
 
-function categoryTagType(cat: string): 'primary' | 'success' | 'warning' {
+function categoryBadgeStatus(cat: string): BadgeStatus {
   if (cat === 'SOP_REVIEW' || cat === 'KNOWLEDGE_SOP') {
-    return 'primary'
+    return 'info'
   }
   if (cat === 'WEEKLY_SELLING_POINT' || cat === 'WEEKLY_NEW_SELLING_PT') {
     return 'success'
   }
-  return 'warning'
+  return 'violet'
 }
 
 async function fetchKnowledgeBase(): Promise<void> {
@@ -601,13 +642,13 @@ defineExpose({
 <template>
   <div class="kb-bench-wrap" data-testid="ops-knowledge-benchmark-panel">
     <!-- ==================== Section A: 竞品评价差评对标 (API-028 COMPETITOR_BENCHMARK · CHK-005) ==================== -->
-    <section class="panel-card" data-testid="competitor-benchmark-section">
-      <div class="panel-head">
+    <section class="aj-panel panel-card" data-testid="competitor-benchmark-section">
+      <div class="aj-section-head">
         <div>
-          <h3>一、竞品评价差评对标分析（API-028 · REQ-033 · CHK-005）</h3>
-          <p class="panel-sub">
-            对比我方与五大白名单竞品在 7 大服饰体验维度的差评率（入库前 100% 买家 PII 脱敏），检出我方独有集中差评自动触发 CHK-005 转商品 + 运营联席复盘。
-          </p>
+          <h3 class="aj-section-title">一、竞品评价差评对标分析（API-028 · REQ-033 · CHK-005）</h3>
+          <span class="aj-section-sub">
+            对比我方与五大白名单竞品在 7 大服饰体验维度的差评率（入库前 100% 买家 PII 脱敏），检出我方独有集中差评自动触发 CHK-005
+          </span>
         </div>
         <div class="btn-group">
           <el-button size="small" plain :icon="Refresh" :loading="benchLoading" @click="fetchBenchHistory">
@@ -644,38 +685,31 @@ defineExpose({
 
       <div v-if="activeBench" class="bench-body" data-testid="active-benchmark-result">
         <div class="bench-meta-strip">
-          <el-tag type="primary" effect="dark" size="small">
-            {{ activeBench.spu_code }} · {{ activeBench.spu_name }}
-          </el-tag>
-          <el-tag type="info" effect="plain" size="small">
+          <StatusBadge
+            status="info"
+            :label="`${activeBench.spu_code} · ${activeBench.spu_name}`"
+          />
+          <span class="aj-pill aj-pill--muted aj-num">
             对标竞品：{{ activeBench.competitor_shop_name || activeBench.competitor_brand }}（竞品样本
             {{ activeBench.competitor_reviews_cnt ?? 0 }} 条 / 我方 {{ activeBench.total_reviews_cnt }} 条）
-          </el-tag>
-          <el-tag
+          </span>
+          <StatusBadge
             v-if="activeBench.chk005_ticket_no"
-            type="danger"
-            effect="dark"
-            size="small"
+            status="danger"
+            :label="`CHK-005 商品+运营复盘工单：${activeBench.chk005_ticket_no}`"
+            :pulse="true"
             data-testid="chk005-ticket-badge"
-          >
-            CHK-005 商品+运营复盘工单：{{ activeBench.chk005_ticket_no }}
-          </el-tag>
-          <el-tag
+          />
+          <StatusBadge
             v-if="activeBench.sample_size_insufficient"
-            type="warning"
-            size="small"
-            effect="plain"
-          >
-            样本量偏低（不足 {{ activeBench.min_sample_size ?? 20 }} 条，仅供趋势参考）
-          </el-tag>
-          <el-tag
+            status="warning"
+            :label="`样本量偏低（不足 ${activeBench.min_sample_size ?? 20} 条，仅供趋势参考）`"
+          />
+          <StatusBadge
             v-if="activeBench.degraded_to_manual"
-            type="warning"
-            effect="dark"
-            size="small"
-          >
-            AI 超时降级 · 已展示纯数值对标表
-          </el-tag>
+            status="warning"
+            label="AI 超时降级 · 已展示纯数值对标表"
+          />
         </div>
 
         <!-- 我方独有集中差评高亮区 -->
@@ -688,15 +722,16 @@ defineExpose({
           <div>
             <strong>检出我方独有集中差评（触发 CHK-005 联席复盘）：</strong>
             <div class="pain-chips">
-              <el-tag
+              <span
                 v-for="pp in activeBench.self_only_pain_points"
                 :key="pp.theme_code"
-                type="danger"
-                effect="dark"
-                size="small"
+                class="aj-pill aj-pill--danger aj-num"
               >
-                {{ pp.theme_label }}：我方 {{ pp.self_neg_rate_pct }}% vs 竞品 {{ pp.comp_neg_rate_pct }}%（+{{ pp.diff_pp }}pp）
-              </el-tag>
+                <span class="aj-pill__dot" />
+                <span>
+                  {{ pp.theme_label }}：我方 {{ pp.self_neg_rate_pct }}% vs 竞品 {{ pp.comp_neg_rate_pct }}%（+{{ pp.diff_pp }}pp）
+                </span>
+              </span>
             </div>
           </div>
         </div>
@@ -707,15 +742,16 @@ defineExpose({
           data-testid="differentiated-advantages-box"
         >
           <span class="mini-label">我方差异化优势维度：</span>
-          <el-tag
+          <span
             v-for="adv in activeBench.differentiated_advantages"
             :key="adv.theme_code"
-            type="success"
-            effect="plain"
-            size="small"
+            class="aj-pill aj-pill--success aj-num"
           >
-            {{ adv.theme_label }}（我方好评 {{ adv.self_pos_rate_pct }}% vs 竞品 {{ adv.comp_pos_rate_pct }}%）
-          </el-tag>
+            <span class="aj-pill__dot" />
+            <span>
+              {{ adv.theme_label }}（我方好评 {{ adv.self_pos_rate_pct }}% vs 竞品 {{ adv.comp_pos_rate_pct }}%）
+            </span>
+          </span>
         </div>
 
         <EChartPanel
@@ -728,6 +764,7 @@ defineExpose({
         <SmartBizTable
           :data="benchDiffRows"
           :columns="diffTableColumns"
+          density="compact"
           row-key="theme_code"
           data-testid="competitor-benchmark-diff-table"
         >
@@ -735,37 +772,31 @@ defineExpose({
             <strong>{{ asDiffRow(row).theme_label }}</strong>
           </template>
           <template #selfNeg="{ row }">
-            <span class="mono">{{ asDiffRow(row).self_neg_rate_pct }}% ({{ asDiffRow(row).self_neg_cnt }})</span>
+            <span class="aj-num">{{ asDiffRow(row).self_neg_rate_pct }}% ({{ asDiffRow(row).self_neg_cnt }})</span>
           </template>
           <template #compNeg="{ row }">
-            <span class="mono">{{ asDiffRow(row).comp_neg_rate_pct }}% ({{ asDiffRow(row).comp_neg_cnt }})</span>
+            <span class="aj-num">{{ asDiffRow(row).comp_neg_rate_pct }}% ({{ asDiffRow(row).comp_neg_cnt }})</span>
           </template>
           <template #diffPp="{ row }">
             <span
-              class="mono"
+              class="aj-num"
               :class="Number(asDiffRow(row).diff_pp) > 0 ? 'text-danger' : 'text-ok'"
             >
               {{ Number(asDiffRow(row).diff_pp) > 0 ? '+' : '' }}{{ asDiffRow(row).diff_pp }}pp
             </span>
           </template>
           <template #diagTag="{ row }">
-            <el-tag
+            <StatusBadge
               v-if="asDiffRow(row).is_self_only_pain_point"
-              type="danger"
-              effect="dark"
-              size="small"
-            >
-              我方独有集中差评
-            </el-tag>
-            <el-tag
+              status="danger"
+              label="我方独有集中差评"
+            />
+            <StatusBadge
               v-else-if="asDiffRow(row).is_differentiated_advantage"
-              type="success"
-              effect="plain"
-              size="small"
-            >
-              我方差异优势
-            </el-tag>
-            <el-tag v-else type="info" effect="plain" size="small">基本持平</el-tag>
+              status="success"
+              label="我方差异优势"
+            />
+            <StatusBadge v-else status="muted" label="基本持平" />
           </template>
           <template #quotesCol="{ row }">
             <div class="quotes-cell">
@@ -780,29 +811,28 @@ defineExpose({
         </SmartBizTable>
 
         <div v-if="activeBench.ai_action_advice" class="advice-box">
-          <strong>AI 对标复盘建议：</strong>{{ activeBench.ai_action_advice }}
+          <strong>AI 预检对标复盘建议：</strong>{{ activeBench.ai_action_advice }}
         </div>
       </div>
 
       <div v-else class="empty-hint">
-        暂无竞品评价对标记录，点击【发起竞品评价对标】即可按 7 大维度对比我方与五大竞品差评差异。
+        暂无竞品评价对标记录，点击「发起竞品评价对标」即可按 7 大维度对比我方与五大竞品差评差异。
       </div>
     </section>
 
     <!-- ==================== Section B: 运营组内知识中台与 30 天 SOP 巡检 (API-029 KNOWLEDGE_BASE · CHK-014) ==================== -->
-    <section class="panel-card" data-testid="ops-knowledge-base-section">
-      <div class="panel-head">
+    <section class="aj-panel panel-card" data-testid="ops-knowledge-base-section">
+      <div class="aj-section-head">
         <div>
-          <h3>二、运营组内知识中台与 30 天高频异常未沉淀 SOP 巡检（API-029 · REQ-044 · CHK-014）</h3>
-          <p class="panel-sub">
-            集中沉淀复盘 SOP、每周新品卖点与 AI 提示词库，支持一键复制复用计数；近 30 天同类异常重复 ≥3 次且无 SOP 自动派发 CHK-014 蓝灯提醒。
-          </p>
+          <h3 class="aj-section-title">二、运营组内知识中台与 30 天高频异常未沉淀 SOP 巡检（API-029 · REQ-044 · CHK-014）</h3>
+          <span class="aj-section-sub">
+            集中沉淀复盘 SOP、每周新品卖点与 AI 提示词库，支持一键复制复用计数；近 30 天同类异常重复 ≥3 次且无 SOP 自动派发 CHK-014
+          </span>
         </div>
         <div class="btn-group">
           <el-button
             v-if="canWriteKnowledge"
             size="small"
-            type="warning"
             plain
             :loading="patrolLoading"
             data-testid="patrol-sop-gap-btn"
@@ -823,42 +853,54 @@ defineExpose({
         </div>
       </div>
 
-      <!-- 知识中台 KPI 概览 -->
-      <div class="kb-kpi-grid" data-testid="kb-summary-kpis">
-        <div class="kb-kpi">
-          <span>知识条目总数</span>
-          <strong>{{ kbSummary.total_cnt }}</strong>
-        </div>
-        <div class="kb-kpi">
-          <span>复盘 SOP</span>
-          <strong>{{ kbSummary.sop_review_cnt }}</strong>
-        </div>
-        <div class="kb-kpi">
-          <span>每周新品卖点</span>
-          <strong>{{ kbSummary.weekly_selling_point_cnt }}</strong>
-        </div>
-        <div class="kb-kpi">
-          <span>AI 提示词库</span>
-          <strong>{{ kbSummary.ai_prompt_cnt }}</strong>
-        </div>
-        <div class="kb-kpi kb-kpi--ok">
-          <span>组内累计复用次数</span>
-          <strong>{{ kbSummary.total_reuse_cnt }}</strong>
-        </div>
+      <!-- 知识中台 5-Card KPI 概览 -->
+      <div class="aj-kpi-grid--5" data-testid="kb-summary-kpis">
+        <AjKpiCard
+          variant="hero"
+          label="知识条目总数"
+          :value="kbSummary.total_cnt"
+          unit="篇"
+          delta="团队可复用资产库"
+          delta-tone="champagne"
+        />
+        <AjKpiCard
+          label="复盘 SOP"
+          :value="kbSummary.sop_review_cnt"
+          unit="篇"
+          dot-tone="info"
+        />
+        <AjKpiCard
+          label="每周新品卖点"
+          :value="kbSummary.weekly_selling_point_cnt"
+          unit="篇"
+          dot-tone="success"
+        />
+        <AjKpiCard
+          label="AI 提示词库"
+          :value="kbSummary.ai_prompt_cnt"
+          unit="篇"
+          dot-tone="violet"
+        />
+        <AjKpiCard
+          label="组内累计复用次数"
+          :value="kbSummary.total_reuse_cnt"
+          unit="次"
+          dot-tone="success"
+          delta="一键复制自动计数"
+          delta-tone="up"
+        />
       </div>
 
       <!-- 30 天未沉淀 SOP 缺口巡检结果区 -->
-      <div
-        v-if="hasPatrolledSop"
-        class="patrol-panel"
-        data-testid="sop-gap-patrol-panel"
-      >
+      <div v-if="hasPatrolledSop" class="patrol-panel" data-testid="sop-gap-patrol-panel">
         <div class="patrol-head">
           <strong>30 天高频异常未沉淀 SOP 巡检结果（CHK-014）</strong>
-          <el-tag v-if="patrolTickets.length > 0" type="warning" effect="dark" size="small">
-            触发 CHK-014 工单 {{ patrolTickets.length }} 张
-          </el-tag>
-          <el-tag v-else type="success" size="small">高频异常均已覆盖 SOP</el-tag>
+          <StatusBadge
+            v-if="patrolTickets.length > 0"
+            status="warning"
+            :label="`触发 CHK-014 工单 ${patrolTickets.length} 张`"
+          />
+          <StatusBadge v-else status="success" label="高频异常均已覆盖 SOP" />
         </div>
 
         <div v-if="patrolSopGaps.length > 0" class="gap-list">
@@ -870,29 +912,23 @@ defineExpose({
           >
             <div class="gap-info">
               <div class="gap-title-line">
-                <el-tag size="small" type="danger" effect="dark">{{ gap.rule_code }}</el-tag>
+                <StatusBadge status="danger" :label="gap.rule_code" />
                 <strong>{{ gap.rule_desc }}</strong>
-                <span class="mini-label">
+                <span class="mini-label aj-num">
                   {{ gap.dept_name }} · 近 {{ gap.window_days }} 天重复 {{ gap.repeat_cnt }} 次
                 </span>
               </div>
               <div class="gap-badges">
-                <el-tag
-                  :type="gap.covered_by_sop ? 'success' : 'warning'"
-                  size="small"
-                  effect="plain"
-                >
-                  {{ gap.covered_by_sop ? '已沉淀复盘 SOP ✓' : '缺少复盘 SOP' }}
-                </el-tag>
-                <el-tag
+                <StatusBadge
+                  :status="gap.covered_by_sop ? 'success' : 'warning'"
+                  :label="gap.covered_by_sop ? '已沉淀复盘 SOP ✓' : '缺少复盘 SOP'"
+                />
+                <StatusBadge
                   v-if="gap.chk014_ticket_no"
-                  type="primary"
-                  effect="dark"
-                  size="small"
+                  status="info"
+                  :label="`CHK-014: ${gap.chk014_ticket_no}`"
                   :data-testid="`chk014-ticket-badge-${gap.rule_code}`"
-                >
-                  CHK-014: {{ gap.chk014_ticket_no }}
-                </el-tag>
+                />
               </div>
             </div>
             <el-button
@@ -912,17 +948,14 @@ defineExpose({
       <!-- 分类与关键词检索栏 -->
       <div class="toolbar-row">
         <div class="filter-group">
-          <el-radio-group
+          <AjSegmented
             v-model="kbFilters.category"
-            size="small"
+            :options="KB_CAT_SEG_OPTIONS"
+            size="sm"
+            aria-label="知识库分类筛选"
             data-testid="kb-category-filter"
             @change="handleSearchKnowledge"
-          >
-            <el-radio-button value="">全部</el-radio-button>
-            <el-radio-button value="SOP_REVIEW">复盘 SOP</el-radio-button>
-            <el-radio-button value="WEEKLY_SELLING_POINT">每周新品卖点</el-radio-button>
-            <el-radio-button value="AI_PROMPT_TEMPLATE">AI 提示词库</el-radio-button>
-          </el-radio-group>
+          />
           <el-input
             v-model="kbFilters.keyword"
             size="small"
@@ -954,21 +987,19 @@ defineExpose({
         >
           <div class="kb-card__head">
             <div class="kb-card__title-group">
-              <el-tag :type="categoryTagType(item.knowledge_category)" size="small" effect="dark">
-                {{ categoryLabel(item.knowledge_category) }}
-              </el-tag>
+              <StatusBadge
+                :status="categoryBadgeStatus(item.knowledge_category)"
+                :label="categoryLabel(item.knowledge_category)"
+              />
               <strong class="kb-card__title">{{ item.title }}</strong>
-              <span class="mono mini-label">{{ item.record_code }} · V{{ item.version }}</span>
+              <span class="aj-num mini-label">{{ item.record_code }} · V{{ item.version }}</span>
             </div>
             <div class="kb-card__actions">
-              <el-tag
-                size="small"
-                type="success"
-                effect="plain"
+              <StatusBadge
+                status="success"
+                :label="`复用 ${item.reuse_count} 次`"
                 :data-testid="`kb-reuse-count-${item.record_id}`"
-              >
-                复用 {{ item.reuse_count }} 次
-              </el-tag>
+              />
               <el-button
                 size="small"
                 type="primary"
@@ -993,18 +1024,17 @@ defineExpose({
           </div>
 
           <div class="kb-card__tags">
-            <el-tag
+            <span
               v-for="rc in item.linked_rule_codes"
               :key="rc"
-              type="danger"
-              size="small"
-              effect="plain"
+              class="aj-pill aj-pill--danger"
             >
-              关联规则 {{ rc }}
-            </el-tag>
-            <el-tag v-for="t in item.tags" :key="t" size="small" type="info" effect="plain">
+              <span class="aj-pill__dot" />
+              <span>关联规则 {{ rc }}</span>
+            </span>
+            <span v-for="t in item.tags" :key="t" class="aj-pill aj-pill--muted">
               #{{ t }}
-            </el-tag>
+            </span>
             <span class="mini-label">
               沉淀人：{{ item.owner_name }} · 更新：{{ item.updated_at }}
             </span>
@@ -1015,7 +1045,7 @@ defineExpose({
       </div>
 
       <div v-else class="empty-hint">
-        暂无匹配的运营知识条目，可点击【新增知识沉淀】或一键沉淀高频异常复盘 SOP。
+        暂无匹配的运营知识条目，可点击「新增知识沉淀」或一键沉淀高频异常复盘 SOP。
       </div>
 
       <div v-if="kbTotal > kbFilters.page_size" class="pager-bar">
@@ -1201,37 +1231,13 @@ defineExpose({
 .kb-bench-wrap {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--aj-gap);
 }
 
 .panel-card {
-  padding: 16px 18px;
-  border-radius: 12px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-
-.panel-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.panel-head h3 {
-  margin: 0;
-  font-size: 15px;
-  color: #0f172a;
-}
-
-.panel-sub {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #64748b;
+  gap: 14px;
 }
 
 .toolbar-row {
@@ -1255,20 +1261,23 @@ defineExpose({
 }
 
 .history-pill {
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #334155;
-  border-radius: 999px;
-  padding: 2px 10px;
-  font-size: 11px;
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface);
+  color: var(--aj-ink-2);
+  border-radius: var(--aj-r-full);
+  padding: 4px 12px;
+  font-size: 12px;
   cursor: pointer;
+  transition:
+    border-color var(--aj-dur-hover) var(--aj-ease-standard),
+    background-color var(--aj-dur-hover) var(--aj-ease-standard);
 }
 
 .history-pill.is-active {
-  border-color: #2563eb;
-  background: #eff6ff;
-  color: #1d4ed8;
-  font-weight: 700;
+  border-color: var(--aj-ink);
+  background-color: var(--aj-ink);
+  color: var(--aj-on-hero);
+  font-weight: 600;
 }
 
 .bench-body {
@@ -1281,12 +1290,12 @@ defineExpose({
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #fca5a5;
-  color: #991b1b;
-  font-size: 12px;
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-risk-high-tint);
+  border: 1px solid rgba(229, 72, 77, 0.28);
+  color: var(--aj-risk-high-ink);
+  font-size: 12.5px;
 }
 
 .pain-chips {
@@ -1295,62 +1304,31 @@ defineExpose({
 
 .quotes-cell {
   font-size: 12px;
-  color: #334155;
+  color: var(--aj-ink);
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
 
 .comp-quote {
-  color: #64748b;
+  color: var(--aj-ink-3);
 }
 
 .advice-box {
   padding: 10px 12px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  font-size: 12px;
-  color: #334155;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
+  font-size: 12.5px;
+  color: var(--aj-ink-2);
   line-height: 1.55;
-}
-
-.kb-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.kb-kpi {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.kb-kpi--ok {
-  border-color: #86efac;
-  background: #f0fdf4;
-}
-
-.kb-kpi span {
-  font-size: 11px;
-  color: #64748b;
-}
-
-.kb-kpi strong {
-  font-size: 18px;
-  color: #0f172a;
 }
 
 .patrol-panel {
   padding: 12px 14px;
-  border-radius: 8px;
-  background: #fffbeb;
-  border: 1px solid #fcd34d;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-sun-tint);
+  border: 1px solid rgba(255, 184, 0, 0.4);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1363,7 +1341,7 @@ defineExpose({
   flex-wrap: wrap;
   gap: 8px;
   font-size: 13px;
-  color: #92400e;
+  color: var(--aj-sun-ink);
 }
 
 .gap-list {
@@ -1378,10 +1356,10 @@ defineExpose({
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: #ffffff;
-  border: 1px solid #fde68a;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
 }
 
 .gap-info {
@@ -1396,7 +1374,7 @@ defineExpose({
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .kb-list {
@@ -1406,10 +1384,10 @@ defineExpose({
 }
 
 .kb-card {
-  padding: 12px 14px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
+  padding: 14px 16px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1434,18 +1412,18 @@ defineExpose({
 
 .kb-card__title {
   font-size: 14px;
-  color: #0f172a;
+  color: var(--aj-ink);
 }
 
 .kb-card__content {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 6px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border-radius: var(--aj-r-sm);
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
   font-family: inherit;
-  font-size: 12px;
-  color: #1e293b;
+  font-size: 12.5px;
+  color: var(--aj-ink);
   white-space: pre-wrap;
   line-height: 1.6;
 }
@@ -1472,28 +1450,25 @@ defineExpose({
 .empty-hint {
   padding: 20px;
   text-align: center;
-  font-size: 12px;
-  color: #64748b;
-  background: #f8fafc;
-  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--aj-ink-3);
+  background-color: var(--aj-surface-sunken);
+  border-radius: var(--aj-r-md);
 }
 
 .mini-label {
-  font-size: 11px;
-  color: #64748b;
+  font-size: 12px;
+  color: var(--aj-ink-3);
 }
 
 .text-danger {
-  color: #b91c1c;
-  font-weight: 700;
+  color: var(--aj-risk-high-ink);
+  font-weight: 600;
 }
 
 .text-ok {
-  color: #15803d;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--aj-emerald-ink);
+  font-weight: 600;
 }
 
 .pager-bar {

@@ -17,8 +17,10 @@ import {
   type TrafficClueType,
 } from '@/api/inventoryOrders'
 import { extractExcelErrorsFromError } from '@/api/products'
+import AjChannelChip from '@/components/AjChannelChip.vue'
 import ExcelImportDrawer, { type ExcelImportOutcome } from '@/components/ExcelImportDrawer.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
 
 const CHANNELS: { code: InventoryChannelCode; label: string }[] = [
@@ -66,7 +68,7 @@ const returnForm = reactive({
   quality_return_orders_7d: 0,
 })
 
-// 近 15 天关联采购批次列定义：STRICTLY RULE-036 零采购单价/总金额/结算条款列
+// 近 15 天关联采购批次列定义：严格 ZERO 采购金额/单价/结算字段
 const poBatchColumns: SmartBizTableColumn[] = [
   { prop: 'po_no', label: '采购批次号 (PO)', width: 175, fixed: 'left' },
   { prop: 'supplier_name', label: '供应商名称 / 编码', minWidth: 195, slotName: 'supplierCol' },
@@ -113,14 +115,14 @@ function clueLabel(type: TrafficClueType): string {
   return map[type] ?? type
 }
 
-function clueTagType(type: TrafficClueType): 'danger' | 'warning' | 'primary' | 'info' {
+function clueBadgeStatus(type: TrafficClueType): BadgeStatus {
   if (type === 'COMPLIANCE_ALERT' || type === 'NEGATIVE_REVIEW') {
     return 'danger'
   }
   if (type === 'STOCK_SIZE_BREAK' || type === 'PRICE_CHANGE') {
     return 'warning'
   }
-  return 'primary'
+  return 'info'
 }
 
 async function fetchSummary(): Promise<void> {
@@ -303,7 +305,7 @@ defineExpose({
 <template>
   <div class="health-monitor-panel" data-testid="traffic-return-monitor-panel">
     <!-- 顶部筛选与异常库存报备概览 -->
-    <div class="summary-bar">
+    <div class="aj-panel summary-bar">
       <div class="filter-group">
         <el-input
           v-model="filters.keyword"
@@ -333,32 +335,32 @@ defineExpose({
       </div>
 
       <div class="summary-pills">
-        <el-tag size="small" type="warning" effect="plain">
-          待 18:00 报备：{{ abnormalStockSummary.need_report_cnt }}
-        </el-tag>
-        <el-tag size="small" type="success" effect="plain">
-          已报备 GM：{{ abnormalStockSummary.reported_cnt }}
-        </el-tag>
-        <el-tag
-          size="small"
-          :type="abnormalStockSummary.unreported_alert_cnt > 0 ? 'danger' : 'info'"
-          effect="dark"
-        >
-          CHK-048 逾期未报备：{{ abnormalStockSummary.unreported_alert_cnt }}
-        </el-tag>
+        <StatusBadge
+          status="warning"
+          :label="`待 18:00 报备：${abnormalStockSummary.need_report_cnt}`"
+        />
+        <StatusBadge
+          status="success"
+          :label="`已报备 GM：${abnormalStockSummary.reported_cnt}`"
+        />
+        <StatusBadge
+          :status="abnormalStockSummary.unreported_alert_cnt > 0 ? 'danger' : 'muted'"
+          :label="`CHK-048 逾期未报备：${abnormalStockSummary.unreported_alert_cnt}`"
+          :pulse="abnormalStockSummary.unreported_alert_cnt > 0"
+        />
       </div>
     </div>
 
     <el-alert v-if="summaryError" :title="summaryError" type="error" show-icon />
 
     <!-- ==================== Section A: 流量转化 48h 归因 (CHK-009 / REQ-040) ==================== -->
-    <section class="section-card" data-testid="traffic-attribution-section">
-      <div class="section-head">
+    <section class="aj-panel section-card" data-testid="traffic-attribution-section">
+      <div class="aj-section-head">
         <div>
-          <h3>A. 流量 / 转化率波动检测与 48h 自动归因线索 (REQ-040 · CHK-009)</h3>
-          <p class="sub-line">
-            纯 Decimal 对比近 7 日基线 UV / CVR，自动拉取近 48h 调价促销、尺码断码、差评激增、合规巡店与投放断崖线索；AI 超时 10s 自动安全降级
-          </p>
+          <h3 class="aj-section-title">A. 流量 / 转化率波动检测与 48h 自动归因线索 (REQ-040 · CHK-009)</h3>
+          <span class="aj-section-sub">
+            纯 Decimal 对比近 7 日基线 UV / CVR，自动拉取近 48h 调价、断码、差评与合规线索；AI 超时 10s 自动降级
+          </span>
         </div>
         <div class="btn-group">
           <el-button size="small" plain :icon="Download" @click="handleDownloadTrafficTemplate">
@@ -368,7 +370,6 @@ defineExpose({
             v-perm="['ops:orders:read', 'ops:orders:urge', 'ops:inventory:recalc']"
             size="small"
             plain
-            type="primary"
             :icon="Upload"
             data-testid="open-traffic-import-btn"
             @click="trafficImportVisible = true"
@@ -394,7 +395,7 @@ defineExpose({
           size="small"
           :min="0"
           :controls="false"
-          style="width: 95px"
+          style="width: 92px"
           placeholder="当日UV"
         />
         <span class="sub-line">/ 基线UV</span>
@@ -403,20 +404,20 @@ defineExpose({
           size="small"
           :min="0"
           :controls="false"
-          style="width: 95px"
+          style="width: 92px"
         />
         <el-input
           v-model="trafficForm.current_cvr_pct"
           size="small"
           placeholder="当日CVR%"
-          style="width: 90px"
+          style="width: 86px"
         />
         <span class="sub-line">/ 基线CVR%</span>
         <el-input
           v-model="trafficForm.baseline_7d_cvr_pct"
           size="small"
           placeholder="基线CVR%"
-          style="width: 90px"
+          style="width: 86px"
         />
         <el-input
           v-model="trafficForm.ad_spend_change_pct"
@@ -429,7 +430,7 @@ defineExpose({
         <el-button
           v-perm="['ops:orders:read', 'ops:orders:urge', 'ops:inventory:recalc']"
           size="small"
-          type="warning"
+          type="primary"
           :icon="WarningFilled"
           :loading="trafficLoading"
           data-testid="run-traffic-attribution-btn"
@@ -449,37 +450,34 @@ defineExpose({
         >
           <div class="alert-card__top">
             <div class="title-cluster">
-              <strong class="mono">{{ item.spu_code }}</strong>
+              <strong class="aj-num">{{ item.spu_code }}</strong>
               <span>{{ item.spu_name }}</span>
-              <el-tag size="small" effect="plain">{{ item.channel_code }}</el-tag>
-              <el-tag v-if="item.sample_skipped" size="small" type="info">小样本豁免</el-tag>
-              <el-tag
+              <AjChannelChip :channel="item.channel_code" size="sm" />
+              <StatusBadge v-if="item.sample_skipped" status="muted" label="小样本豁免" />
+              <StatusBadge
                 v-if="item.chk009_ticket_no"
-                size="small"
-                type="warning"
-                effect="dark"
+                status="warning"
+                :label="`CHK-009 · ${item.chk009_ticket_no}`"
                 data-testid="chk009-ticket-badge"
-              >
-                CHK-009 · {{ item.chk009_ticket_no }}
-              </el-tag>
-              <el-tag
+              />
+              <StatusBadge
                 v-if="item.degraded_to_manual"
-                size="small"
-                type="danger"
-                effect="plain"
+                status="danger"
+                label="AI 超时降级人工复核"
                 data-testid="traffic-degraded-badge"
-              >
-                AI 超时降级人工复核
-              </el-tag>
+              />
             </div>
-            <div class="metric-cluster mono">
+            <div class="metric-cluster aj-num">
               <span>UV: {{ item.current_uv }} / {{ item.baseline_7d_uv }} ({{ item.uv_7d_change_pct }}%)</span>
               <span>CVR: {{ item.current_cvr_pct }}% / {{ item.baseline_7d_cvr_pct }}% ({{ item.cvr_7d_change_pct }}%)</span>
             </div>
           </div>
 
           <div v-if="item.anomaly_reasons.length > 0" class="reasons-row">
-            <span v-for="(r, i) in item.anomaly_reasons" :key="i" class="reason-pill">{{ r }}</span>
+            <span v-for="(r, i) in item.anomaly_reasons" :key="i" class="aj-pill aj-pill--warning">
+              <span class="aj-pill__dot" />
+              <span>{{ r }}</span>
+            </span>
           </div>
 
           <!-- 48h 关联线索筹码 -->
@@ -490,16 +488,14 @@ defineExpose({
               class="clue-chip"
               :data-testid="`traffic-clue-chip-${clue.clue_type}`"
             >
-              <el-tag :type="clueTagType(clue.clue_type)" size="small" effect="dark">
-                {{ clueLabel(clue.clue_type) }}
-              </el-tag>
+              <StatusBadge :status="clueBadgeStatus(clue.clue_type)" :label="clueLabel(clue.clue_type)" />
               <span>{{ clue.summary }}</span>
-              <span v-if="clue.ref_key" class="mono sub-line">[{{ clue.ref_key }}]</span>
+              <span v-if="clue.ref_key" class="aj-num sub-line">[{{ clue.ref_key }}]</span>
             </div>
           </div>
 
           <p v-if="item.ai_attribution_summary" class="ai-summary-line">
-            <strong>归因摘要：</strong>{{ item.ai_attribution_summary }}
+            <strong>AI 预检归因摘要：</strong>{{ item.ai_attribution_summary }}
           </p>
         </article>
       </div>
@@ -507,13 +503,13 @@ defineExpose({
     </section>
 
     <!-- ==================== Section B: 7 日高退货率与近 15 天采购批次定位 (CHK-010 / REQ-041) ==================== -->
-    <section class="section-card" data-testid="return-batch-trace-section">
-      <div class="section-head">
+    <section class="aj-panel section-card" data-testid="return-batch-trace-section">
+      <div class="aj-section-head">
         <div>
-          <h3>B. 7 日高退货率监控与近 15 天关联采购批次定位 (REQ-041 · CHK-010)</h3>
-          <p class="sub-line">
-            阈值 {{ chk010ReturnThresholdLabel }}（读取自 cfg_check_rule_dict），超标自动推送运营主管 + 客服主管 + 总经理，并穿透展示近 15 天到货/在途采购批次（RULE-036 严禁泄漏采购单价与结算条款）
-          </p>
+          <h3 class="aj-section-title">B. 7 日高退货率监控与近 15 天关联采购批次定位 (REQ-041 · CHK-010)</h3>
+          <span class="aj-section-sub">
+            阈值 {{ chk010ReturnThresholdLabel }}（读取自 cfg_check_rule_dict），超标自动推送运营主管 + 客服主管 + 总经理，穿透展示近 15 天关联批次
+          </span>
         </div>
         <div class="btn-group">
           <el-button size="small" plain :icon="Download" @click="handleDownloadReturnTemplate">
@@ -523,7 +519,6 @@ defineExpose({
             v-perm="['ops:orders:read', 'ops:orders:urge', 'ops:inventory:recalc']"
             size="small"
             plain
-            type="primary"
             :icon="Upload"
             data-testid="open-return-import-btn"
             @click="returnImportVisible = true"
@@ -571,7 +566,7 @@ defineExpose({
         <el-button
           v-perm="['ops:orders:read', 'ops:orders:urge', 'ops:inventory:recalc']"
           size="small"
-          type="danger"
+          type="primary"
           :icon="WarningFilled"
           :loading="returnLoading"
           data-testid="run-return-trace-btn"
@@ -591,29 +586,24 @@ defineExpose({
         >
           <div class="alert-card__top">
             <div class="title-cluster">
-              <strong class="mono">{{ item.spu_code }}</strong>
+              <strong class="aj-num">{{ item.spu_code }}</strong>
               <span>{{ item.spu_name }}</span>
-              <el-tag size="small" effect="plain">{{ item.channel_code }}</el-tag>
-              <el-tag
+              <AjChannelChip :channel="item.channel_code" size="sm" />
+              <StatusBadge
                 v-if="item.chk010_ticket_no"
-                size="small"
-                type="danger"
-                effect="dark"
+                status="danger"
+                :label="`CHK-010 (推运营+客服主管+GM) · ${item.chk010_ticket_no}`"
+                :pulse="true"
                 data-testid="chk010-ticket-badge"
-              >
-                CHK-010 (推运营+客服主管+GM) · {{ item.chk010_ticket_no }}
-              </el-tag>
-              <el-tag
+              />
+              <StatusBadge
                 v-if="item.degraded_to_manual"
-                size="small"
-                type="warning"
-                effect="plain"
+                status="warning"
+                label="AI 降级人工联合复盘"
                 data-testid="return-degraded-badge"
-              >
-                AI 降级人工联合复盘
-              </el-tag>
+              />
             </div>
-            <div class="metric-cluster mono">
+            <div class="metric-cluster aj-num">
               <strong :class="item.is_anomalous ? 'text-danger' : ''">
                 7日退货率 {{ item.return_rate_7d }}%
               </strong>
@@ -623,44 +613,44 @@ defineExpose({
           </div>
 
           <div v-if="item.top_return_reasons.length > 0" class="reasons-row">
-            <el-tag
+            <span
               v-for="(rr, idx) in item.top_return_reasons"
               :key="idx"
-              size="small"
-              type="warning"
-              effect="light"
+              class="aj-pill aj-pill--warning"
             >
-              {{ rr.reason_label }}: {{ rr.count }}单 ({{ rr.ratio_pct }}%)
-            </el-tag>
+              <span class="aj-pill__dot" />
+              <span>{{ rr.reason_label }}: {{ rr.count }}单 ({{ rr.ratio_pct }}%)</span>
+            </span>
           </div>
 
           <p v-if="item.ai_joint_review_advice" class="ai-summary-line">
             <strong>运营/客服/品控联合复盘建议：</strong>{{ item.ai_joint_review_advice }}
           </p>
 
-          <!-- 近 15 天关联采购批次列表（RULE-036 物理 0 成本字段） -->
+          <!-- 近 15 天关联采购批次列表（物理 0 成本脱敏） -->
           <div class="batches-wrap">
             <div class="batches-title">
-              <strong>近 15 天到货 / 在途关联采购批次（共 {{ item.related_po_batches.length }} 批 · 0 成本脱敏）</strong>
+              <strong>近 15 天到货 / 在途关联采购批次（共 {{ item.related_po_batches.length }} 批 · 脱敏视图）</strong>
             </div>
             <SmartBizTable
               v-if="item.related_po_batches.length > 0"
               :data="item.related_po_batches as unknown as Record<string, unknown>[]"
               :columns="poBatchColumns"
+              density="compact"
               row-key="po_id"
               data-testid="related-po-batches-table"
             >
               <template #supplierCol="{ row }">
                 <span>{{ asPoBatch(row).supplier_name }}</span>
-                <span class="sub-line mono"> ({{ asPoBatch(row).supplier_code }})</span>
+                <span class="sub-line aj-num"> ({{ asPoBatch(row).supplier_code }})</span>
               </template>
               <template #statusCol="{ row }">
-                <el-tag size="small" effect="plain">
+                <span class="aj-pill aj-pill--muted">
                   {{ asPoBatch(row).order_type }} · {{ asPoBatch(row).po_status }}
-                </el-tag>
+                </span>
               </template>
               <template #inboundCol="{ row }">
-                <span class="mono">{{ asPoBatch(row).first_inbound_at || '在途未到货' }}</span>
+                <span class="aj-num">{{ asPoBatch(row).first_inbound_at || '在途未到货' }}</span>
               </template>
             </SmartBizTable>
             <div v-else class="empty-hint">近 15 天无关联到货/在途采购单记录。</div>
@@ -683,6 +673,8 @@ defineExpose({
         'current_cvr_pct',
         'baseline_7d_cvr_pct',
       ]"
+      :download-template-handler="downloadTrafficTemplate"
+      template-filename="traffic_attribution_template.xlsx"
       :upload-handler="uploadTrafficExcel"
     />
 
@@ -700,6 +692,8 @@ defineExpose({
         'return_orders_7d',
         'quality_return_orders_7d',
       ]"
+      :download-template-handler="downloadReturnTemplate"
+      template-filename="return_rate_batch_template.xlsx"
       :upload-handler="uploadReturnExcel"
     />
   </div>
@@ -709,14 +703,13 @@ defineExpose({
 .health-monitor-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--aj-gap);
 }
 
-.summary-bar,
-.section-head {
+.summary-bar {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
   gap: 10px;
 }
@@ -738,52 +731,41 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 16px;
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
-}
-
-.section-head h3 {
-  margin: 0;
-  font-size: 15px;
-  color: #0f172a;
 }
 
 .sub-line {
-  margin: 2px 0 0;
   font-size: 12px;
-  color: #64748b;
+  color: var(--aj-ink-3);
 }
 
 .cards-stack {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .alert-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
 }
 
 .alert-card--warn {
-  border-left: 4px solid #d97706;
-  background: #fffbeb;
+  border-left: 3px solid var(--aj-sun);
+  background-color: var(--aj-sun-tint);
 }
 
 .alert-card--danger {
-  border-left: 4px solid #dc2626;
-  background: #fef2f2;
+  border-left: 3px solid var(--aj-risk-high);
+  background-color: var(--aj-risk-high-tint);
 }
 
 .alert-card--ok {
-  border-left: 4px solid #16a34a;
+  border-left: 3px solid var(--aj-emerald);
 }
 
 .alert-card__top {
@@ -794,35 +776,30 @@ defineExpose({
   gap: 8px;
 }
 
-.reason-pill {
-  font-size: 12px;
-  color: #92400e;
-  background: #fef3c7;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
 .clues-grid {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .clue-chip {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 9px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  font-size: 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--aj-r-sm);
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
+  font-size: 12.5px;
+  color: var(--aj-ink);
 }
 
 .ai-summary-line {
   margin: 0;
-  font-size: 12px;
-  color: #1e293b;
+  font-size: 12.5px;
+  color: var(--aj-ink-2);
+  line-height: 1.55;
 }
 
 .batches-wrap {
@@ -830,27 +807,23 @@ defineExpose({
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
 }
 
 .batches-title {
-  font-size: 12px;
-  color: #334155;
-}
-
-.empty-hint {
-  font-size: 12px;
-  color: #64748b;
-  padding: 8px 0;
+  font-size: 13px;
+  color: var(--aj-ink);
 }
 
 .text-danger {
-  color: #dc2626;
+  color: var(--aj-risk-high-ink);
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+.empty-hint {
+  font-size: 12.5px;
+  color: var(--aj-ink-3);
+  padding: 12px 0;
 }
 </style>

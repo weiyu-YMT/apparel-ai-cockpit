@@ -13,7 +13,9 @@ import {
   type PatrolScanResponse,
   type RiskChannelCode,
 } from '@/api/riskCompliance'
+import AjChannelChip from '@/components/AjChannelChip.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
 
@@ -43,13 +45,13 @@ const lastPatrolResp = ref<PatrolScanResponse | null>(null)
 const manualCheckStates = ref<Record<number, boolean>>({})
 
 const bannerColumns: SmartBizTableColumn[] = [
-  { prop: 'channel_code', label: '渠道与坑位', width: 170, fixed: 'left', slotName: 'slotCol' },
+  { prop: 'channel_code', label: '渠道与坑位', width: 175, fixed: 'left', slotName: 'slotCol' },
   { prop: 'target_jump_url', label: '落地跳转链接', minWidth: 230, slotName: 'jumpUrlCol' },
-  { prop: 'expected_spu_code', label: '预期落地款号 / 主题词', width: 180, slotName: 'expectedCol' },
-  { prop: 'last_http_status', label: 'HTTP 状态码', width: 112, align: 'center', slotName: 'httpCol' },
-  { prop: 'patrol_result', label: '巡检结论 (CHK-017)', width: 175, align: 'center', slotName: 'resultCol' },
-  { prop: 'is_online', label: '在线状态', width: 92, align: 'center', slotName: 'onlineCol' },
-  { prop: 'actions', label: '操作', width: 95, fixed: 'right', slotName: 'rowActions' },
+  { prop: 'expected_spu_code', label: '预期落地款号 / 主题词', width: 185, slotName: 'expectedCol' },
+  { prop: 'last_http_status', label: 'HTTP 状态码', width: 118, align: 'center', slotName: 'httpCol' },
+  { prop: 'patrol_result', label: '巡检结论 (CHK-017)', width: 195, align: 'center', slotName: 'resultCol' },
+  { prop: 'is_online', label: '在线状态', width: 96, align: 'center', slotName: 'onlineCol' },
+  { prop: 'actions', label: '操作', width: 90, fixed: 'right', slotName: 'rowActions' },
 ]
 
 const bannerTableRows = computed<Record<string, unknown>[]>(
@@ -90,11 +92,7 @@ const showManualChecklist = computed<boolean>(
     Boolean(lastPatrolResp.value?.banner_degraded_to_manual) || manualChecklist.value.length > 0,
 )
 
-function channelLabel(code: RiskChannelCode): string {
-  return CHANNELS.find((c) => c.code === code)?.label ?? code
-}
-
-function httpTagType(status: number): 'success' | 'danger' | 'warning' | 'info' {
+function httpBadgeStatus(status: number): BadgeStatus {
   if (status >= 200 && status < 300) {
     return 'success'
   }
@@ -104,10 +102,10 @@ function httpTagType(status: number): 'success' | 'danger' | 'warning' | 'info' 
   if (status >= 300) {
     return 'warning'
   }
-  return 'info'
+  return 'muted'
 }
 
-function patrolResultTagType(res: BannerPatrolResultStatus): 'success' | 'danger' | 'warning' {
+function patrolResultBadgeStatus(res: BannerPatrolResultStatus): BadgeStatus {
   if (res === 'OK') {
     return 'success'
   }
@@ -298,6 +296,36 @@ defineExpose({
 
 <template>
   <div class="banner-patrol-panel" data-testid="banner-patrol-panel">
+    <div class="aj-section-head">
+      <div>
+        <h3 class="aj-section-title">四渠道首页海报死链与落地页货号匹配巡检 (CHK-017)</h3>
+        <span class="aj-section-sub">每日 09:05 自动巡检在线坑位，触及反爬自动切换人工打卡清单</span>
+      </div>
+      <div class="btn-group">
+        <el-button
+          v-perm="['visual:banner:patrol', 'ops:patrol:scan']"
+          size="small"
+          plain
+          :icon="Plus"
+          data-testid="open-banner-create-btn"
+          @click="openBannerDrawer()"
+        >
+          登记首页海报坑位
+        </el-button>
+        <el-button
+          v-perm="['visual:banner:patrol', 'ops:patrol:scan']"
+          size="small"
+          type="primary"
+          :icon="WarningFilled"
+          :loading="patrolling"
+          data-testid="run-banner-patrol-btn"
+          @click="handleRunBannerPatrol"
+        >
+          执行首页海报死链巡检 (CHK-017)
+        </el-button>
+      </div>
+    </div>
+
     <div class="toolbar-row">
       <div class="filter-group">
         <el-select
@@ -316,7 +344,7 @@ defineExpose({
           clearable
           size="small"
           placeholder="全部巡检状态"
-          style="width: 170px"
+          style="width: 175px"
           @change="handleSearch"
         >
           <el-option label="可达且匹配 (OK)" value="OK" />
@@ -340,31 +368,6 @@ defineExpose({
           刷新
         </el-button>
       </div>
-
-      <div class="btn-group">
-        <el-button
-          v-perm="['visual:banner:patrol', 'ops:patrol:scan']"
-          size="small"
-          plain
-          type="primary"
-          :icon="Plus"
-          data-testid="open-banner-create-btn"
-          @click="openBannerDrawer()"
-        >
-          登记首页海报坑位
-        </el-button>
-        <el-button
-          v-perm="['visual:banner:patrol', 'ops:patrol:scan']"
-          size="small"
-          type="warning"
-          :icon="WarningFilled"
-          :loading="patrolling"
-          data-testid="run-banner-patrol-btn"
-          @click="handleRunBannerPatrol"
-        >
-          执行首页海报死链巡检 (CHK-017)
-        </el-button>
-      </div>
     </div>
 
     <el-alert v-if="listError" :title="listError" type="error" show-icon />
@@ -379,10 +382,13 @@ defineExpose({
         :key="`${hit.ticket_no ?? idx}`"
         class="hit-line"
       >
-        <el-tag type="warning" effect="dark" size="small" data-testid="chk017-ticket-badge">
-          {{ hit.rule_code }} · {{ hit.ticket_no || '已记录' }}
-        </el-tag>
-        <strong>{{ hit.channel_code || '全渠道' }} {{ hit.spu_code || '' }}</strong>
+        <StatusBadge
+          status="warning"
+          :label="`${hit.rule_code} · ${hit.ticket_no || '已记录'}`"
+          data-testid="chk017-ticket-badge"
+        />
+        <AjChannelChip v-if="hit.channel_code" :channel="hit.channel_code" size="sm" />
+        <strong class="aj-num">{{ hit.spu_code || '首页坑位' }}</strong>
         <span class="hit-snippet">{{ hit.evidence_snippet }}</span>
         <span class="hit-fix">建议：{{ hit.suggested_fix }}</span>
       </div>
@@ -396,9 +402,10 @@ defineExpose({
     >
       <div class="checklist-head">
         <strong>《视觉装修岗每日巡店打卡单》（反爬/超时自动降级兜底 · REQ-026）</strong>
-        <el-tag type="warning" effect="dark" size="small">
-          共 {{ manualChecklist.length }} 个坑位需人工核验打卡
-        </el-tag>
+        <StatusBadge
+          status="warning"
+          :label="`共 ${manualChecklist.length} 个坑位需人工核验打卡`"
+        />
       </div>
       <p class="checklist-desc">
         因电商平台风控反爬 (403/429/CAPTCHA) 或公网探测超时，系统已安全降级不误报；请视觉装修岗逐项点击跳转核对落地款号后打钩留痕：
@@ -412,11 +419,14 @@ defineExpose({
         >
           <input v-model="manualCheckStates[item.banner_id]" type="checkbox" />
           <div class="checklist-row__info">
-            <div>
-              <strong>{{ channelLabel(item.channel_code) }} · {{ item.slot_code }}</strong>
-              <span v-if="item.expected_spu_code" class="mono"> (预期款号: {{ item.expected_spu_code }})</span>
+            <div class="checklist-row__title">
+              <AjChannelChip :channel="item.channel_code" size="sm" />
+              <strong class="aj-num">{{ item.slot_code }}</strong>
+              <span v-if="item.expected_spu_code" class="aj-num sub-line">
+                (预期款号: {{ item.expected_spu_code }})
+              </span>
             </div>
-            <div class="mono sub-line">{{ item.target_jump_url }}</div>
+            <div class="aj-mono sub-line">{{ item.target_jump_url }}</div>
             <div class="reason-line">降级原因：{{ item.reason }}</div>
           </div>
         </label>
@@ -428,25 +438,27 @@ defineExpose({
       :data="bannerTableRows"
       :columns="bannerColumns"
       :loading="loadingList"
+      density="compact"
       row-key="id"
       data-testid="banner-patrol-table"
     >
       <template #slotCol="{ row }">
         <div class="cell-stack">
-          <strong>{{ channelLabel(asBannerRow(row).channel_code) }}</strong>
-          <span class="sub-line mono">
-            {{ asBannerRow(row).shop_code }} / {{ asBannerRow(row).slot_code }}
-          </span>
+          <div class="slot-inline">
+            <AjChannelChip :channel="asBannerRow(row).channel_code" size="sm" />
+            <strong class="aj-num">{{ asBannerRow(row).slot_code }}</strong>
+          </div>
+          <span class="sub-line aj-num">{{ asBannerRow(row).shop_code }}</span>
         </div>
       </template>
 
       <template #jumpUrlCol="{ row }">
-        <span class="mono url-text">{{ asBannerRow(row).target_jump_url }}</span>
+        <span class="aj-mono url-text">{{ asBannerRow(row).target_jump_url }}</span>
       </template>
 
       <template #expectedCol="{ row }">
         <div class="cell-stack">
-          <strong class="mono">{{ asBannerRow(row).expected_spu_code || '专题活动页' }}</strong>
+          <strong class="aj-num">{{ asBannerRow(row).expected_spu_code || '专题活动页' }}</strong>
           <span v-if="asBannerRow(row).expected_topic_keyword" class="sub-line">
             关键词：{{ asBannerRow(row).expected_topic_keyword }}
           </span>
@@ -454,41 +466,34 @@ defineExpose({
       </template>
 
       <template #httpCol="{ row }">
-        <el-tag
-          :type="httpTagType(asBannerRow(row).last_http_status)"
-          effect="dark"
-          size="small"
+        <StatusBadge
+          :status="httpBadgeStatus(asBannerRow(row).last_http_status)"
+          :label="`HTTP ${asBannerRow(row).last_http_status || 'TIMEOUT'}`"
           :data-testid="`banner-http-${asBannerRow(row).id}`"
-        >
-          HTTP {{ asBannerRow(row).last_http_status || 'TIMEOUT' }}
-        </el-tag>
+        />
       </template>
 
       <template #resultCol="{ row }">
         <div class="result-cell">
-          <el-tag
-            :type="patrolResultTagType(asBannerRow(row).patrol_result)"
-            effect="dark"
-            size="small"
+          <StatusBadge
+            :status="patrolResultBadgeStatus(asBannerRow(row).patrol_result)"
+            :label="patrolResultLabel(asBannerRow(row).patrol_result)"
+            :pulse="asBannerRow(row).patrol_result === 'DEAD_LINK'"
             :data-testid="`banner-result-${asBannerRow(row).id}`"
-          >
-            {{ patrolResultLabel(asBannerRow(row).patrol_result) }}
-          </el-tag>
-          <el-tag
+          />
+          <StatusBadge
             v-if="asBannerRow(row).degraded_to_manual"
-            type="warning"
-            effect="plain"
-            size="small"
-          >
-            降级人工打卡
-          </el-tag>
+            status="warning"
+            label="降级人工打卡"
+          />
         </div>
       </template>
 
       <template #onlineCol="{ row }">
-        <el-tag :type="asBannerRow(row).is_online ? 'success' : 'info'" size="small" effect="plain">
-          {{ asBannerRow(row).is_online ? '在线' : '已下线' }}
-        </el-tag>
+        <StatusBadge
+          :status="asBannerRow(row).is_online ? 'success' : 'muted'"
+          :label="asBannerRow(row).is_online ? '在线' : '已下线'"
+        />
       </template>
 
       <template #rowActions="{ row }">
@@ -558,7 +563,11 @@ defineExpose({
         </el-form-item>
 
         <el-form-item label="海报图片 URL">
-          <el-input v-model="editForm.banner_img_url" placeholder="https://oss.local/biz-assets/banner-01.jpg" @input="editDirty = true" />
+          <el-input
+            v-model="editForm.banner_img_url"
+            placeholder="https://oss.local/biz-assets/banner-01.jpg"
+            @input="editDirty = true"
+          />
         </el-form-item>
 
         <el-form-item label="目标跳转落地链接 (target_jump_url)" required>
@@ -572,15 +581,28 @@ defineExpose({
 
         <div class="two-col">
           <el-form-item label="预期落地标准货号 SPU">
-            <el-input v-model="editForm.expected_spu_code" placeholder="如 SPU-2026AW-088" @input="editDirty = true" />
+            <el-input
+              v-model="editForm.expected_spu_code"
+              placeholder="如 SPU-2026AW-088"
+              @input="editDirty = true"
+            />
           </el-form-item>
           <el-form-item label="预期落地主题关键词">
-            <el-input v-model="editForm.expected_topic_keyword" placeholder="如 冬季羊绒大衣" @input="editDirty = true" />
+            <el-input
+              v-model="editForm.expected_topic_keyword"
+              placeholder="如 冬季羊绒大衣"
+              @input="editDirty = true"
+            />
           </el-form-item>
         </div>
 
         <el-form-item label="当前在线状态">
-          <el-switch v-model="editForm.is_online" active-text="在线参与每日 09:05 巡检" inactive-text="已下线" @change="editDirty = true" />
+          <el-switch
+            v-model="editForm.is_online"
+            active-text="在线参与每日 09:05 巡检"
+            inactive-text="已下线"
+            @change="editDirty = true"
+          />
         </el-form-item>
       </el-form>
 
@@ -606,7 +628,7 @@ defineExpose({
 .banner-patrol-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .toolbar-row {
@@ -618,7 +640,9 @@ defineExpose({
 }
 
 .filter-group,
-.btn-group {
+.btn-group,
+.slot-inline,
+.checklist-row__title {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -627,9 +651,9 @@ defineExpose({
 
 .chk017-hits-box {
   padding: 12px 14px;
-  border-radius: 10px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-risk-high-tint);
+  border: 1px solid rgba(229, 72, 77, 0.28);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -637,7 +661,7 @@ defineExpose({
 
 .hits-title {
   font-size: 13px;
-  color: #991b1b;
+  color: var(--aj-risk-high-ink);
 }
 
 .hit-line {
@@ -645,23 +669,23 @@ defineExpose({
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 12px;
-  color: #0f172a;
+  font-size: 12.5px;
+  color: var(--aj-ink);
 }
 
 .hit-snippet {
-  color: #991b1b;
+  color: var(--aj-risk-high-ink);
 }
 
 .hit-fix {
-  color: #475569;
+  color: var(--aj-ink-2);
 }
 
 .manual-checklist-card {
   padding: 14px 16px;
-  border-radius: 10px;
-  background: #fffbeb;
-  border: 1px solid #f59e0b;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-sun-tint);
+  border: 1px solid rgba(255, 184, 0, 0.4);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -674,13 +698,13 @@ defineExpose({
   flex-wrap: wrap;
   gap: 8px;
   font-size: 13px;
-  color: #92400e;
+  color: var(--aj-sun-ink);
 }
 
 .checklist-desc {
   margin: 0;
-  font-size: 12px;
-  color: #78350f;
+  font-size: 12.5px;
+  color: var(--aj-ink-2);
 }
 
 .checklist-list {
@@ -693,22 +717,23 @@ defineExpose({
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #fde68a;
-  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
+  font-size: 12.5px;
   cursor: pointer;
 }
 
 .checklist-row__info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .reason-line {
-  color: #b45309;
+  color: var(--aj-sun-ink);
+  font-size: 12px;
 }
 
 .cell-stack,
@@ -718,18 +743,19 @@ defineExpose({
   gap: 4px;
 }
 
+.result-cell {
+  align-items: center;
+}
+
 .sub-line {
   font-size: 12px;
-  color: #64748b;
+  color: var(--aj-ink-3);
 }
 
 .url-text {
   font-size: 12px;
+  color: var(--aj-ink-2);
   word-break: break-all;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .two-col {

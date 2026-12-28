@@ -1,13 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import {
-  Check,
-  Close,
-  Lock,
-  Setting,
-  Upload,
-  WarningFilled,
-} from '@element-plus/icons-vue'
+import { Check, Close, Lock, Setting, Upload, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import {
   archiveRawPhotoUpload,
@@ -27,7 +20,9 @@ import {
   type WhiteBgGeneratedCrop,
   type WhiteBgPipelineResponse,
 } from '@/api/visualPackages'
+import AjChannelChip from '@/components/AjChannelChip.vue'
 import ImageOverlayCompare from '@/components/ImageOverlayCompare.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -53,11 +48,22 @@ const CRAFT_TAG_OPTIONS: { code: CraftTag; label: string }[] = [
   { code: 'FUR_COMPLEX', label: '复杂毛领/皮草 (转人工精修)' },
 ]
 
-const STANDARD_CROP_LABELS: Record<string, { label: string; platform_hint: string }> = {
-  tmall_white_bg_800: { label: '天猫白底主图', platform_hint: '天猫 / 800×800' },
-  square_1_1_800: { label: '通用 1:1 方形白底', platform_hint: '全渠道 / 800×800' },
-  portrait_3_4_900x1200: { label: '竖版 3:4 白底主图', platform_hint: '小红书·抖音 / 900×1200' },
-  douyin_card_800: { label: '抖音商品卡白底', platform_hint: '抖音商城 / 800×800' },
+const STANDARD_CROP_LABELS: Record<
+  string,
+  { label: string; platform_hint: string; channel?: string }
+> = {
+  tmall_white_bg_800: { label: '天猫白底主图', platform_hint: '天猫 / 800×800', channel: 'TMALL' },
+  square_1_1_800: { label: '通用 1:1 主图', platform_hint: '全渠道 / 800×800' },
+  portrait_3_4_900x1200: {
+    label: '竖版 3:4 竖图',
+    platform_hint: '小红书·抖音 / 900×1200',
+    channel: 'XIAOHONGSHU',
+  },
+  douyin_card_800: {
+    label: '抖音商品卡白底',
+    platform_hint: '抖音商城 / 800×800',
+    channel: 'DOUYIN',
+  },
 }
 
 function normalizeCraftTagForSelect(rawTag?: string | null): CraftTag {
@@ -77,6 +83,41 @@ function normalizeCraftTagForSelect(rawTag?: string | null): CraftTag {
   return 'REGULAR'
 }
 
+function isInternalStorageUrl(url?: string | null): boolean {
+  const trimmed = (url || '').trim().toLowerCase()
+  return (
+    trimmed.startsWith('s3://') ||
+    trimmed.startsWith('minio://') ||
+    trimmed.startsWith('/api/v1/visual/') ||
+    trimmed.startsWith('/v1/visual/')
+  )
+}
+
+function isDirectRenderableExternalUrl(url?: string | null): boolean {
+  const trimmed = (url || '').trim().toLowerCase()
+  return (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('blob:')
+  )
+}
+
+/**
+ * P2-06 防 404 守卫：仅当存在真实内部 S3 对象或后端 preview_path 时才调用
+ * fetchWhiteBgPreviewBlobUrl，外部纯 URL 资产包绝不发起无意义的 404 预览请求。
+ */
+function hasInternalWhiteBgPreview(crop: WhiteBgGeneratedCrop): boolean {
+  if (crop.preview_path && crop.preview_path.trim().length > 0) {
+    return true
+  }
+  return isInternalStorageUrl(crop.url)
+}
+
+function cropChannelCode(cropKey: string): string | null {
+  return STANDARD_CROP_LABELS[cropKey]?.channel ?? null
+}
+
 // 实时响应状态（合并 detail 与最新接口返回值）
 const lastPipelineResp = ref<WhiteBgPipelineResponse | null>(null)
 const lastAuditResp = ref<VisualColorAuditResponse | null>(null)
@@ -93,6 +134,7 @@ const remoteRawBlobUrl = ref<string>('')
 const localWhiteBgBlobUrl = ref<string>('')
 const cropBlobUrls = ref<Record<string, string>>({})
 const selectedCompareBlobUrl = ref<string>('')
+const selectedCompareExternalUrl = ref<string>('')
 const selectedCompareLabel = ref<string>('')
 const loadingCompareCropKey = ref<string>('')
 const archivingRaw = ref<boolean>(false)
@@ -143,6 +185,7 @@ function revokeAllCropBlobs(): void {
   cropBlobUrls.value = {}
   revokeBlob(selectedCompareBlobUrl.value)
   selectedCompareBlobUrl.value = ''
+  selectedCompareExternalUrl.value = ''
   selectedCompareLabel.value = ''
 }
 
@@ -156,6 +199,10 @@ onBeforeUnmount(() => {
 
 async function loadAuthenticatedRawPreview(spuCode: string): Promise<void> {
   if (import.meta.env.MODE === 'test' || !spuCode) {
+    return
+  }
+  const vaultUrl = currentRawVaultUrl.value
+  if (vaultUrl && !isInternalStorageUrl(vaultUrl)) {
     return
   }
   try {
@@ -175,7 +222,11 @@ function extractFirstUrlFromWhiteBg(obj: Record<string, unknown> | undefined): s
   if (typeof primary === 'string') {
     return primary
   }
-  if (primary && typeof primary === 'object' && typeof (primary as { url?: unknown }).url === 'string') {
+  if (
+    primary &&
+    typeof primary === 'object' &&
+    typeof (primary as { url?: unknown }).url === 'string'
+  ) {
     return (primary as { url: string }).url
   }
   return ''
@@ -262,7 +313,11 @@ const activeAuditResp = computed<VisualColorAuditResponse | null>(() => {
 })
 
 const currentRawSha256 = computed<string | null>(
-  () => activePipelineResp.value?.raw_sha256 ?? props.detail?.raw_sha256_hash ?? lastPipelineResp.value?.raw_sha256 ?? null,
+  () =>
+    activePipelineResp.value?.raw_sha256 ??
+    props.detail?.raw_sha256_hash ??
+    lastPipelineResp.value?.raw_sha256 ??
+    null,
 )
 
 const currentRawArchiveCnt = computed<number>(() => {
@@ -325,6 +380,9 @@ const candidateDisplayUrl = computed<string>(() => {
   if (selectedCompareBlobUrl.value) {
     return selectedCompareBlobUrl.value
   }
+  if (selectedCompareExternalUrl.value) {
+    return selectedCompareExternalUrl.value
+  }
   const fromPipeline = extractFirstUrlFromWhiteBg(activePipelineResp.value?.output_white_bg_urls)
   if (fromPipeline) {
     return fromPipeline
@@ -333,7 +391,7 @@ const candidateDisplayUrl = computed<string>(() => {
 })
 
 const candidateDisplayLabel = computed<string>(
-  () => selectedCompareLabel.value || '白底图候选成品',
+  () => selectedCompareLabel.value || '锁纹理白底图',
 )
 
 const currentCraftTag = computed<string>(
@@ -349,7 +407,10 @@ const isCurrentCraftNonRegular = computed<boolean>(() =>
 )
 
 const currentRouteMode = computed<string>(
-  () => activePipelineResp.value?.white_bg_route_mode ?? props.detail?.white_bg_route_mode ?? 'PENDING',
+  () =>
+    activePipelineResp.value?.white_bg_route_mode ??
+    props.detail?.white_bg_route_mode ??
+    'PENDING',
 )
 
 const currentRoutingReason = computed<string>(
@@ -429,7 +490,9 @@ const generatedCrops = computed<WhiteBgGeneratedCrop[]>(() => {
         crop_key: cropKey,
         label: typeof obj.label === 'string' ? obj.label : (stdMeta?.label ?? cropKey),
         platform_hint:
-          typeof obj.platform_hint === 'string' ? obj.platform_hint : (stdMeta?.platform_hint ?? '多平台白底图'),
+          typeof obj.platform_hint === 'string'
+            ? obj.platform_hint
+            : (stdMeta?.platform_hint ?? '多平台白底图'),
         width: typeof obj.width === 'number' ? obj.width : 800,
         height: typeof obj.height === 'number' ? obj.height : 800,
         url,
@@ -482,12 +545,27 @@ const preferredOverlayCropKey = computed<string>(() => {
       }
     }
   }
-  return generatedCrops.value[0]?.crop_key || 'aligned_master'
+  const firstInternal = generatedCrops.value.find((c) => hasInternalWhiteBgPreview(c))
+  return firstInternal?.crop_key || generatedCrops.value[0]?.crop_key || 'aligned_master'
 })
 
 const canLoadAlignedOverlay = computed<boolean>(
-  () => Boolean(alignedMasterPreviewPath.value) || generatedCrops.value.length > 0,
+  () =>
+    Boolean(alignedMasterPreviewPath.value) ||
+    generatedCrops.value.some(
+      (c) => hasInternalWhiteBgPreview(c) || isDirectRenderableExternalUrl(c.url),
+    ),
 )
+
+function resolveCropThumbSrc(crop: WhiteBgGeneratedCrop): string {
+  if (cropBlobUrls.value[crop.crop_key]) {
+    return cropBlobUrls.value[crop.crop_key] ?? ''
+  }
+  if (!hasInternalWhiteBgPreview(crop) && isDirectRenderableExternalUrl(crop.url)) {
+    return crop.url
+  }
+  return ''
+}
 
 const effectiveMaxDeltaE = computed<string>(
   () =>
@@ -661,7 +739,6 @@ async function loadCropGalleryBlobs(spuCode: string, crops: WhiteBgGeneratedCrop
   }
   const runToken = ++cropHydrationToken.value
   const validKeys = new Set(crops.map((c) => c.crop_key))
-  // 清理当前列表中已移除裁切的旧 Blob
   const nextUrls: Record<string, string> = {}
   for (const [k, url] of Object.entries(cropBlobUrls.value)) {
     if (validKeys.has(k)) {
@@ -673,6 +750,10 @@ async function loadCropGalleryBlobs(spuCode: string, crops: WhiteBgGeneratedCrop
   cropBlobUrls.value = nextUrls
 
   for (const crop of crops) {
+    // P2-06: 外部 URL 资产包（无 preview_path 且非 s3:// / minio:// 内部路径）跳过预览接口，避免 404
+    if (!hasInternalWhiteBgPreview(crop)) {
+      continue
+    }
     if (cropBlobUrls.value[crop.crop_key]) {
       continue
     }
@@ -732,6 +813,23 @@ async function loadCropIntoOverlayCompare(cropKey?: string, label?: string): Pro
         ? `${matchedCrop.label} (${matchedCrop.width}×${matchedCrop.height})`
         : `白底图成品 (${targetKey})`)
 
+  const canFetchInternal =
+    Boolean(alignedMasterPreviewPath.value && (!cropKey || cropKey === preferredOverlayCropKey.value)) ||
+    Boolean(matchedCrop && hasInternalWhiteBgPreview(matchedCrop))
+
+  // P2-06: 外部 URL 资产包不请求 /white-bg-preview/{crop_key}，直接载入外链地址比对
+  if (!canFetchInternal) {
+    revokeBlob(localWhiteBgBlobUrl.value)
+    localWhiteBgBlobUrl.value = ''
+    revokeBlob(selectedCompareBlobUrl.value)
+    selectedCompareBlobUrl.value = ''
+    selectedCompareExternalUrl.value = matchedCrop?.url ?? ''
+    selectedCompareLabel.value = targetLabel
+    actionSuccess.value = `已将 ${targetLabel} 载入右侧叠影/滑动比对审核窗`
+    ElMessage.success(actionSuccess.value)
+    return
+  }
+
   loadingCompareCropKey.value = targetKey
   try {
     const blobUrl = await fetchWhiteBgPreviewBlobUrl(spuCode, targetKey)
@@ -746,10 +844,12 @@ async function loadCropIntoOverlayCompare(cropKey?: string, label?: string): Pro
       localWhiteBgBlobUrl.value = ''
       revokeBlob(selectedCompareBlobUrl.value)
       selectedCompareBlobUrl.value = blobUrl
+      selectedCompareExternalUrl.value = ''
       selectedCompareLabel.value = targetLabel
       actionSuccess.value = `已将 ${targetLabel} 载入右侧叠影/卷帘色差审核窗 (API-019)`
       ElMessage.success(actionSuccess.value)
     } else if (matchedCrop?.url) {
+      selectedCompareExternalUrl.value = matchedCrop.url
       selectedCompareLabel.value = targetLabel
     }
   } catch (err: unknown) {
@@ -812,7 +912,8 @@ async function handleRunWhiteBgPipeline(): Promise<void> {
       ElMessage.warning('白底图 AI 处理触发 10s 超时保护，已安全降级转人工精修队列并展开核对清单')
     } else if (res.route_mode === 'MANUAL_QUEUE') {
       actionSuccess.value =
-        res.routing_reason || '检测到非常规工艺标签，已自动分流至设计师人工精修队列 (MANUAL_DESIGNER)'
+        res.routing_reason ||
+        '检测到非常规工艺标签，已自动分流至设计师人工精修队列 (MANUAL_DESIGNER)'
       ElMessage.warning(actionSuccess.value)
     } else {
       const cropCount = res.generated_crops?.length ?? 0
@@ -986,14 +1087,14 @@ async function handleAuditDecision(decision: VisualColorAuditDecision): Promise<
   }
 }
 
-function auditStatusTagType(status: string): 'success' | 'danger' | 'info' {
+function auditBadgeStatus(status: string): BadgeStatus {
   if (status === 'APPROVED') {
     return 'success'
   }
   if (status === 'REJECTED_RED_ALERT') {
     return 'danger'
   }
-  return 'info'
+  return 'muted'
 }
 
 defineExpose({
@@ -1017,29 +1118,81 @@ defineExpose({
 
 <template>
   <section v-if="detail" class="fidelity-pane" data-testid="visual-color-fidelity-pane">
-    <header class="pane-head">
-      <div>
-        <div class="pane-title-row">
-          <h4>白底图只读原图保险库与 CIELAB ΔE2000 / SSIM 保真审核台</h4>
-          <el-tag :type="auditStatusTagType(currentAuditStatus)" effect="dark" size="small">
-            {{ currentAuditStatus }}
-          </el-tag>
-        </div>
-        <p class="pane-sub">
-          REQ-021 (raw-vault WORM 不可篡改) · REQ-023 (ΔE2000 ≤ {{ effectiveMaxDeltaE }} · SSIM ≥ {{ effectiveMinSsim }}) · CHK-032 红灯直推 GM
-        </p>
+    <!-- 顶部只读 raw-vault 锁条 + 宝石色量化遥测胶囊 -->
+    <header class="vault-topbar" data-testid="raw-worm-archive-box">
+      <div class="vault-topbar__left">
+        <span class="vault-lock-chip">
+          <el-icon><Lock /></el-icon>
+          <strong v-if="currentRawSha256">实拍原图已归档只读保险库</strong>
+          <strong v-else>实拍原图未归档 (raw-vault)</strong>
+        </span>
+
+        <span
+          v-if="currentRawSha256"
+          class="aj-pill aj-pill--success aj-mono"
+          data-testid="raw-sha256-badge"
+        >
+          <span class="aj-pill__dot" aria-hidden="true" />
+          raw-vault V{{ currentRawArchiveCnt }} · SHA-256: {{ currentRawSha256.slice(0, 12) }}…
+        </span>
+        <StatusBadge
+          v-else
+          status="danger"
+          pulse
+          label="未归档实拍原图（禁止执行白底图与色差审核 · 42213）"
+          data-testid="raw-missing-badge"
+        />
       </div>
-      <el-button
-        v-perm="'visual:white_bg:audit'"
-        size="small"
-        plain
-        :icon="Setting"
-        data-testid="toggle-benchmark-btn"
-        @click="benchmarkOpen = !benchmarkOpen"
-      >
-        光影基准参数
-      </el-button>
+
+      <div class="vault-topbar__right">
+        <div
+          v-if="currentBgPureWhiteOk !== null || currentSsim !== null || currentDeltaE !== null"
+          class="telemetry-bar"
+          data-testid="white-bg-telemetry-bar"
+        >
+          <StatusBadge
+            v-if="currentDeltaE !== null"
+            :status="deltaEExceeded ? 'danger' : 'success'"
+            :pulse="deltaEExceeded"
+            :label="`CIELAB ΔE2000: ${currentDeltaE} (≤ ${effectiveMaxDeltaE})`"
+            data-testid="pipeline-delta-e-badge"
+          />
+          <StatusBadge
+            v-if="currentSsim !== null && !isSsimCircuitBroken && !ssimBelowMin"
+            status="success"
+            :label="`高频纹理 SSIM: ${currentSsim} (≥ ${effectiveMinSsim} 零重绘)`"
+            data-testid="texture-lock-badge"
+          />
+          <StatusBadge
+            v-if="currentBgPureWhiteOk !== null"
+            :status="currentBgPureWhiteOk ? 'success' : 'danger'"
+            :label="
+              currentBgPureWhiteOk
+                ? `背景四角 ${formattedBgCornerRgb}`
+                : `纯白底未达标 · ${formattedBgCornerRgb}`
+            "
+            data-testid="bg-pure-white-badge"
+          />
+        </div>
+
+        <StatusBadge :status="auditBadgeStatus(currentAuditStatus)" :label="currentAuditStatus" />
+
+        <el-button
+          v-perm="'visual:white_bg:audit'"
+          size="small"
+          plain
+          :icon="Setting"
+          data-testid="toggle-benchmark-btn"
+          @click="benchmarkOpen = !benchmarkOpen"
+        >
+          光影基准
+        </el-button>
+      </div>
     </header>
+
+    <div v-if="currentRawVaultUrl" class="vault-url-line aj-mono" data-testid="raw-vault-url-text">
+      保险库位置：{{ currentRawVaultUrl }}
+    </div>
 
     <!-- 错误与状态反馈横幅 -->
     <div v-if="err42213" class="banner-danger" data-testid="visual-42213-banner">
@@ -1053,267 +1206,218 @@ defineExpose({
       {{ actionSuccess }}
     </div>
 
-    <!-- Step 1: 实拍原图 WORM 保险库 (API-018 ARCHIVE_RAW) -->
-    <div class="sub-box" data-testid="raw-worm-archive-box">
-      <div class="sub-box__head">
-        <strong>① 实拍原图只读保险库 (raw-vault WORM)</strong>
-        <el-tag
-          v-if="currentRawSha256"
-          type="success"
-          effect="dark"
-          size="small"
-          data-testid="raw-sha256-badge"
-        >
-          <el-icon><Lock /></el-icon>
-          WORM 已锁 V{{ currentRawArchiveCnt }} · SHA-256: {{ currentRawSha256.slice(0, 12) }}…
-        </el-tag>
-        <el-tag v-else type="danger" effect="dark" size="small" data-testid="raw-missing-badge">
-          未归档实拍原图（禁止执行白底图与色差审核 · 42213）
-        </el-tag>
-      </div>
+    <div v-if="!currentRawSha256" class="banner-warn" data-testid="raw-prereq-warning">
+      违反原 28 条红线前置：请先上传并归档不可篡改实拍原图至
+      <code class="aj-mono">raw-vault</code>，归档成功后自动解锁白底图批处理与色差放行。
+    </div>
 
-      <div v-if="currentRawVaultUrl" class="mono-line" data-testid="raw-vault-url-text">
-        保险库位置：{{ currentRawVaultUrl }}
-      </div>
-      <div v-if="!currentRawSha256" class="banner-warn" data-testid="raw-prereq-warning">
-        违反原 28 条红线前置：请先上传并归档不可篡改实拍原图至 <code>raw-vault</code>，归档成功后自动解锁白底图批处理与色差放行。
-      </div>
+    <!-- 主视觉画布：实拍原图 vs 锁纹理白底图 CompareSlider -->
+    <ImageOverlayCompare
+      :raw-url="rawDisplayUrl"
+      :candidate-url="candidateDisplayUrl"
+      :candidate-label="candidateDisplayLabel"
+      :raw-sha256="currentRawSha256"
+    />
 
-      <div v-if="canRunWhiteBg" class="inline-controls">
-        <input
-          type="file"
-          accept="image/*"
-          class="file-input"
-          data-testid="raw-file-upload-input"
-          @change="handleRawFileChange"
-        />
+    <!-- 工艺路由与遥测摘要 + 4 平台纯白底裁切画廊 -->
+    <div class="craft-route-row" data-testid="craft-route-banner">
+      <StatusBadge
+        :status="isCurrentCraftNonRegular ? 'violet' : 'success'"
+        :label="formatCraftTagLabel(currentCraftTag)"
+        data-testid="craft-complexity-badge"
+      />
+      <StatusBadge
+        :status="
+          currentRouteMode === 'AI_BATCH'
+            ? 'success'
+            : currentRouteMode === 'MANUAL_DESIGNER'
+              ? 'violet'
+              : 'muted'
+        "
+        :label="
+          currentRouteMode === 'AI_BATCH'
+            ? '当前分流：AI 锁纹理批处理 (AI_BATCH)'
+            : currentRouteMode === 'MANUAL_DESIGNER'
+              ? '当前分流：设计师人工精修队列 (MANUAL_DESIGNER)'
+              : '当前分流：待触发 (PENDING)'
+        "
+        data-testid="white-bg-route-mode-badge"
+      />
+      <span
+        v-if="currentRoutingReason"
+        class="routing-reason-text"
+        data-testid="routing-reason-text"
+      >
+        分流依据：{{ currentRoutingReason }}
+      </span>
+    </div>
+
+    <!-- SSIM < 0.9800 纹理保真熔断转人工红框 -->
+    <div
+      v-if="isSsimCircuitBroken"
+      class="banner-danger"
+      data-testid="ssim-circuit-broken-banner"
+    >
+      <el-icon><WarningFilled /></el-icon>
+      <div>
+        <strong>SSIM 纹理保真熔断转人工 (MANUAL_DESIGNER)</strong>
+        <div>
+          核心面料高频纹理 SSIM={{ currentSsim ?? '—' }} 低于保真门限
+          {{ effectiveMinSsim }}，系统已自动阻断 AI 输出并分流至设计师人工精修队列！
+        </div>
+      </div>
+    </div>
+
+    <!-- 异步 Celery 任务入队提示 -->
+    <div
+      v-if="currentAsyncTaskId"
+      class="banner-info"
+      data-testid="white-bg-async-queued-banner"
+    >
+      异步白底图流水线已提交至 Celery 队列（<code class="aj-mono">queue_ai_patrol</code>），Task ID：
+      <code class="aj-mono">{{ currentAsyncTaskId }}</code>
+    </div>
+
+    <!-- 四平台多尺寸锁纹理白底成品画廊 -->
+    <div
+      v-if="generatedCrops.length > 0"
+      class="crop-gallery-box"
+      data-testid="white-bg-crop-gallery"
+    >
+      <div class="crop-gallery-head">
+        <strong>四平台纯白底成品裁切（严禁修改 raw-vault · 存入 biz-assets/white-bg/）</strong>
         <el-button
-          type="primary"
+          v-if="canLoadAlignedOverlay"
           size="small"
-          :icon="Upload"
-          :loading="archivingRaw"
-          data-testid="archive-raw-upload-btn"
-          @click="handleArchiveRawUpload"
-        >
-          归档实拍原图 (WORM)
-        </el-button>
-      </div>
-
-      <div v-if="canRunWhiteBg" class="inline-controls">
-        <el-select
-          v-model="selectedCraftTags"
-          multiple
-          collapse-tags
-          size="small"
-          placeholder="选择面料工艺标签"
-          style="width: 240px"
-          data-testid="craft-tags-select"
-        >
-          <el-option
-            v-for="tag in CRAFT_TAG_OPTIONS"
-            :key="tag.code"
-            :label="tag.label"
-            :value="tag.code"
-          />
-        </el-select>
-        <el-input
-          v-model="whiteBgExposureEv"
-          size="small"
-          placeholder="曝光微调 EV (如 0.15)"
-          style="width: 145px"
-          data-testid="white-bg-exposure-ev-input"
-        />
-        <el-checkbox
-          v-model="whiteBgAsyncMode"
-          size="small"
-          data-testid="white-bg-async-checkbox"
-        >
-          异步 Celery 队列
-        </el-checkbox>
-        <el-button
-          size="small"
-          type="primary"
           plain
-          :loading="runningPipeline"
-          data-testid="run-white-bg-btn"
-          @click="handleRunWhiteBgPipeline"
+          :loading="loadingCompareCropKey === preferredOverlayCropKey"
+          data-testid="load-aligned-overlay-btn"
+          @click="loadCropIntoOverlayCompare()"
         >
-          生成锁纹理白底图与四平台裁切 (API-018)
+          载入画布叠影审核 (API-019)
         </el-button>
       </div>
+      <div class="crop-grid">
+        <article
+          v-for="crop in generatedCrops"
+          :key="crop.crop_key"
+          class="crop-card"
+          :data-testid="`white-bg-crop-card-${crop.crop_key}`"
+        >
+          <div class="crop-thumb">
+            <img
+              v-if="resolveCropThumbSrc(crop)"
+              :src="resolveCropThumbSrc(crop)"
+              :alt="crop.label"
+              class="crop-thumb-img"
+            />
+            <div v-else class="crop-thumb-placeholder aj-num">
+              <span>{{ crop.width }}×{{ crop.height }}</span>
+              <small>{{ crop.platform_hint }}</small>
+            </div>
+          </div>
+          <div class="crop-meta">
+            <div class="crop-title-row">
+              <AjChannelChip
+                v-if="cropChannelCode(crop.crop_key)"
+                :channel="cropChannelCode(crop.crop_key) || ''"
+                size="sm"
+              />
+              <span class="crop-title">{{ crop.label }}</span>
+            </div>
+            <div class="crop-sub aj-num">
+              {{ crop.width }}×{{ crop.height }}
+              <template v-if="crop.size_bytes > 0">
+                · {{ Math.max(1, Math.round(crop.size_bytes / 1024)) }}KB
+              </template>
+            </div>
+            <div class="crop-footer">
+              <StatusBadge
+                :status="crop.bg_pure_white_ok ? 'success' : 'danger'"
+                :label="crop.bg_pure_white_ok ? 'RGB(255,255,255)' : '底色待复核'"
+              />
+              <el-button
+                link
+                size="small"
+                :loading="loadingCompareCropKey === crop.crop_key"
+                :data-testid="`load-crop-compare-btn-${crop.crop_key}`"
+                @click="
+                  loadCropIntoOverlayCompare(
+                    crop.crop_key,
+                    `${crop.label} (${crop.width}×${crop.height})`,
+                  )
+                "
+              >
+                载入比对
+              </el-button>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
 
-      <!-- DEV-030 工艺路由标签与锁纹理白底图遥测条 -->
-      <div class="craft-route-row" data-testid="craft-route-banner">
-        <el-tag
-          :type="isCurrentCraftNonRegular ? 'warning' : 'primary'"
-          effect="dark"
-          size="small"
-          data-testid="craft-complexity-badge"
-        >
-          {{ formatCraftTagLabel(currentCraftTag) }}
-        </el-tag>
-        <el-tag
-          :type="
-            currentRouteMode === 'AI_BATCH'
-              ? 'success'
-              : currentRouteMode === 'MANUAL_DESIGNER'
-                ? 'warning'
-                : 'info'
-          "
-          size="small"
-          effect="plain"
-          data-testid="white-bg-route-mode-badge"
-        >
-          当前分流：{{
-            currentRouteMode === 'AI_BATCH'
-              ? 'AI 锁纹理批处理 (AI_BATCH)'
-              : currentRouteMode === 'MANUAL_DESIGNER'
-                ? '设计师人工精修队列 (MANUAL_DESIGNER)'
-                : '待触发 (PENDING)'
+    <!-- CIELAB ΔE2000 & Laplacian SSIM 量化指标卡 -->
+    <div class="metrics-grid">
+      <div
+        class="metric-card"
+        :class="deltaEExceeded ? 'metric-card--danger' : currentDeltaE ? 'metric-card--ok' : ''"
+        data-testid="metric-delta-e"
+      >
+        <span class="metric-label">CIELAB 主体色差 ΔE2000</span>
+        <strong class="metric-val aj-num">{{ currentDeltaE ?? '待测算' }}</strong>
+        <span class="metric-rule aj-num">
+          {{
+            deltaEExceeded ? `超标！阈值 ≤ ${effectiveMaxDeltaE}` : `合格标准 ≤ ${effectiveMaxDeltaE}`
           }}
-        </el-tag>
-        <span
-          v-if="currentRoutingReason"
-          class="routing-reason-text"
-          data-testid="routing-reason-text"
-        >
-          分流依据：{{ currentRoutingReason }}
         </span>
       </div>
 
-      <!-- 遥测结果徽标：纯白底 RGB(255,255,255) / 核心纹理零重绘 SSIM / ΔE2000 -->
       <div
-        v-if="currentBgPureWhiteOk !== null || currentSsim !== null || currentDeltaE !== null"
-        class="telemetry-bar"
-        data-testid="white-bg-telemetry-bar"
+        class="metric-card"
+        :class="ssimBelowMin ? 'metric-card--danger' : currentSsim ? 'metric-card--ok' : ''"
+        data-testid="metric-texture-ssim"
       >
-        <el-tag
-          v-if="currentBgPureWhiteOk !== null"
-          :type="currentBgPureWhiteOk ? 'success' : 'danger'"
-          size="small"
-          effect="dark"
-          data-testid="bg-pure-white-badge"
-        >
+        <span class="metric-label">高频拉普拉斯纹理保真 SSIM</span>
+        <strong class="metric-val aj-num">{{ currentSsim ?? '待测算' }}</strong>
+        <span class="metric-rule aj-num">
           {{
-            currentBgPureWhiteOk
-              ? `纯白底校验通过 · ${formattedBgCornerRgb}`
-              : `纯白底未达标 · ${formattedBgCornerRgb}`
+            ssimBelowMin
+              ? `纹理失真/疑重绘！阈值 ≥ ${effectiveMinSsim}`
+              : `合格标准 ≥ ${effectiveMinSsim}`
           }}
-        </el-tag>
-        <el-tag
-          v-if="currentSsim !== null && !isSsimCircuitBroken && !ssimBelowMin"
-          type="success"
-          size="small"
-          effect="plain"
-          data-testid="texture-lock-badge"
-        >
-          核心纹理零重绘锁定 · SSIM {{ currentSsim }} ≥ {{ effectiveMinSsim }}
-        </el-tag>
-        <el-tag
-          v-if="currentDeltaE !== null"
-          :type="deltaEExceeded ? 'danger' : 'success'"
-          size="small"
-          effect="plain"
-          data-testid="pipeline-delta-e-badge"
-        >
-          CIELAB ΔE2000: {{ currentDeltaE }} (≤ {{ effectiveMaxDeltaE }})
-        </el-tag>
+        </span>
       </div>
+    </div>
 
-      <!-- SSIM < 0.9800 纹理保真熔断转人工红框 -->
-      <div
-        v-if="isSsimCircuitBroken"
-        class="banner-danger"
-        data-testid="ssim-circuit-broken-banner"
-      >
-        <el-icon><WarningFilled /></el-icon>
+    <!-- 超标强锁红灯提示 -->
+    <div v-if="isViolation" class="banner-danger" data-testid="color-fidelity-violation-banner">
+      <el-icon><WarningFilled /></el-icon>
+      <div>
+        <strong>色差或面料纹理超标，【通过放行】按钮已硬性锁定！</strong>
         <div>
-          <strong>SSIM 纹理保真熔断转人工 (MANUAL_DESIGNER)</strong>
-          <div>
-            核心面料高频纹理 SSIM={{ currentSsim ?? '—' }} 低于保真门限 {{ effectiveMinSsim }}，系统已自动阻断 AI 输出并分流至设计师人工精修队列！
-          </div>
+          ΔE2000 > {{ effectiveMaxDeltaE }} 或 SSIM &lt; {{ effectiveMinSsim }}
+          禁止快速放行；请点击【驳回返修并触发 CHK-032 红灯】通知设计师重做并直报总经理。
         </div>
       </div>
+    </div>
 
-      <!-- 异步 Celery 任务入队提示 -->
-      <div
-        v-if="currentAsyncTaskId"
-        class="banner-info"
-        data-testid="white-bg-async-queued-banner"
-      >
-        异步白底图流水线已提交至 Celery 队列（<code>queue_ai_patrol</code>），Task ID：
-        <code class="mono">{{ currentAsyncTaskId }}</code>
-      </div>
+    <!-- CHK-032 红色预警工单号 -->
+    <div v-if="activeChk032Ticket" class="ticket-row" data-testid="chk032-ticket-badge">
+      <StatusBadge
+        status="danger"
+        pulse
+        :label="`CHK-032 高风险红灯工单（直推总经理）：${activeChk032Ticket}`"
+      />
+    </div>
 
-      <!-- 四平台多尺寸锁纹理白底成品画廊 + 一键载入 API-019 叠影比对 -->
-      <div
-        v-if="generatedCrops.length > 0"
-        class="crop-gallery-box"
-        data-testid="white-bg-crop-gallery"
-      >
-        <div class="crop-gallery-head">
-          <strong>四平台多尺寸纯白底成品（严禁修改 raw-vault · 存入 biz-assets/white-bg/）</strong>
-          <el-button
-            v-if="canLoadAlignedOverlay"
-            size="small"
-            type="success"
-            plain
-            :loading="loadingCompareCropKey === preferredOverlayCropKey"
-            data-testid="load-aligned-overlay-btn"
-            @click="loadCropIntoOverlayCompare()"
-          >
-            载入右侧叠影色差审核 (API-019)
-          </el-button>
-        </div>
-        <div class="crop-grid">
-          <article
-            v-for="crop in generatedCrops"
-            :key="crop.crop_key"
-            class="crop-card"
-            :data-testid="`white-bg-crop-card-${crop.crop_key}`"
-          >
-            <div class="crop-thumb">
-              <img
-                v-if="cropBlobUrls[crop.crop_key]"
-                :src="cropBlobUrls[crop.crop_key]"
-                :alt="crop.label"
-                class="crop-thumb-img"
-              />
-              <div v-else class="crop-thumb-placeholder">
-                <span>{{ crop.width }}×{{ crop.height }}</span>
-                <small>{{ crop.platform_hint }}</small>
-              </div>
-            </div>
-            <div class="crop-meta">
-              <div class="crop-title">{{ crop.label }}</div>
-              <div class="crop-sub">
-                {{ crop.platform_hint }} · {{ crop.width }}×{{ crop.height }}
-                <template v-if="crop.size_bytes > 0">
-                  · {{ Math.max(1, Math.round(crop.size_bytes / 1024)) }}KB
-                </template>
-              </div>
-              <div class="crop-footer">
-                <el-tag
-                  :type="crop.bg_pure_white_ok ? 'success' : 'danger'"
-                  size="small"
-                  effect="plain"
-                >
-                  {{ crop.bg_pure_white_ok ? 'RGB(255,255,255)' : '底色待复核' }}
-                </el-tag>
-                <el-button
-                  link
-                  type="primary"
-                  size="small"
-                  :loading="loadingCompareCropKey === crop.crop_key"
-                  :data-testid="`load-crop-compare-btn-${crop.crop_key}`"
-                  @click="loadCropIntoOverlayCompare(crop.crop_key, `${crop.label} (${crop.width}×${crop.height})`)"
-                >
-                  载入叠影比对
-                </el-button>
-              </div>
-            </div>
-          </article>
-        </div>
+    <!-- 10s 超时 / 图片不可读安全降级人工清单 -->
+    <div v-if="isDegradedToManual" class="degraded-box" data-testid="color-degraded-manual-box">
+      <strong>AI 预检像素测算降级：请完成以下人工保真核对清单（绝不默认绿灯放行）</strong>
+      <div class="checklist-items">
+        <label v-for="(item, idx) in manualChecklistItems" :key="idx" class="check-line">
+          <input v-model="manualChecklistChecked[idx]" type="checkbox" />
+          <span>{{ item }}</span>
+        </label>
       </div>
     </div>
 
@@ -1382,67 +1486,70 @@ defineExpose({
       </div>
     </div>
 
-    <!-- Step 2: 实拍原图 vs 白底候选成品 叠影 / 卷帘比对窗 -->
-    <ImageOverlayCompare
-      :raw-url="rawDisplayUrl"
-      :candidate-url="candidateDisplayUrl"
-      :candidate-label="candidateDisplayLabel"
-      :raw-sha256="currentRawSha256"
-    />
-
-    <!-- Step 3: CIELAB ΔE2000 & Laplacian SSIM 量化指标卡与审核操作 -->
-    <div class="metrics-grid">
-      <div
-        class="metric-card"
-        :class="deltaEExceeded ? 'metric-card--danger' : currentDeltaE ? 'metric-card--ok' : ''"
-        data-testid="metric-delta-e"
-      >
-        <span class="metric-label">CIELAB 主体色差 ΔE2000</span>
-        <strong class="metric-val mono">{{ currentDeltaE ?? '待测算' }}</strong>
-        <span class="metric-rule">
-          {{ deltaEExceeded ? `超标！阈值 ≤ ${effectiveMaxDeltaE}` : `合格标准 ≤ ${effectiveMaxDeltaE}` }}
-        </span>
+    <!-- 原图留档 & 锁纹理白底图触发栏 -->
+    <div v-if="canRunWhiteBg" class="sub-box">
+      <div class="sub-box__head">
+        <strong>实拍原图留档与锁纹理白底图流水线 (API-018)</strong>
       </div>
-
-      <div
-        class="metric-card"
-        :class="ssimBelowMin ? 'metric-card--danger' : currentSsim ? 'metric-card--ok' : ''"
-        data-testid="metric-texture-ssim"
-      >
-        <span class="metric-label">高频拉普拉斯纹理保真 SSIM</span>
-        <strong class="metric-val mono">{{ currentSsim ?? '待测算' }}</strong>
-        <span class="metric-rule">
-          {{ ssimBelowMin ? `纹理失真/疑重绘！阈值 ≥ ${effectiveMinSsim}` : `合格标准 ≥ ${effectiveMinSsim}` }}
-        </span>
+      <div class="inline-controls">
+        <input
+          type="file"
+          accept="image/*"
+          class="file-input"
+          data-testid="raw-file-upload-input"
+          @change="handleRawFileChange"
+        />
+        <el-button
+          size="small"
+          plain
+          :icon="Upload"
+          :loading="archivingRaw"
+          data-testid="archive-raw-upload-btn"
+          @click="handleArchiveRawUpload"
+        >
+          归档实拍原图 (WORM)
+        </el-button>
       </div>
-    </div>
-
-    <!-- 超标强锁红灯提示 -->
-    <div v-if="isViolation" class="banner-danger" data-testid="color-fidelity-violation-banner">
-      <el-icon><WarningFilled /></el-icon>
-      <div>
-        <strong>色差或面料纹理超标，【通过放行】按钮已硬性锁定！</strong>
-        <div>
-          ΔE2000 > {{ effectiveMaxDeltaE }} 或 SSIM &lt; {{ effectiveMinSsim }} 禁止快速放行；请点击【驳回返修并触发 CHK-032 红灯】通知设计师重做并直报总经理。
-        </div>
-      </div>
-    </div>
-
-    <!-- CHK-032 红色预警工单号 -->
-    <div v-if="activeChk032Ticket" class="ticket-row" data-testid="chk032-ticket-badge">
-      <el-tag type="danger" effect="dark" size="small">
-        CHK-032 高风险红灯工单（直推总经理）：{{ activeChk032Ticket }}
-      </el-tag>
-    </div>
-
-    <!-- 10s 超时 / 图片不可读安全降级人工清单 -->
-    <div v-if="isDegradedToManual" class="degraded-box" data-testid="color-degraded-manual-box">
-      <strong>AI 像素测算超时安全降级：请完成以下人工保真核对清单（绝不默认绿灯放行）</strong>
-      <div class="checklist-items">
-        <label v-for="(item, idx) in manualChecklistItems" :key="idx" class="check-line">
-          <input v-model="manualChecklistChecked[idx]" type="checkbox" />
-          <span>{{ item }}</span>
-        </label>
+      <div class="inline-controls">
+        <el-select
+          v-model="selectedCraftTags"
+          multiple
+          collapse-tags
+          size="small"
+          placeholder="选择面料工艺标签"
+          style="width: 230px"
+          data-testid="craft-tags-select"
+        >
+          <el-option
+            v-for="tag in CRAFT_TAG_OPTIONS"
+            :key="tag.code"
+            :label="tag.label"
+            :value="tag.code"
+          />
+        </el-select>
+        <el-input
+          v-model="whiteBgExposureEv"
+          size="small"
+          placeholder="曝光微调 EV (如 0.15)"
+          style="width: 145px"
+          data-testid="white-bg-exposure-ev-input"
+        />
+        <el-checkbox
+          v-model="whiteBgAsyncMode"
+          size="small"
+          data-testid="white-bg-async-checkbox"
+        >
+          异步队列
+        </el-checkbox>
+        <el-button
+          size="small"
+          type="primary"
+          :loading="runningPipeline"
+          data-testid="run-white-bg-btn"
+          @click="handleRunWhiteBgPipeline"
+        >
+          生成锁纹理白底图 (API-018)
+        </el-button>
       </div>
     </div>
 
@@ -1459,12 +1566,11 @@ defineExpose({
         <el-button
           size="small"
           plain
-          type="primary"
           :loading="auditing"
           data-testid="measure-upload-btn"
           @click="handleMeasureUploadWhiteBg"
         >
-          上传候选白底图实时测算 ΔE / SSIM
+          上传候选白底图测算 ΔE / SSIM
         </el-button>
         <el-button
           size="small"
@@ -1489,31 +1595,18 @@ defineExpose({
       <div class="audit-actions">
         <el-button
           v-perm="'visual:white_bg:audit'"
-          type="success"
-          size="small"
-          :icon="Check"
-          :disabled="fastPassLocked || auditing"
-          :loading="auditing"
-          data-testid="audit-pass-btn"
-          @click="handleAuditDecision('PASS')"
-        >
-          通过放行 (APPROVED)
-        </el-button>
-        <el-button
-          v-perm="'visual:white_bg:audit'"
-          type="danger"
+          plain
           size="small"
           :icon="Close"
           :loading="auditing"
           data-testid="audit-reject-red-btn"
           @click="handleAuditDecision('REJECT_RED_ALERT')"
         >
-          驳回返修并触发 CHK-032 红灯
+          驳回触发 CHK-032
         </el-button>
         <el-button
           v-if="isViolation"
           v-perm="'visual:white_bg:audit'"
-          type="warning"
           plain
           size="small"
           :loading="auditing"
@@ -1522,11 +1615,26 @@ defineExpose({
         >
           记录违规流转直报 GM (CHK-032)
         </el-button>
+        <el-button
+          v-perm="'visual:white_bg:audit'"
+          type="primary"
+          size="small"
+          :icon="Check"
+          :disabled="fastPassLocked || auditing"
+          :loading="auditing"
+          data-testid="audit-pass-btn"
+          @click="handleAuditDecision('PASS')"
+        >
+          色差通过放行 (APPROVED)
+        </el-button>
       </div>
     </div>
-    <el-tag v-else type="info" effect="plain" size="small" data-testid="audit-role-readonly-hint">
-      仅资深设计师 / 视觉主管 (visual:white_bg:audit) 有权配置光影基准与执行色差终审
-    </el-tag>
+    <StatusBadge
+      v-else
+      status="muted"
+      label="仅资深设计师 / 视觉主管 (visual:white_bg:audit) 有权配置光影基准与执行色差终审"
+      data-testid="audit-role-readonly-hint"
+    />
   </section>
 </template>
 
@@ -1534,47 +1642,64 @@ defineExpose({
 .fidelity-pane {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 12px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
+  gap: 14px;
 }
 
-.pane-head {
+.vault-topbar {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-start;
   gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
 }
 
-.pane-title-row {
+.vault-topbar__left,
+.vault-topbar__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vault-lock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.vault-url-line {
+  font-size: 11.5px;
+  color: var(--aj-ink-3, #78736b);
+  word-break: break-all;
+}
+
+.telemetry-bar,
+.craft-route-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.pane-title-row h4 {
-  margin: 0;
-  font-size: 15px;
-  color: #0f172a;
-}
-
-.pane-sub {
-  margin: 4px 0 0;
+.routing-reason-text {
   font-size: 12px;
-  color: #64748b;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .sub-box {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
 }
 
 .sub-box__head {
@@ -1584,32 +1709,34 @@ defineExpose({
   flex-wrap: wrap;
   gap: 8px;
   font-size: 13px;
+  color: var(--aj-ink, #1f1f1f);
 }
 
-.mono-line {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  color: #334155;
-  word-break: break-all;
-}
-
-.inline-controls,
-.audit-actions {
+.inline-controls {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
 
+.audit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .file-input {
   font-size: 12px;
-  max-width: 240px;
+  max-width: 230px;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .benchmark-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
 }
 
 .mini-field {
@@ -1617,98 +1744,107 @@ defineExpose({
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
-  color: #475569;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .metrics-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .metric-card {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
 .metric-card--ok {
-  border-color: #4ade80;
-  background: #f0fdf4;
+  border-color: rgba(0, 166, 126, 0.3);
+  background-color: var(--aj-emerald-tint, #e0f5ef);
 }
 
 .metric-card--danger {
-  border-color: #f87171;
-  background: #fef2f2;
+  border-color: rgba(229, 72, 77, 0.32);
+  background-color: var(--aj-risk-high-tint, #fdecec);
 }
 
 .metric-label {
   font-size: 12px;
-  color: #475569;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .metric-val {
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .metric-card--danger .metric-val,
 .metric-card--danger .metric-rule {
-  color: #b91c1c;
+  color: var(--aj-risk-high-ink, #b42318);
 }
 
 .metric-card--ok .metric-val,
 .metric-card--ok .metric-rule {
-  color: #15803d;
+  color: var(--aj-emerald-ink, #00785b);
 }
 
 .metric-rule {
-  font-size: 11px;
-  color: #64748b;
+  font-size: 12px;
+  color: var(--aj-ink-3, #78736b);
 }
 
 .banner-danger {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
-  color: #991b1b;
-  font-size: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  border: 1px solid rgba(229, 72, 77, 0.32);
+  color: var(--aj-risk-high-ink, #b42318);
+  font-size: 12.5px;
 }
 
 .banner-warn {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #fffbeb;
-  border: 1px solid #f59e0b;
-  color: #92400e;
-  font-size: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background-color: var(--aj-sun-tint, #fff6db);
+  border: 1px solid rgba(255, 184, 0, 0.36);
+  color: var(--aj-sun-ink, #8a6100);
+  font-size: 12.5px;
 }
 
 .banner-success {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f0fdf4;
-  border: 1px solid #4ade80;
-  color: #166534;
-  font-size: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background-color: var(--aj-emerald-tint, #e0f5ef);
+  border: 1px solid rgba(0, 166, 126, 0.28);
+  color: var(--aj-emerald-ink, #00785b);
+  font-size: 12.5px;
+}
+
+.banner-info {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background-color: var(--aj-cobalt-tint, #e8eeff);
+  border: 1px solid rgba(45, 91, 255, 0.25);
+  color: var(--aj-cobalt-ink, #1f45d6);
+  font-size: 12.5px;
 }
 
 .degraded-box {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #fffbeb;
-  border: 1px solid #f59e0b;
-  color: #92400e;
-  font-size: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-color: var(--aj-sun-tint, #fff6db);
+  border: 1px solid rgba(255, 184, 0, 0.36);
+  color: var(--aj-sun-ink, #8a6100);
+  font-size: 12.5px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1723,7 +1859,8 @@ defineExpose({
 .check-line {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  color: var(--aj-ink, #1f1f1f);
   cursor: pointer;
 }
 
@@ -1733,40 +1870,15 @@ defineExpose({
   gap: 8px;
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.craft-route-row,
-.telemetry-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.routing-reason-text {
-  font-size: 12px;
-  color: #475569;
-}
-
-.banner-info {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #eff6ff;
-  border: 1px solid #93c5fd;
-  color: #1e40af;
-  font-size: 12px;
-}
-
+/* 4 平台纯白底裁切画廊 */
 .crop-gallery-box {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-color: var(--aj-surface, #ffffff);
+  border: 1px solid var(--aj-line, #e6e3de);
 }
 
 .crop-gallery-head {
@@ -1775,8 +1887,8 @@ defineExpose({
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 12px;
-  color: #0f172a;
+  font-size: 12.5px;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .crop-grid {
@@ -1788,18 +1900,18 @@ defineExpose({
 .crop-card {
   display: flex;
   gap: 10px;
-  padding: 8px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
 }
 
 .crop-thumb {
-  width: 68px;
-  height: 68px;
-  border-radius: 6px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
+  width: 60px;
+  height: 76px;
+  border-radius: 8px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: #ffffff;
   overflow: hidden;
   flex-shrink: 0;
   display: flex;
@@ -1821,7 +1933,7 @@ defineExpose({
   gap: 2px;
   text-align: center;
   font-size: 10px;
-  color: #64748b;
+  color: var(--aj-ink-3, #78736b);
   padding: 4px;
 }
 
@@ -1834,15 +1946,22 @@ defineExpose({
   gap: 4px;
 }
 
+.crop-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .crop-title {
-  font-size: 12px;
-  font-weight: 700;
-  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .crop-sub {
-  font-size: 11px;
-  color: #64748b;
+  font-size: 11.5px;
+  color: var(--aj-ink-3, #78736b);
 }
 
 .crop-footer {
@@ -1850,5 +1969,6 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  flex-wrap: wrap;
 }
 </style>

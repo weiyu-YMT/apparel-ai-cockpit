@@ -32,11 +32,14 @@ import {
   type ForbiddenWordsError,
 } from '@/api/cs'
 import { extractExcelErrorsFromError } from '@/api/products'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import EChartPanel from '@/components/EChartPanel.vue'
 import ExcelImportDrawer, { type ExcelImportOutcome } from '@/components/ExcelImportDrawer.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
+import { buildAjBarGradient, buildAjTooltip } from '@/utils/ajCharts'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
 
 const props = withDefaults(
@@ -50,9 +53,15 @@ const props = withDefaults(
   },
 )
 
+const MODE_B_TAB_OPTIONS: AjSegmentedOption[] = [
+  { value: 'qa', label: '商品专业问答协同 (REQ-014)', testId: 'modeb-tab-qa' },
+  { value: 'scripts', label: '客诉脱敏与话术审批 (REQ-056)', testId: 'modeb-tab-scripts' },
+  { value: 'defects', label: '次品 CHK-036 双闭环与复盘 (REQ-057)', testId: 'modeb-tab-defects' },
+]
+
 const authStore = useAuthStore()
 
-// RBAC 显式计算（兼顾路由注册与无指令插件单元测试）
+// RBAC 显式计算
 const canUseAssistant = computed<boolean>(() => authStore.hasPerm('cs:assistant:use'))
 const canAnswerQa = computed<boolean>(() =>
   authStore.hasPerm(['product:spu:write', 'cs:script:approve']),
@@ -88,7 +97,6 @@ const qaFilters = reactive({
   approval_status: '' as '' | 'DRAFT' | 'APPROVED' | 'REJECTED',
 })
 
-// 提问抽屉 (QA_ASK)
 const askDrawerVisible = ref<boolean>(false)
 const askSubmitting = ref<boolean>(false)
 const askDirty = ref<boolean>(false)
@@ -106,7 +114,6 @@ useUnsavedGuard({
   getDraftPayload: () => ({ ...askForm }),
 })
 
-// 商品专员答复与采纳沉淀抽屉 (QA_DRAFT + QA_PUBLISH)
 const qaPublishDrawerVisible = ref<boolean>(false)
 const qaDraftingId = ref<number | null>(null)
 const qaPublishing = ref<boolean>(false)
@@ -299,7 +306,6 @@ useUnsavedGuard({
   }),
 })
 
-// 话术审批状态 (SCRIPT_AUDIT)
 const auditSubmittingId = ref<number | null>(null)
 const script40303Error = ref<string>('')
 const script40001Error = ref<ForbiddenWordsError | null>(null)
@@ -445,7 +451,6 @@ const defectFilters = reactive({
 const defectImportVisible = ref<boolean>(false)
 const defect42223Error = ref<string>('')
 
-// 后道仓管签收弹窗 (SIGN_WAREHOUSE_WARN)
 const warehouseSignDrawerVisible = ref<boolean>(false)
 const signingWarehouse = ref<boolean>(false)
 const warehouseSignError = ref<string>('')
@@ -457,7 +462,6 @@ const warehouseSignForm = reactive({
   version: 1,
 })
 
-// CHK-036 双闭环关单弹窗 (CLOSE_DEFECT_LOOP -> 42207)
 const closeLoopDrawerVisible = ref<boolean>(false)
 const closingLoop = ref<boolean>(false)
 const closeLoop42207Err = ref<DualLoopUnmetError | null>(null)
@@ -471,12 +475,11 @@ const closeLoopForm = reactive({
   version: 1,
 })
 
-// 严格 0 成本字段的次品复盘列定义
 const defectColumns: SmartBizTableColumn[] = [
   { prop: 'spu_code', label: '高频次品款 / 主题', width: 205, fixed: 'left', slotName: 'spuCol' },
   { prop: 'curr_defect_rate_pct', label: '次品数 / 次品率', width: 145, align: 'center', slotName: 'rateCol' },
   { prop: 'chk036_ticket_no', label: 'CHK-036 工单', width: 155, align: 'center', slotName: 'ticketCol' },
-  { prop: 'linked_script_approved', label: '① 生效标准话术', width: 165, slotName: 'scriptGateCol' },
+  { prop: 'linked_script_approved', label: '① 生效标准话术', width: 170, slotName: 'scriptGateCol' },
   { prop: 'warehouse_sign_status', label: '② 后道仓管签收', width: 185, slotName: 'warehouseGateCol' },
   { prop: 'approval_status', label: '双闭环状态', width: 150, align: 'center', slotName: 'loopStatusCol' },
   { prop: 'actions', label: '操作', width: 185, fixed: 'right', slotName: 'rowActions' },
@@ -507,23 +510,51 @@ const monthlyChartOption = computed<ECBasicOption | null>(() => {
     return null
   }
   return {
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['上月次品率(%)', '本月次品率(%)'], top: 4 },
-    grid: { left: 44, right: 20, top: 36, bottom: 28 },
-    xAxis: { type: 'category', data: items.map((i) => i.spu_code) },
-    yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
+    tooltip: buildAjTooltip(),
+    legend: {
+      data: ['上月次品率(%)', '本月次品率(%)'],
+      top: 0,
+      right: 4,
+      icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
+      textStyle: { color: '#5F5A53', fontSize: 12 },
+    },
+    grid: { left: 46, right: 16, top: 34, bottom: 26 },
+    xAxis: {
+      type: 'category',
+      data: items.map((i) => i.spu_code),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#78736B', fontSize: 12 },
+    },
+    yAxis: {
+      type: 'value',
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { formatter: '{value}%', color: '#78736B', fontSize: 12 },
+      splitLine: { lineStyle: { color: '#EFEDE9', width: 1 } },
+    },
     series: [
       {
         name: '上月次品率(%)',
         type: 'bar',
+        barMaxWidth: 26,
         data: items.map((i) => Number(i.prev_month_defect_rate ?? 0)),
-        itemStyle: { color: '#94a3b8' },
+        itemStyle: {
+          color: buildAjBarGradient('#2D5BFF', 0.55, 0.4),
+          borderRadius: [6, 6, 0, 0],
+        },
       },
       {
         name: '本月次品率(%)',
         type: 'bar',
+        barMaxWidth: 26,
         data: items.map((i) => Number(i.curr_defect_rate ?? 0)),
-        itemStyle: { color: '#dc2626' },
+        itemStyle: {
+          color: buildAjBarGradient('#E8458B'),
+          borderRadius: [6, 6, 0, 0],
+        },
       },
     ],
   }
@@ -748,517 +779,486 @@ defineExpose({
 
 <template>
   <section class="mode-b-shell" data-testid="cs-mode-b-workbench">
-    <el-tabs v-model="subTab" type="border-card" data-testid="cs-mode-b-tabs">
-      <!-- ==================== Sub-Tab 1: 商品客服专业问答协同 (REQ-014) ==================== -->
-      <el-tab-pane label="1. 商品客服专业问答协同 (REQ-014)" name="qa">
-        <div class="tab-stack">
-          <div class="toolbar-row">
-            <div class="filter-group">
-              <el-input
-                v-model="qaFilters.spu_code"
-                size="small"
-                clearable
-                placeholder="按 SPU 货号筛选"
-                style="width: 185px"
-                @keyup.enter="fetchQaList"
-              >
-                <template #prefix>
-                  <el-icon><Search /></el-icon>
-                </template>
-              </el-input>
-              <el-select
-                v-model="qaFilters.approval_status"
-                size="small"
-                clearable
-                placeholder="全部状态"
-                style="width: 145px"
-                @change="fetchQaList"
-              >
-                <el-option label="待答复/草稿" value="DRAFT" />
-                <el-option label="已沉淀上线" value="APPROVED" />
-              </el-select>
-              <el-button size="small" plain :icon="Refresh" :loading="qaLoading" @click="fetchQaList">
-                刷新
-              </el-button>
-            </div>
+    <div class="mode-b-nav">
+      <AjSegmented
+        v-model="subTab"
+        :options="MODE_B_TAB_OPTIONS"
+        aria-label="Mode B 协同子模块切换"
+        data-testid="cs-mode-b-tabs"
+      />
+    </div>
 
-            <div class="btn-group">
-              <el-button
-                v-if="canUseAssistant"
-                size="small"
-                type="primary"
-                :icon="Plus"
-                data-testid="open-qa-ask-btn"
-                @click="askDrawerVisible = true"
-              >
-                发起商品专业提问
-              </el-button>
-            </div>
-          </div>
-
-          <el-alert v-if="qaError" :title="qaError" type="error" show-icon />
-
-          <div v-if="qaItems.length > 0" class="cards-stack" data-testid="cs-qa-list">
-            <article v-for="item in qaItems" :key="item.id" class="item-card">
-              <div class="item-head">
-                <div class="title-cluster">
-                  <strong class="mono">{{ item.entry_code }}</strong>
-                  <el-tag v-if="item.spu_code" size="small" effect="plain">{{ item.spu_code }}</el-tag>
-                  <el-tag size="small" type="primary" effect="plain">{{ item.issue_theme_tag }}</el-tag>
-                  <el-tag
-                    :type="item.approval_status === 'APPROVED' ? 'success' : 'warning'"
-                    effect="dark"
-                    size="small"
-                    :data-testid="`qa-status-${item.id}`"
-                  >
-                    {{ item.approval_status === 'APPROVED' ? '已沉淀至客服知识库' : '待商品专员答复' }}
-                  </el-tag>
-                  <el-tag
-                    v-if="item.degraded_to_manual"
-                    type="warning"
-                    effect="plain"
-                    size="small"
-                    data-testid="qa-degraded-badge"
-                  >
-                    AI 超时降级人工草稿
-                  </el-tag>
-                </div>
-                <div v-if="canAnswerQa" class="btn-group">
-                  <el-button
-                    size="small"
-                    plain
-                    type="primary"
-                    :loading="qaDraftingId === item.id"
-                    :data-testid="`qa-draft-btn-${item.id}`"
-                    @click="handleGenerateQaDraft(item)"
-                  >
-                    AI 生成专业草稿
-                  </el-button>
-                  <el-button
-                    size="small"
-                    type="success"
-                    :data-testid="`qa-open-publish-btn-${item.id}`"
-                    @click="openQaPublishDrawer(item)"
-                  >
-                    编辑并采纳沉淀
-                  </el-button>
-                </div>
-              </div>
-              <p class="body-line"><strong>一线提问：</strong>{{ item.question_text }}</p>
-              <p v-if="item.approved_standard_text || item.ai_draft_text" class="body-line answer-box">
-                <strong>{{ item.approval_status === 'APPROVED' ? '已生效标准答复：' : 'AI 专业草稿：' }}</strong>
-                {{ item.approved_standard_text || item.ai_draft_text }}
-              </p>
-            </article>
-          </div>
-          <div v-else class="empty-hint">暂无商品客服协同问答记录。</div>
-        </div>
-      </el-tab-pane>
-
-      <!-- ==================== Sub-Tab 2: 周度客诉脱敏与三段式话术审批 (REQ-056) ==================== -->
-      <el-tab-pane label="2. 周度客诉脱敏与三段式话术审批 (REQ-056)" name="scripts">
-        <div class="tab-stack">
-          <div class="toolbar-row">
-            <div class="filter-group">
-              <el-input
-                v-model="scriptFilters.spu_code"
-                size="small"
-                clearable
-                placeholder="按 SPU 货号筛选"
-                style="width: 175px"
-                @keyup.enter="fetchScripts"
-              />
-              <el-select
-                v-model="scriptFilters.approval_status"
-                size="small"
-                clearable
-                placeholder="全部审核态"
-                style="width: 155px"
-                @change="fetchScripts"
-              >
-                <el-option label="待核准 (一线不可见)" value="DRAFT" />
-                <el-option label="已生效上线 (APPROVED)" value="APPROVED" />
-                <el-option label="已驳回 (REJECTED)" value="REJECTED" />
-              </el-select>
-              <el-button size="small" plain :icon="Refresh" :loading="scriptsLoading" @click="fetchScripts">
-                刷新
-              </el-button>
-            </div>
-
-            <div class="btn-group">
-              <el-button size="small" plain :icon="Download" @click="handleDownloadComplaintsTemplate">
-                下载客诉模板
-              </el-button>
-              <el-button
-                v-if="canUseAssistant"
-                size="small"
-                plain
-                type="primary"
-                :icon="Upload"
-                data-testid="open-complaints-import-btn"
-                @click="complaintImportVisible = true"
-              >
-                导入周度客诉 (.xlsx)
-              </el-button>
-              <el-button
-                v-if="canUseAssistant"
-                size="small"
-                type="primary"
-                :icon="Plus"
-                data-testid="open-complaint-polish-btn"
-                @click="polishDrawerVisible = true"
-              >
-                粘贴客诉 AI 脱敏润色
-              </el-button>
-            </div>
-          </div>
-
-          <div v-if="script40303Error" class="error-banner-red" data-testid="script-40303-banner">
-            <strong>40303 防自审拦截：</strong>{{ script40303Error }}
-          </div>
-          <div v-if="script40001Error" class="error-banner-red" data-testid="script-40001-banner">
-            <strong>绝对化违禁词拦截：</strong>{{ script40001Error.message }}
-          </div>
-          <el-alert v-if="scriptsError" :title="scriptsError" type="error" show-icon />
-
-          <div v-if="scriptItems.length > 0" class="cards-stack" data-testid="cs-scripts-list">
-            <article v-for="item in scriptItems" :key="item.id" class="item-card">
-              <div class="item-head">
-                <div class="title-cluster">
-                  <strong class="mono">{{ item.entry_code }}</strong>
-                  <el-tag v-if="item.spu_code" size="small" effect="plain">{{ item.spu_code }}</el-tag>
-                  <el-tag size="small" type="info" effect="plain">{{ item.issue_theme_tag }}</el-tag>
-
-                  <el-tag
-                    v-if="item.approval_status === 'APPROVED' && item.frontline_visible"
-                    type="success"
-                    effect="dark"
-                    size="small"
-                    :data-testid="`script-approved-badge-${item.id}`"
-                  >
-                    已生效上线
-                  </el-tag>
-                  <el-tag
-                    v-else-if="item.approval_status === 'REJECTED'"
-                    type="danger"
-                    effect="dark"
-                    size="small"
-                  >
-                    已驳回
-                  </el-tag>
-                  <el-tag
-                    v-else
-                    type="warning"
-                    effect="dark"
-                    size="small"
-                    :data-testid="`script-unapproved-badge-${item.id}`"
-                  >
-                    <el-icon><Lock /></el-icon> 未核准·一线不可见
-                  </el-tag>
-
-                  <el-tag
-                    v-if="item.degraded_to_manual"
-                    type="warning"
-                    effect="plain"
-                    size="small"
-                    data-testid="script-degraded-badge"
-                  >
-                    AI 降级规则三段式
-                  </el-tag>
-                </div>
-
-                <div
-                  v-if="canApproveScript && item.approval_status !== 'APPROVED'"
-                  class="btn-group"
-                >
-                  <el-button
-                    size="small"
-                    type="success"
-                    :icon="Check"
-                    :disabled="isSelfCreatedScript(item)"
-                    :loading="auditSubmittingId === item.id"
-                    :data-testid="`approve-script-btn-${item.id}`"
-                    @click="handleAuditScript(item, 'APPROVE')"
-                  >
-                    核准上线
-                  </el-button>
-                  <el-button
-                    size="small"
-                    type="danger"
-                    plain
-                    :icon="Close"
-                    :disabled="isSelfCreatedScript(item)"
-                    :loading="auditSubmittingId === item.id"
-                    :data-testid="`reject-script-btn-${item.id}`"
-                    @click="handleAuditScript(item, 'REJECT')"
-                  >
-                    驳回
-                  </el-button>
-                </div>
-              </div>
-
-              <div v-if="item.masked_complaint_excerpt" class="pii-preview-box">
-                <strong>脱敏客诉摘录 (0 明文手机号/地址)：</strong>
-                <span>{{ item.masked_complaint_excerpt }}</span>
-              </div>
-
-              <!-- 三段式标准话术结构 -->
-              <div class="three-part-grid">
-                <div class="part-box">
-                  <span class="part-label">① 共情安抚</span>
-                  <p>{{ item.empathy_part || '—' }}</p>
-                </div>
-                <div class="part-box">
-                  <span class="part-label">② 专业解释</span>
-                  <p>{{ item.explanation_part || '—' }}</p>
-                </div>
-                <div class="part-box">
-                  <span class="part-label">③ 解决方案</span>
-                  <p>{{ item.solution_part || '—' }}</p>
-                </div>
-              </div>
-            </article>
-          </div>
-          <div v-else class="empty-hint">暂无客诉三段式话术记录，可导入周度客诉表或粘贴客诉原文润色。</div>
-        </div>
-      </el-tab-pane>
-
-      <!-- ==================== Sub-Tab 3: 次品表高频款 CHK-036 双闭环与月度品控复盘 (REQ-057) ==================== -->
-      <el-tab-pane label="3. 次品表高频款 CHK-036 双闭环与月度品控复盘 (REQ-057)" name="defects">
-        <div class="tab-stack">
-          <div class="toolbar-row">
-            <div class="filter-group">
-              <el-input
-                v-model="defectFilters.review_month"
-                size="small"
-                placeholder="复盘月份 (YYYY-MM)"
-                style="width: 145px"
-                @keyup.enter="fetchDefectsAndComparison"
-              />
-              <el-input
-                v-model="defectFilters.keyword"
-                size="small"
-                clearable
-                placeholder="按 SPU 货号/次品主题检索"
-                style="width: 195px"
-                @keyup.enter="fetchDefectsAndComparison"
-              />
-              <el-button
-                size="small"
-                plain
-                :icon="Refresh"
-                :loading="defectsLoading"
-                @click="fetchDefectsAndComparison"
-              >
-                刷新
-              </el-button>
-            </div>
-
-            <div class="btn-group">
-              <el-button size="small" plain :icon="Download" @click="handleDownloadDefectsTemplate">
-                下载《次品表》模板
-              </el-button>
-              <el-button
-                v-if="canImportDefects"
-                size="small"
-                type="primary"
-                :icon="Upload"
-                data-testid="open-defects-import-btn"
-                @click="defectImportVisible = true"
-              >
-                导入《次品表》(.xlsx)
-              </el-button>
-            </div>
-          </div>
-
-          <div class="summary-pills">
-            <el-tag size="small" effect="plain">次品复盘记录：{{ defectSummary.total_cnt }}</el-tag>
-            <el-tag size="small" type="danger" effect="dark">
-              双闭环待结案 (CHK-036)：{{ defectSummary.dual_loop_open_cnt }}
-            </el-tag>
-            <el-tag size="small" type="warning" effect="plain">
-              待后道仓管签收：{{ defectSummary.unsigned_warn_cnt }}
-            </el-tag>
-            <el-tag size="small" type="success" effect="plain">
-              已双闭环结案：{{ defectSummary.dual_loop_closed_cnt }}
-            </el-tag>
-          </div>
-
-          <div v-if="defect42223Error" class="error-banner-red" data-testid="defect-42223-banner">
-            <strong>42223 次品表缺列拦截：</strong>{{ defect42223Error }}
-          </div>
-          <el-alert v-if="defectsError" :title="defectsError" type="error" show-icon />
-
-          <SmartBizTable
-            :data="defectTableRows"
-            :columns="defectColumns"
-            :loading="defectsLoading"
-            row-key="id"
-            data-testid="cs-defects-table"
+    <!-- ==================== Sub-Tab 1: 商品客服专业问答协同 (REQ-014) ==================== -->
+    <div v-if="subTab === 'qa'" class="aj-panel tab-stack">
+      <div class="toolbar-row">
+        <div class="filter-group">
+          <el-input
+            v-model="qaFilters.spu_code"
+            size="small"
+            clearable
+            placeholder="按 SPU 货号筛选"
+            style="width: 185px"
+            @keyup.enter="fetchQaList"
           >
-            <template #spuCol="{ row }">
-              <div class="cell-stack">
-                <strong class="mono">{{ asDefectRow(row).spu_code }}</strong>
-                <span class="sub-line">
-                  {{ asDefectRow(row).spu_name }} · {{ asDefectRow(row).issue_theme_tag }}
-                </span>
-              </div>
+            <template #prefix>
+              <el-icon><Search /></el-icon>
             </template>
+          </el-input>
+          <el-select
+            v-model="qaFilters.approval_status"
+            size="small"
+            clearable
+            placeholder="全部状态"
+            style="width: 145px"
+            @change="fetchQaList"
+          >
+            <el-option label="待答复/草稿" value="DRAFT" />
+            <el-option label="已沉淀上线" value="APPROVED" />
+          </el-select>
+          <el-button size="small" plain :icon="Refresh" :loading="qaLoading" @click="fetchQaList">
+            刷新
+          </el-button>
+        </div>
 
-            <template #rateCol="{ row }">
-              <div class="cell-stack">
-                <strong class="mono text-danger">{{ asDefectRow(row).curr_defect_rate_pct }}%</strong>
-                <span class="sub-line">
-                  {{ asDefectRow(row).defect_qty }} / {{ asDefectRow(row).shipped_qty }} 件
-                </span>
-              </div>
-            </template>
+        <div class="btn-group">
+          <el-button
+            v-if="canUseAssistant"
+            size="small"
+            type="primary"
+            :icon="Plus"
+            data-testid="open-qa-ask-btn"
+            @click="askDrawerVisible = true"
+          >
+            发起商品专业提问
+          </el-button>
+        </div>
+      </div>
 
-            <template #ticketCol="{ row }">
-              <el-tag
-                v-if="asDefectRow(row).chk036_ticket_no"
+      <el-alert v-if="qaError" :title="qaError" type="error" show-icon />
+
+      <div v-if="qaItems.length > 0" class="cards-stack" data-testid="cs-qa-list">
+        <article v-for="item in qaItems" :key="item.id" class="item-card">
+          <div class="item-head">
+            <div class="title-cluster">
+              <strong class="aj-num">{{ item.entry_code }}</strong>
+              <span v-if="item.spu_code" class="aj-pill aj-pill--muted aj-num">{{ item.spu_code }}</span>
+              <span class="aj-pill aj-pill--info">{{ item.issue_theme_tag }}</span>
+              <StatusBadge
+                :status="item.approval_status === 'APPROVED' ? 'success' : 'warning'"
+                :label="item.approval_status === 'APPROVED' ? '已沉淀至客服知识库' : '待商品专员答复'"
+                :data-testid="`qa-status-${item.id}`"
+              />
+              <StatusBadge
+                v-if="item.degraded_to_manual"
+                status="warning"
+                label="AI 超时降级人工草稿"
+                data-testid="qa-degraded-badge"
+              />
+            </div>
+            <div v-if="canAnswerQa" class="btn-group">
+              <el-button
+                size="small"
+                plain
+                :loading="qaDraftingId === item.id"
+                :data-testid="`qa-draft-btn-${item.id}`"
+                @click="handleGenerateQaDraft(item)"
+              >
+                AI 生成专业草稿
+              </el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :data-testid="`qa-open-publish-btn-${item.id}`"
+                @click="openQaPublishDrawer(item)"
+              >
+                编辑并采纳沉淀
+              </el-button>
+            </div>
+          </div>
+          <p class="body-line"><strong>一线提问：</strong>{{ item.question_text }}</p>
+          <p v-if="item.approved_standard_text || item.ai_draft_text" class="body-line answer-box">
+            <strong>{{ item.approval_status === 'APPROVED' ? '已生效标准答复：' : 'AI 预检专业草稿：' }}</strong>
+            {{ item.approved_standard_text || item.ai_draft_text }}
+          </p>
+        </article>
+      </div>
+      <div v-else class="empty-hint">暂无商品客服协同问答记录。</div>
+    </div>
+
+    <!-- ==================== Sub-Tab 2: 周度客诉脱敏与三段式话术审批 (REQ-056) ==================== -->
+    <div v-else-if="subTab === 'scripts'" class="aj-panel tab-stack">
+      <div class="toolbar-row">
+        <div class="filter-group">
+          <el-input
+            v-model="scriptFilters.spu_code"
+            size="small"
+            clearable
+            placeholder="按 SPU 货号筛选"
+            style="width: 175px"
+            @keyup.enter="fetchScripts"
+          />
+          <el-select
+            v-model="scriptFilters.approval_status"
+            size="small"
+            clearable
+            placeholder="全部审核态"
+            style="width: 155px"
+            @change="fetchScripts"
+          >
+            <el-option label="待核准 (一线不可见)" value="DRAFT" />
+            <el-option label="已生效上线 (APPROVED)" value="APPROVED" />
+            <el-option label="已驳回 (REJECTED)" value="REJECTED" />
+          </el-select>
+          <el-button size="small" plain :icon="Refresh" :loading="scriptsLoading" @click="fetchScripts">
+            刷新
+          </el-button>
+        </div>
+
+        <div class="btn-group">
+          <el-button size="small" plain :icon="Download" @click="handleDownloadComplaintsTemplate">
+            下载客诉模板
+          </el-button>
+          <el-button
+            v-if="canUseAssistant"
+            size="small"
+            plain
+            :icon="Upload"
+            data-testid="open-complaints-import-btn"
+            @click="complaintImportVisible = true"
+          >
+            导入周度客诉 (.xlsx)
+          </el-button>
+          <el-button
+            v-if="canUseAssistant"
+            size="small"
+            type="primary"
+            :icon="Plus"
+            data-testid="open-complaint-polish-btn"
+            @click="polishDrawerVisible = true"
+          >
+            粘贴客诉 AI 脱敏润色
+          </el-button>
+        </div>
+      </div>
+
+      <div v-if="script40303Error" class="error-banner-red" data-testid="script-40303-banner">
+        <strong>40303 防自审拦截：</strong>{{ script40303Error }}
+      </div>
+      <div v-if="script40001Error" class="error-banner-red" data-testid="script-40001-banner">
+        <strong>绝对化违禁词拦截：</strong>{{ script40001Error.message }}
+      </div>
+      <el-alert v-if="scriptsError" :title="scriptsError" type="error" show-icon />
+
+      <div v-if="scriptItems.length > 0" class="cards-stack" data-testid="cs-scripts-list">
+        <article v-for="item in scriptItems" :key="item.id" class="item-card">
+          <div class="item-head">
+            <div class="title-cluster">
+              <strong class="aj-num">{{ item.entry_code }}</strong>
+              <span v-if="item.spu_code" class="aj-pill aj-pill--muted aj-num">{{ item.spu_code }}</span>
+              <span class="aj-pill aj-pill--info">{{ item.issue_theme_tag }}</span>
+
+              <StatusBadge
+                v-if="item.approval_status === 'APPROVED' && item.frontline_visible"
+                status="success"
+                label="已生效上线"
+                :data-testid="`script-approved-badge-${item.id}`"
+              />
+              <StatusBadge
+                v-else-if="item.approval_status === 'REJECTED'"
+                status="danger"
+                label="已驳回"
+              />
+              <span
+                v-else
+                class="aj-pill aj-pill--warning"
+                :data-testid="`script-unapproved-badge-${item.id}`"
+              >
+                <span class="aj-pill__dot" />
+                <el-icon><Lock /></el-icon>
+                <span>未核准·一线不可见</span>
+              </span>
+
+              <StatusBadge
+                v-if="item.degraded_to_manual"
+                status="warning"
+                label="AI 降级规则三段式"
+                data-testid="script-degraded-badge"
+              />
+            </div>
+
+            <div
+              v-if="canApproveScript && item.approval_status !== 'APPROVED'"
+              class="btn-group"
+            >
+              <el-button
+                size="small"
+                type="primary"
+                :icon="Check"
+                :disabled="isSelfCreatedScript(item)"
+                :loading="auditSubmittingId === item.id"
+                :data-testid="`approve-script-btn-${item.id}`"
+                @click="handleAuditScript(item, 'APPROVE')"
+              >
+                核准上线
+              </el-button>
+              <el-button
+                size="small"
                 type="danger"
-                effect="dark"
-                size="small"
-                :data-testid="`chk036-ticket-badge-${asDefectRow(row).id}`"
+                plain
+                :icon="Close"
+                :disabled="isSelfCreatedScript(item)"
+                :loading="auditSubmittingId === item.id"
+                :data-testid="`reject-script-btn-${item.id}`"
+                @click="handleAuditScript(item, 'REJECT')"
               >
-                CHK-036 · {{ asDefectRow(row).chk036_ticket_no }}
-              </el-tag>
-              <span v-else class="sub-line">—</span>
-            </template>
-
-            <template #scriptGateCol="{ row }">
-              <el-tag
-                :type="asDefectRow(row).linked_script_approved ? 'success' : 'danger'"
-                effect="plain"
-                size="small"
-                :data-testid="`loop-script-status-${asDefectRow(row).id}`"
-              >
-                {{
-                  asDefectRow(row).linked_script_approved
-                    ? `① 已关联 ${asDefectRow(row).linked_script_code || `#${asDefectRow(row).linked_standard_script_id}`}`
-                    : '① 缺已核准标准话术'
-                }}
-              </el-tag>
-            </template>
-
-            <template #warehouseGateCol="{ row }">
-              <el-tag
-                :type="asDefectRow(row).warehouse_sign_status === 'SIGNED_EXECUTING' ? 'success' : 'warning'"
-                effect="plain"
-                size="small"
-                :data-testid="`loop-warehouse-status-${asDefectRow(row).id}`"
-              >
-                {{
-                  asDefectRow(row).warehouse_sign_status === 'SIGNED_EXECUTING'
-                    ? `② 仓管已签收 (${asDefectRow(row).warehouse_signed_by_name || '已核验'})`
-                    : '② 待后道仓管签收'
-                }}
-              </el-tag>
-            </template>
-
-            <template #loopStatusCol="{ row }">
-              <el-tag
-                v-if="asDefectRow(row).approval_status === 'DUAL_LOOP_CLOSED'"
-                type="success"
-                effect="dark"
-                size="small"
-                :data-testid="`dual-loop-closed-badge-${asDefectRow(row).id}`"
-              >
-                DUAL_LOOP_CLOSED
-              </el-tag>
-              <el-tag v-else type="warning" effect="dark" size="small">
-                DUAL_LOOP_OPEN
-              </el-tag>
-            </template>
-
-            <template #rowActions="{ row }">
-              <div class="btn-group">
-                <el-button
-                  v-if="
-                    canWarehouseSign &&
-                      asDefectRow(row).warehouse_sign_status !== 'SIGNED_EXECUTING'
-                  "
-                  link
-                  type="warning"
-                  size="small"
-                  :data-testid="`warehouse-sign-btn-${asDefectRow(row).id}`"
-                  @click="openWarehouseSignDrawer(asDefectRow(row))"
-                >
-                  后道仓管签收
-                </el-button>
-                <el-button
-                  v-if="
-                    canApproveScript &&
-                      asDefectRow(row).approval_status !== 'DUAL_LOOP_CLOSED'
-                  "
-                  link
-                  type="primary"
-                  size="small"
-                  :data-testid="`close-defect-loop-btn-${asDefectRow(row).id}`"
-                  @click="openCloseLoopDrawer(asDefectRow(row))"
-                >
-                  闭环关单 (CHK-036)
-                </el-button>
-              </div>
-            </template>
-          </SmartBizTable>
-
-          <!-- 月度次品率改善对比表与 ECharts 柱状图 -->
-          <section
-            v-if="monthlyComparison"
-            class="item-card"
-            data-testid="monthly-defect-comparison-card"
-          >
-            <div class="item-head">
-              <strong>
-                月度次品率改善对比 ({{ monthlyComparison.prev_month }} →
-                {{ monthlyComparison.review_month }})
-              </strong>
-              <div class="summary-pills">
-                <el-tag size="small" type="success" effect="plain">
-                  改善 {{ monthlyComparison.summary.improved_cnt }} 款
-                </el-tag>
-                <el-tag size="small" type="danger" effect="plain">
-                  恶化 {{ monthlyComparison.summary.worsened_cnt }} 款
-                </el-tag>
-                <el-tag size="small" effect="plain" class="mono">
-                  均值变动：{{ monthlyComparison.summary.avg_delta_pp }} pp
-                </el-tag>
-              </div>
+                驳回
+              </el-button>
             </div>
+          </div>
 
-            <EChartPanel
-              :option="monthlyChartOption"
-              height="220px"
-              test-id="monthly-defect-mom-chart"
+          <div v-if="item.masked_complaint_excerpt" class="pii-preview-box">
+            <strong>脱敏客诉摘录 (0 明文手机号/地址)：</strong>
+            <span>{{ item.masked_complaint_excerpt }}</span>
+          </div>
+
+          <div class="three-part-grid">
+            <div class="part-box">
+              <span class="part-label">① 共情安抚</span>
+              <p>{{ item.empathy_part || '—' }}</p>
+            </div>
+            <div class="part-box">
+              <span class="part-label">② 专业解释</span>
+              <p>{{ item.explanation_part || '—' }}</p>
+            </div>
+            <div class="part-box">
+              <span class="part-label">③ 解决方案</span>
+              <p>{{ item.solution_part || '—' }}</p>
+            </div>
+          </div>
+        </article>
+      </div>
+      <div v-else class="empty-hint">暂无客诉三段式话术记录，可导入周度客诉表或粘贴客诉原文润色。</div>
+    </div>
+
+    <!-- ==================== Sub-Tab 3: 次品表高频款 CHK-036 双闭环与月度品控复盘 (REQ-057) ==================== -->
+    <div v-else class="tab-stack">
+      <section class="aj-panel tab-stack">
+        <div class="toolbar-row">
+          <div class="filter-group">
+            <el-input
+              v-model="defectFilters.review_month"
+              size="small"
+              placeholder="复盘月份 (YYYY-MM)"
+              style="width: 145px"
+              @keyup.enter="fetchDefectsAndComparison"
             />
+            <el-input
+              v-model="defectFilters.keyword"
+              size="small"
+              clearable
+              placeholder="按 SPU 货号/次品主题检索"
+              style="width: 195px"
+              @keyup.enter="fetchDefectsAndComparison"
+            />
+            <el-button
+              size="small"
+              plain
+              :icon="Refresh"
+              :loading="defectsLoading"
+              @click="fetchDefectsAndComparison"
+            >
+              刷新
+            </el-button>
+          </div>
 
-            <div v-if="monthlyComparison.items.length > 0" class="mom-list">
-              <div
-                v-for="m in monthlyComparison.items"
-                :key="m.id"
-                class="mom-row"
-                :data-testid="`mom-row-${m.spu_code}`"
-              >
-                <strong class="mono">{{ m.spu_code }}</strong>
-                <span>{{ m.issue_theme_tag }}</span>
-                <span class="mono">
-                  上月 {{ m.prev_month_defect_rate ?? '—' }}% → 本月 {{ m.curr_defect_rate }}%
-                </span>
-                <el-tag
-                  size="small"
-                  :type="m.trend === 'IMPROVED' ? 'success' : m.trend === 'WORSENED' ? 'danger' : 'info'"
-                  effect="dark"
-                >
-                  {{ m.delta_pp ? `${m.delta_pp} pp` : m.trend }}
-                </el-tag>
-              </div>
-            </div>
-          </section>
+          <div class="btn-group">
+            <el-button size="small" plain :icon="Download" @click="handleDownloadDefectsTemplate">
+              下载《次品表》模板
+            </el-button>
+            <el-button
+              v-if="canImportDefects"
+              size="small"
+              type="primary"
+              :icon="Upload"
+              data-testid="open-defects-import-btn"
+              @click="defectImportVisible = true"
+            >
+              导入《次品表》(.xlsx)
+            </el-button>
+          </div>
         </div>
-      </el-tab-pane>
-    </el-tabs>
+
+        <div class="summary-pills">
+          <span class="aj-pill aj-pill--muted aj-num">次品复盘记录：{{ defectSummary.total_cnt }}</span>
+          <StatusBadge
+            status="danger"
+            :label="`双闭环待结案 (CHK-036)：${defectSummary.dual_loop_open_cnt}`"
+            :pulse="defectSummary.dual_loop_open_cnt > 0"
+          />
+          <StatusBadge
+            status="warning"
+            :label="`待后道仓管签收：${defectSummary.unsigned_warn_cnt}`"
+          />
+          <StatusBadge
+            status="success"
+            :label="`已双闭环结案：${defectSummary.dual_loop_closed_cnt}`"
+          />
+        </div>
+
+        <div v-if="defect42223Error" class="error-banner-red" data-testid="defect-42223-banner">
+          <strong>42223 次品表缺列拦截：</strong>{{ defect42223Error }}
+        </div>
+        <el-alert v-if="defectsError" :title="defectsError" type="error" show-icon />
+
+        <SmartBizTable
+          :data="defectTableRows"
+          :columns="defectColumns"
+          :loading="defectsLoading"
+          density="compact"
+          row-key="id"
+          data-testid="cs-defects-table"
+        >
+          <template #spuCol="{ row }">
+            <div class="cell-stack">
+              <strong class="aj-num">{{ asDefectRow(row).spu_code }}</strong>
+              <span class="sub-line">
+                {{ asDefectRow(row).spu_name }} · {{ asDefectRow(row).issue_theme_tag }}
+              </span>
+            </div>
+          </template>
+
+          <template #rateCol="{ row }">
+            <div class="cell-stack">
+              <strong class="aj-num text-danger">{{ asDefectRow(row).curr_defect_rate_pct }}%</strong>
+              <span class="sub-line aj-num">
+                {{ asDefectRow(row).defect_qty }} / {{ asDefectRow(row).shipped_qty }} 件
+              </span>
+            </div>
+          </template>
+
+          <template #ticketCol="{ row }">
+            <StatusBadge
+              v-if="asDefectRow(row).chk036_ticket_no"
+              status="danger"
+              :label="`CHK-036 · ${asDefectRow(row).chk036_ticket_no}`"
+              :pulse="asDefectRow(row).approval_status !== 'DUAL_LOOP_CLOSED'"
+              :data-testid="`chk036-ticket-badge-${asDefectRow(row).id}`"
+            />
+            <span v-else class="sub-line">—</span>
+          </template>
+
+          <template #scriptGateCol="{ row }">
+            <StatusBadge
+              :status="asDefectRow(row).linked_script_approved ? 'success' : 'danger'"
+              :label="
+                asDefectRow(row).linked_script_approved
+                  ? `① 已关联 ${asDefectRow(row).linked_script_code || `#${asDefectRow(row).linked_standard_script_id}`}`
+                  : '① 缺已核准标准话术'
+              "
+              :data-testid="`loop-script-status-${asDefectRow(row).id}`"
+            />
+          </template>
+
+          <template #warehouseGateCol="{ row }">
+            <StatusBadge
+              :status="asDefectRow(row).warehouse_sign_status === 'SIGNED_EXECUTING' ? 'success' : 'warning'"
+              :label="
+                asDefectRow(row).warehouse_sign_status === 'SIGNED_EXECUTING'
+                  ? `② 仓管已签收 (${asDefectRow(row).warehouse_signed_by_name || '已核验'})`
+                  : '② 待后道仓管签收'
+              "
+              :data-testid="`loop-warehouse-status-${asDefectRow(row).id}`"
+            />
+          </template>
+
+          <template #loopStatusCol="{ row }">
+            <StatusBadge
+              v-if="asDefectRow(row).approval_status === 'DUAL_LOOP_CLOSED'"
+              status="success"
+              label="DUAL_LOOP_CLOSED"
+              :data-testid="`dual-loop-closed-badge-${asDefectRow(row).id}`"
+            />
+            <StatusBadge v-else status="warning" label="DUAL_LOOP_OPEN" />
+          </template>
+
+          <template #rowActions="{ row }">
+            <div class="btn-group">
+              <el-button
+                v-if="
+                  canWarehouseSign &&
+                    asDefectRow(row).warehouse_sign_status !== 'SIGNED_EXECUTING'
+                "
+                link
+                type="warning"
+                size="small"
+                :data-testid="`warehouse-sign-btn-${asDefectRow(row).id}`"
+                @click="openWarehouseSignDrawer(asDefectRow(row))"
+              >
+                后道仓管签收
+              </el-button>
+              <el-button
+                v-if="
+                  canApproveScript &&
+                    asDefectRow(row).approval_status !== 'DUAL_LOOP_CLOSED'
+                "
+                link
+                type="primary"
+                size="small"
+                :data-testid="`close-defect-loop-btn-${asDefectRow(row).id}`"
+                @click="openCloseLoopDrawer(asDefectRow(row))"
+              >
+                闭环关单 (CHK-036)
+              </el-button>
+            </div>
+          </template>
+        </SmartBizTable>
+      </section>
+
+      <!-- 月度次品率改善对比表与 ECharts 柱状图 -->
+      <section
+        v-if="monthlyComparison"
+        class="aj-panel tab-stack"
+        data-testid="monthly-defect-comparison-card"
+      >
+        <div class="aj-section-head">
+          <h3 class="aj-section-title aj-num">
+            月度次品率改善对比 ({{ monthlyComparison.prev_month }} → {{ monthlyComparison.review_month }})
+          </h3>
+          <div class="summary-pills">
+            <StatusBadge status="success" :label="`改善 ${monthlyComparison.summary.improved_cnt} 款`" />
+            <StatusBadge status="danger" :label="`恶化 ${monthlyComparison.summary.worsened_cnt} 款`" />
+            <span class="aj-pill aj-pill--muted aj-num">
+              均值变动：{{ monthlyComparison.summary.avg_delta_pp }} pp
+            </span>
+          </div>
+        </div>
+
+        <EChartPanel
+          :option="monthlyChartOption"
+          height="230px"
+          test-id="monthly-defect-mom-chart"
+        />
+
+        <div v-if="monthlyComparison.items.length > 0" class="mom-list">
+          <div
+            v-for="m in monthlyComparison.items"
+            :key="m.id"
+            class="mom-row"
+            :data-testid="`mom-row-${m.spu_code}`"
+          >
+            <strong class="aj-num">{{ m.spu_code }}</strong>
+            <span>{{ m.issue_theme_tag }}</span>
+            <span class="aj-num">
+              上月 {{ m.prev_month_defect_rate ?? '—' }}% → 本月 {{ m.curr_defect_rate }}%
+            </span>
+            <StatusBadge
+              :status="m.trend === 'IMPROVED' ? 'success' : m.trend === 'WORSENED' ? 'danger' : 'muted'"
+              :label="m.delta_pp ? `${m.delta_pp} pp` : m.trend"
+            />
+          </div>
+        </div>
+      </section>
+    </div>
 
     <!-- 发起一线商品提问抽屉 -->
     <el-drawer v-model="askDrawerVisible" title="向商品专员发起专业答疑 (REQ-014)" size="460px">
@@ -1319,7 +1319,7 @@ defineExpose({
         <div class="drawer-footer">
           <el-button @click="qaPublishDrawerVisible = false">取消</el-button>
           <el-button
-            type="success"
+            type="primary"
             :loading="qaPublishing"
             data-testid="qa-publish-btn"
             @click="handlePublishQa"
@@ -1394,7 +1394,7 @@ defineExpose({
         <div class="drawer-footer">
           <el-button @click="warehouseSignDrawerVisible = false">取消</el-button>
           <el-button
-            type="warning"
+            type="primary"
             :loading="signingWarehouse"
             data-testid="submit-warehouse-sign-btn"
             @click="handleSubmitWarehouseSign"
@@ -1449,7 +1449,7 @@ defineExpose({
         <div class="drawer-footer">
           <el-button @click="closeLoopDrawerVisible = false">取消</el-button>
           <el-button
-            type="success"
+            type="primary"
             :loading="closingLoop"
             data-testid="submit-close-defect-loop-btn"
             @click="handleSubmitCloseLoop"
@@ -1466,6 +1466,8 @@ defineExpose({
       description="入库前 100% 自动脱敏手机号、昵称与地址，AI 生成三段式草稿后进入待核准队列（客服主管核准前一线不可见）。"
       accept=".xlsx,.csv"
       :template-columns="['spu_code', 'issue_theme_tag', 'raw_complaint_text']"
+      :download-template-handler="downloadComplaintsTemplate"
+      template-filename="cs_complaints_template.xlsx"
       :upload-handler="uploadComplaintsExcel"
     />
 
@@ -1475,6 +1477,8 @@ defineExpose({
       description="必填列：spu_code, issue_theme_tag, defect_qty, shipped_qty（缺列触发 42223，异常行触发 42202）。"
       accept=".xlsx,.csv"
       :template-columns="['spu_code', 'issue_theme_tag', 'defect_qty', 'shipped_qty', 'prev_month_defect_rate']"
+      :download-template-handler="downloadDefectsTemplate"
+      template-filename="cs_defects_template.xlsx"
       :upload-handler="uploadDefectsExcel"
     />
   </section>
@@ -1488,7 +1492,12 @@ defineExpose({
 .mom-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+}
+
+.mode-b-nav {
+  display: flex;
+  align-items: center;
 }
 
 .toolbar-row,
@@ -1514,74 +1523,77 @@ defineExpose({
 .item-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
 }
 
 .body-line {
   margin: 0;
   font-size: 13px;
-  color: #1e293b;
+  color: var(--aj-ink);
+  line-height: 1.55;
 }
 
 .answer-box {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-emerald-tint);
+  border: 1px solid rgba(0, 166, 126, 0.25);
+  color: var(--aj-ink);
 }
 
 .pii-preview-box {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #cbd5e1;
-  font-size: 12px;
-  color: #334155;
+  padding: 8px 12px;
+  border-radius: var(--aj-r-sm);
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
+  font-size: 12.5px;
+  color: var(--aj-ink-2);
 }
 
 .three-part-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
 }
 
 .part-box {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
+  font-size: 12.5px;
 }
 
 .part-box p {
   margin: 4px 0 0;
-  color: #0f172a;
+  color: var(--aj-ink);
+  line-height: 1.55;
 }
 
 .part-label {
-  font-weight: 700;
-  color: #1d4ed8;
+  font-weight: 600;
+  color: var(--aj-cobalt-ink);
 }
 
 .mom-row {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
+  font-size: 12.5px;
 }
 
 .error-banner-red {
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
-  color: #991b1b;
-  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-risk-high-tint);
+  border: 1px solid rgba(229, 72, 77, 0.3);
+  color: var(--aj-risk-high-ink);
+  font-size: 12.5px;
 }
 
 .missing-ul {
@@ -1591,21 +1603,23 @@ defineExpose({
 
 .sub-line,
 .empty-hint {
-  font-size: 12px;
-  color: #64748b;
+  font-size: 12.5px;
+  color: var(--aj-ink-3);
 }
 
 .text-danger {
-  color: #dc2626;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--aj-risk-high-ink);
 }
 
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+@media (max-width: 960px) {
+  .three-part-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

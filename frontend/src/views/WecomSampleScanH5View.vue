@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Camera, Check, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowLeft, Check, WarningFilled } from '@element-plus/icons-vue'
 import { ApiBizError } from '@/api/http'
 import {
   SAMPLE_STATUS_MAP,
@@ -15,6 +15,7 @@ import {
   type SampleGarmentDetail,
   type SampleLoanAndPatrolResponse,
 } from '@/api/samples'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useAuthStore } from '@/stores/authStore'
 import {
   isWecomScanAvailable,
@@ -110,7 +111,6 @@ async function handleQuickAction(
     })
     lastSuccess.value = res
     remark.value = ''
-    // 刷新样衣最新状态与借还时间线
     activeSample.value = await getSampleDetail(activeSample.value.sample_code)
   } catch (err: unknown) {
     const conflict = extractSampleBorrowConflict(err)
@@ -132,8 +132,13 @@ function goBackDesktopLedger(): void {
   void router.push('/samples')
 }
 
-function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info' | 'primary' {
-  return SAMPLE_STATUS_MAP[status]?.tagType ?? 'info'
+function statusToBadge(status: string): BadgeStatus {
+  const tagType = SAMPLE_STATUS_MAP[status]?.tagType
+  if (tagType === 'success') return 'success'
+  if (tagType === 'danger') return 'danger'
+  if (tagType === 'warning') return 'warning'
+  if (tagType === 'primary') return 'info'
+  return 'muted'
 }
 
 onMounted(() => {
@@ -162,44 +167,56 @@ defineExpose({
         <el-icon><ArrowLeft /></el-icon>
         <span>台账</span>
       </button>
-      <div class="h5-header__title">企微扫码 · 样衣秒借秒还</div>
+      <div class="h5-header__title">样衣扫码秒借秒还</div>
       <div class="h5-header__user">{{ authStore.user?.name || '员工' }}</div>
     </header>
 
     <main class="h5-main">
-      <!-- 主扫码按钮（企微 JSSDK wx.scanQRCode） -->
-      <section class="h5-card">
-        <el-button
-          type="primary"
-          size="large"
-          class="h5-scan-btn"
-          :icon="Camera"
-          :loading="scanning"
+      <!-- 炭黑企微扫一扫主英雄卡片 (matching 16-login-and-wecom-h5.jpg) -->
+      <section class="aj-card h5-card">
+        <button
+          type="button"
+          class="h5-qr-hero-btn"
+          :disabled="scanning"
           data-testid="wecom-scan-btn"
           @click="handleWecomScan"
         >
-          {{ wecomAvailable ? '企微扫一扫吊牌二维码' : '调用企微扫一扫（当前走下方输入兜底）' }}
-        </el-button>
+          <svg class="h5-qr-frame" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <path d="M8 16V10C8 8.9 8.9 8 10 8H16" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />
+            <path d="M32 8H38C39.1 8 40 8.9 40 10V16" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />
+            <path d="M40 32V38C40 39.1 39.1 40 38 40H32" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />
+            <path d="M16 40H10C8.9 40 8 39.1 8 38V32" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />
+            <line x1="12" y1="24" x2="36" y2="24" stroke="#C9A86A" stroke-width="2.2" stroke-linecap="round" />
+          </svg>
+          <span class="h5-qr-hero-label">
+            {{
+              scanning
+                ? '正在唤起企微扫码...'
+                : wecomAvailable
+                  ? '点击调用企微扫一扫'
+                  : '点击调用企微扫一扫（非企微走下方兜底）'
+            }}
+          </span>
+        </button>
 
         <div class="h5-fallback-box">
           <div class="h5-fallback-label">
             {{
               wecomAvailable
                 ? '或手动输入 / 粘贴样衣编码'
-                : '非企微客户端兜底：输入样衣码或扫码枪直扫'
+                : '扫码枪直扫或手动输入样衣编码'
             }}
           </div>
           <div class="h5-input-row">
             <input
               v-model="manualInput"
               type="text"
-              class="h5-input"
-              placeholder="输入 SMP-202612-... 或吊牌二维码链接"
+              class="h5-input aj-mono"
+              placeholder="SMP-2026AW-0018"
               data-testid="h5-manual-code-input"
               @keyup.enter="handleManualLookup"
             />
             <el-button
-              type="primary"
               plain
               :loading="loadingSample"
               data-testid="h5-lookup-btn"
@@ -229,7 +246,6 @@ defineExpose({
         </div>
       </div>
 
-      <!-- 通用错误提示 -->
       <el-alert
         v-if="errorMessage"
         type="error"
@@ -239,12 +255,12 @@ defineExpose({
         data-testid="h5-error-alert"
       />
 
-      <!-- 操作成功确认卡 -->
+      <!-- 祖母绿柔和底操作成功确认卡 -->
       <div v-if="lastSuccess" class="h5-success-card" data-testid="h5-action-success">
         <div class="h5-success-card__head">
           <el-icon><Check /></el-icon>
           <strong>
-            已写入防篡改借还流水 #{{ lastSuccess.loan_log_id }} ·
+            已写入仅追加防篡改流水 #{{ lastSuccess.loan_log_id }} ·
             {{ formatSampleStatusLabel(lastSuccess.prev_status) }} →
             {{ formatSampleStatusLabel(lastSuccess.current_status) }}
           </strong>
@@ -252,21 +268,22 @@ defineExpose({
       </div>
 
       <!-- 扫描命中的样衣卡片与一键操作按钮 -->
-      <section v-if="activeSample" class="h5-card" data-testid="h5-sample-card">
+      <section v-if="activeSample" class="aj-card h5-card" data-testid="h5-sample-card">
         <div class="h5-sample-head">
           <div>
-            <div class="mono h5-sample-code">{{ activeSample.sample_code }}</div>
+            <div class="aj-mono h5-sample-code">{{ activeSample.sample_code }}</div>
             <div class="h5-sample-name">{{ activeSample.temp_style_name }}</div>
           </div>
-          <el-tag :type="statusTagType(activeSample.sample_status)">
-            {{ formatSampleStatusLabel(activeSample.sample_status) }}
-          </el-tag>
+          <StatusBadge
+            :status="statusToBadge(activeSample.sample_status)"
+            :label="formatSampleStatusLabel(activeSample.sample_status)"
+          />
         </div>
 
         <div class="h5-sample-meta">
           <div>库位：<strong>{{ activeSample.storage_zone }}</strong></div>
           <div>当前持有人：<strong>{{ activeSample.current_holder_name || '在库可用' }}</strong></div>
-          <div>预计归还：<strong>{{ activeSample.expected_return_at || '-' }}</strong></div>
+          <div>预计归还：<strong class="aj-num">{{ activeSample.expected_return_at || '-' }}</strong></div>
         </div>
 
         <div class="h5-field-block">
@@ -331,7 +348,7 @@ defineExpose({
             一键借出
           </el-button>
           <el-button
-            type="success"
+            plain
             size="large"
             :loading="submitting"
             data-testid="h5-return-btn"
@@ -350,7 +367,6 @@ defineExpose({
             登记异常
           </el-button>
           <el-button
-            type="warning"
             plain
             size="large"
             :loading="submitting"
@@ -363,14 +379,14 @@ defineExpose({
 
         <!-- 最近流转记录 -->
         <div v-if="activeSample.loan_logs.length > 0" class="h5-logs">
-          <div class="h5-field-label">最近借还记录（不可篡改追加流水）</div>
+          <div class="h5-field-label">最近借还记录（仅追加防篡改流水）</div>
           <div
             v-for="log in activeSample.loan_logs.slice(0, 5)"
             :key="log.id"
             class="h5-log-row"
           >
             <span>{{ log.action_type }} · {{ formatSampleStatusLabel(log.to_status) }}</span>
-            <span class="mono">{{ log.created_at.slice(5, 16).replace('T', ' ') }}</span>
+            <span class="aj-num">{{ log.created_at.slice(5, 16).replace('T', ' ') }}</span>
           </div>
         </div>
       </section>
@@ -381,7 +397,7 @@ defineExpose({
 <style scoped>
 .h5-shell {
   min-height: 100vh;
-  background-color: #f1f5f9;
+  background-color: var(--aj-canvas, #eceae6);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -390,10 +406,11 @@ defineExpose({
 .h5-header {
   width: 100%;
   max-width: 520px;
-  height: 52px;
-  padding: 0 14px;
-  background-color: #1d4ed8;
-  color: #ffffff;
+  height: 54px;
+  padding: 0 16px;
+  background-color: var(--aj-surface, #ffffff);
+  color: var(--aj-ink, #1f1f1f);
+  border-bottom: 1px solid var(--aj-line, #e6e3de);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -403,9 +420,9 @@ defineExpose({
 }
 
 .h5-back-btn {
-  border: none;
+  border: 0;
   background: transparent;
-  color: #ffffff;
+  color: var(--aj-ink-2, #5f5a53);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -415,12 +432,12 @@ defineExpose({
 
 .h5-header__title {
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .h5-header__user {
   font-size: 12px;
-  opacity: 0.9;
+  color: var(--aj-ink-3, #78736b);
 }
 
 .h5-main {
@@ -433,18 +450,42 @@ defineExpose({
 }
 
 .h5-card {
-  background-color: #ffffff;
-  border-radius: 12px;
-  border: 1px solid #e2e8f0;
   padding: 16px;
+  border: 1px solid var(--aj-line, #e6e3de);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
-.h5-scan-btn {
+.h5-qr-hero-btn {
   width: 100%;
-  font-weight: 700;
+  min-height: 132px;
+  border: 0;
+  border-radius: var(--aj-r-lg, 16px);
+  background-color: var(--aj-hero, #1c1d1f);
+  color: var(--aj-on-hero, #ffffff);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  cursor: pointer;
+  transition: transform var(--aj-dur-press, 100ms) var(--aj-ease-standard);
+}
+
+.h5-qr-hero-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.h5-qr-frame {
+  width: 46px;
+  height: 46px;
+}
+
+.h5-qr-hero-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
 }
 
 .h5-fallback-box {
@@ -456,8 +497,8 @@ defineExpose({
 .h5-fallback-label,
 .h5-field-label {
   font-size: 12px;
-  color: #64748b;
-  font-weight: 600;
+  color: var(--aj-ink-3, #78736b);
+  font-weight: 500;
 }
 
 .h5-input-row {
@@ -468,19 +509,21 @@ defineExpose({
 .h5-input {
   flex: 1;
   height: 36px;
-  padding: 0 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-surface, #ffffff);
+  color: var(--aj-ink, #1f1f1f);
   font-size: 13px;
   width: 100%;
 }
 
 .h5-conflict-banner {
   padding: 12px 14px;
-  border-radius: 10px;
-  background-color: #fef2f2;
-  border: 1px solid #fca5a5;
-  color: #991b1b;
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  border: 1px solid rgba(229, 72, 77, 0.28);
+  color: var(--aj-risk-high-ink, #b42318);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -500,10 +543,10 @@ defineExpose({
 
 .h5-success-card {
   padding: 12px 14px;
-  border-radius: 10px;
-  background-color: #f0fdf4;
-  border: 1px solid #86efac;
-  color: #166534;
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-emerald-tint, #e0f5ef);
+  border: 1px solid rgba(0, 166, 126, 0.28);
+  color: var(--aj-emerald-ink, #00785b);
   font-size: 13px;
 }
 
@@ -522,22 +565,22 @@ defineExpose({
 
 .h5-sample-code {
   font-size: 15px;
-  font-weight: 700;
-  color: #0f172a;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .h5-sample-name {
   font-size: 13px;
-  color: #475569;
+  color: var(--aj-ink-2, #5f5a53);
   margin-top: 2px;
 }
 
 .h5-sample-meta {
   padding: 10px 12px;
-  border-radius: 8px;
-  background-color: #f8fafc;
-  font-size: 12px;
-  color: #475569;
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  font-size: 12.5px;
+  color: var(--aj-ink-2, #5f5a53);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -556,20 +599,24 @@ defineExpose({
 }
 
 .h5-purpose-btn {
-  border: 1px solid #cbd5e1;
-  background-color: #f8fafc;
-  color: #334155;
-  border-radius: 8px;
-  padding: 7px 6px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  color: var(--aj-ink-2, #5f5a53);
+  border-radius: var(--aj-r-full, 9999px);
+  padding: 7px 8px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard),
+    color var(--aj-dur-hover, 160ms) var(--aj-ease-standard),
+    border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard);
 }
 
 .h5-purpose-btn.is-active {
-  background-color: #eff6ff;
-  border-color: #2563eb;
-  color: #1d4ed8;
+  background-color: var(--aj-hero, #1c1d1f);
+  border-color: var(--aj-hero, #1c1d1f);
+  color: var(--aj-on-hero, #ffffff);
 }
 
 .h5-action-grid {
@@ -583,7 +630,7 @@ defineExpose({
 }
 
 .h5-logs {
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--aj-grid, #efede9);
   padding-top: 10px;
   display: flex;
   flex-direction: column;
@@ -594,10 +641,6 @@ defineExpose({
   display: flex;
   justify-content: space-between;
   font-size: 12px;
-  color: #475569;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--aj-ink-2, #5f5a53);
 }
 </style>

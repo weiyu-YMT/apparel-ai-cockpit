@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Cellphone,
+  Lock,
   Plus,
   Printer,
   Refresh,
@@ -30,7 +31,13 @@ import {
   type SampleLoanAndPatrolResponse,
   type SampleStatus,
 } from '@/api/samples'
+import AjGarmentCell from '@/components/AjGarmentCell.vue'
+import AjPageHeader from '@/components/AjPageHeader.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
+import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useAuthStore } from '@/stores/authStore'
+import type { SmartBizTableColumn } from '@/utils/costMasking'
 import { parseScannedSampleCode } from '@/utils/wecomSdk'
 
 const router = useRouter()
@@ -60,6 +67,34 @@ const filters = reactive({
   page: 1,
   page_size: 20,
 })
+
+const statusSegmentedOptions = computed<AjSegmentedOption[]>(() => [
+  {
+    value: '',
+    label: '全部',
+    count: stats.value.total_count || undefined,
+    testId: 'status-pill-ALL',
+  },
+  ...SAMPLE_STATUS_LIST.map((st) => ({
+    value: st.value,
+    label: st.label,
+    testId: `status-pill-${st.value}`,
+  })),
+])
+
+const headerSubtitle = computed<string>(
+  () =>
+    `在库 ${stats.value.in_library_count} 件，借出流转 ${stats.value.borrowed_active_count} 件，${stats.value.overdue_count} 件超期未归还（超 24h 自动升级商品主管 CHK-NEW2）`,
+)
+
+// 严格零成本列定义（<=7列）
+const sampleColumns: SmartBizTableColumn[] = [
+  { prop: 'sample_code', label: '样衣商品', minWidth: 215, fixed: 'left', slotName: 'garmentCol' },
+  { prop: 'storage_zone', label: '存放库位', width: 132 },
+  { prop: 'sample_status', label: '当前状态', width: 148, align: 'center', slotName: 'statusCol' },
+  { prop: 'current_holder_name', label: '借用人', width: 118, slotName: 'holderCol' },
+  { prop: 'expected_return_at', label: '预计归还 / 逾期', minWidth: 165, slotName: 'dueCol' },
+]
 
 // PC 扫码枪输入栏
 const scannerInput = ref<string>('')
@@ -162,7 +197,8 @@ async function openSampleDetailByCode(sampleCode: string): Promise<void> {
     activeSample.value = await getSampleDetail(cleanCode)
   } catch (err: unknown) {
     activeSample.value = null
-    actionError.value = err instanceof ApiBizError ? `[${err.code}] ${err.message}` : '查询样衣详情失败'
+    actionError.value =
+      err instanceof ApiBizError ? `[${err.code}] ${err.message}` : '查询样衣详情失败'
   } finally {
     loadingDetail.value = false
   }
@@ -304,8 +340,40 @@ function openWecomH5Page(): void {
   void router.push('/h5/sample-scan')
 }
 
-function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info' | 'primary' {
-  return SAMPLE_STATUS_MAP[status]?.tagType ?? 'info'
+function sampleBadgeStatus(status: string): BadgeStatus {
+  const tagType = SAMPLE_STATUS_MAP[status]?.tagType
+  if (tagType === 'success') {
+    return 'success'
+  }
+  if (tagType === 'danger') {
+    return 'danger'
+  }
+  if (tagType === 'warning') {
+    return 'warning'
+  }
+  if (tagType === 'primary') {
+    return 'info'
+  }
+  return 'muted'
+}
+
+function timelineDotTone(actionType: string): string {
+  const up = actionType.toUpperCase()
+  if (up.includes('ABNORMAL') || up.includes('ESCALAT') || up.includes('OVERDUE')) {
+    return 'is-danger'
+  }
+  if (up.includes('RETURN') || up.includes('INBOUND')) {
+    return 'is-emerald'
+  }
+  if (up.includes('BORROW')) {
+    return 'is-cobalt'
+  }
+  return 'is-violet'
+}
+
+function surnameInitial(name?: string | null): string {
+  const trimmed = (name || '').trim()
+  return trimmed ? trimmed.slice(0, 1) : ''
 }
 
 onMounted(() => {
@@ -327,19 +395,32 @@ defineExpose({
 </script>
 
 <template>
-  <section class="sample-page" data-testid="sample-garment-view">
-    <div class="sg-hero">
-      <div>
-        <div class="sg-hero__title-row">
-          <h1 class="sg-hero__title">样衣数字化台账与借还状态跟踪</h1>
-          <el-tag size="small" type="primary" effect="plain">PAGE-007 · 9 态防抢借</el-tag>
-        </div>
-        <p class="sg-hero__subtitle">
-          唯一码赋码入库、PC 扫码枪与企微 H5 秒借秒还、只追加借还时间线，以及超 24h 未跟进自动升级 CHK-NEW2 至商品主管
-        </p>
-      </div>
-
-      <div class="sg-hero__actions">
+  <section class="aj-page sample-page" data-testid="sample-garment-view">
+    <AjPageHeader
+      title="样衣数字化台账与借还跟踪"
+      page-id="PAGE-007"
+      :subtitle="headerSubtitle"
+    >
+      <template #actions>
+        <el-button
+          size="small"
+          plain
+          :icon="Cellphone"
+          data-testid="open-wecom-h5-btn"
+          @click="openWecomH5Page"
+        >
+          企微 H5 扫码页
+        </el-button>
+        <el-button
+          size="small"
+          plain
+          :icon="Refresh"
+          :loading="runningPatrol"
+          data-testid="run-sample-patrol-btn"
+          @click="handleRunDailyPatrol"
+        >
+          每日逾期巡检 (CHK-NEW2)
+        </el-button>
         <el-button
           v-perm="'product:sample:write'"
           type="primary"
@@ -348,97 +429,74 @@ defineExpose({
           data-testid="open-sample-inbound-btn"
           @click="openInboundDialog"
         >
-          样衣到样入库
+          样衣入库赋码
         </el-button>
-        <el-button
-          size="small"
-          type="warning"
-          plain
-          :icon="Refresh"
-          :loading="runningPatrol"
-          data-testid="run-sample-patrol-btn"
-          @click="handleRunDailyPatrol"
-        >
-          执行每日逾期巡检 (CHK-NEW2)
-        </el-button>
-        <el-button
-          size="small"
-          type="success"
-          plain
-          :icon="Cellphone"
-          data-testid="open-wecom-h5-btn"
-          @click="openWecomH5Page"
-        >
-          企微 H5 扫码借还页
-        </el-button>
-      </div>
-    </div>
+      </template>
+    </AjPageHeader>
 
-    <!-- 5 张快捷统计卡 -->
-    <div class="stats-grid" data-testid="sample-stats-cards">
-      <button type="button" class="stat-card" @click="selectQuickStat('all')">
-        <span class="stat-card__label">全部样衣</span>
-        <strong class="stat-card__value">{{ stats.total_count }}</strong>
-      </button>
-      <button type="button" class="stat-card is-success" @click="selectQuickStat('in_library')">
-        <span class="stat-card__label">在库可用</span>
-        <strong class="stat-card__value">{{ stats.in_library_count }}</strong>
-      </button>
-      <button type="button" class="stat-card is-primary" @click="selectQuickStat('borrowed')">
-        <span class="stat-card__label">借出流转中</span>
-        <strong class="stat-card__value">{{ stats.borrowed_active_count }}</strong>
-      </button>
-      <button type="button" class="stat-card is-warning" @click="selectQuickStat('overdue')">
-        <span class="stat-card__label">长期未归还超期</span>
-        <strong class="stat-card__value">{{ stats.overdue_count }}</strong>
-      </button>
-      <button type="button" class="stat-card is-danger" @click="selectQuickStat('abnormal')">
-        <span class="stat-card__label">找不到 / 损坏 / 丢失</span>
-        <strong class="stat-card__value">{{ stats.abnormal_count }}</strong>
-      </button>
-    </div>
-
-    <!-- PC USB 扫码枪快速识别区 -->
-    <el-card shadow="never" class="scanner-card">
+    <!-- 醒目 USB 扫码枪快速借还卡片 + 快捷状态统计条 -->
+    <div class="aj-panel scanner-panel">
       <div class="scanner-bar">
-        <div class="scanner-bar__label">
-          <strong>PC 扫码枪快速借还：</strong>
-          <span>光标置于输入框扫样衣吊牌二维码/条形码并按回车，立即弹出借出/归还核验面板</span>
-        </div>
-        <div class="scanner-bar__controls">
+        <div class="scanner-input-wrap">
+          <span class="scanner-icon" aria-hidden="true">║▌║</span>
           <input
             v-model="scannerInput"
             type="text"
             class="scanner-input"
-            placeholder="扫码枪直扫或粘贴 apparel-cockpit://sample/SMP-... 后按 Enter"
+            placeholder="USB 扫码枪快速借还：请扫描样衣吊牌唯一码（如 SMP-26AW-0018），回车自动识别借出/归还"
             data-testid="pc-scanner-input"
             @keyup.enter="handlePcScanSubmit"
           />
-          <el-button
-            type="primary"
-            size="small"
-            :loading="scannerLoading"
-            data-testid="pc-scanner-submit-btn"
-            @click="handlePcScanSubmit"
-          >
-            识别并打开
-          </el-button>
         </div>
+        <el-button
+          type="primary"
+          :loading="scannerLoading"
+          data-testid="pc-scanner-submit-btn"
+          @click="handlePcScanSubmit"
+        >
+          识别并办理
+        </el-button>
       </div>
       <div v-if="scannerError" class="scanner-error">{{ scannerError }}</div>
-    </el-card>
+
+      <div class="stats-strip" data-testid="sample-stats-cards">
+        <button type="button" class="stat-chip" @click="selectQuickStat('all')">
+          <span class="stat-chip__label">全部样衣</span>
+          <strong class="stat-chip__val aj-num">{{ stats.total_count }}</strong>
+        </button>
+        <button type="button" class="stat-chip is-emerald" @click="selectQuickStat('in_library')">
+          <span class="stat-chip__dot" aria-hidden="true" />
+          <span class="stat-chip__label">在库可用</span>
+          <strong class="stat-chip__val aj-num">{{ stats.in_library_count }}</strong>
+        </button>
+        <button type="button" class="stat-chip is-cobalt" @click="selectQuickStat('borrowed')">
+          <span class="stat-chip__dot" aria-hidden="true" />
+          <span class="stat-chip__label">借出流转</span>
+          <strong class="stat-chip__val aj-num">{{ stats.borrowed_active_count }}</strong>
+        </button>
+        <button type="button" class="stat-chip is-sun" @click="selectQuickStat('overdue')">
+          <span class="stat-chip__dot" aria-hidden="true" />
+          <span class="stat-chip__label">超期未归还</span>
+          <strong class="stat-chip__val aj-num">{{ stats.overdue_count }}</strong>
+        </button>
+        <button type="button" class="stat-chip is-danger" @click="selectQuickStat('abnormal')">
+          <span class="stat-chip__dot" aria-hidden="true" />
+          <span class="stat-chip__label">找不到 / 损坏 / 丢失</span>
+          <strong class="stat-chip__val aj-num">{{ stats.abnormal_count }}</strong>
+        </button>
+      </div>
+    </div>
 
     <!-- 每日巡检 CHK-NEW2 升级结果提示 -->
-    <el-card
+    <div
       v-if="patrolResult"
-      shadow="never"
-      class="patrol-card"
+      class="aj-panel patrol-panel"
       data-testid="sample-patrol-result"
     >
-      <div class="patrol-card__head">
-        <div class="patrol-card__title">
+      <div class="patrol-panel__head">
+        <div class="patrol-panel__title">
           <el-icon><WarningFilled /></el-icon>
-          <span>
+          <span class="aj-num">
             每日逾期与异常巡检结果：首次催还提醒 {{ patrolResult.reminded_sample_codes.length }} 件 ·
             超 24h 升级商品主管 (CHK-NEW2) {{ patrolResult.escalated_sample_codes.length }} 件
           </span>
@@ -446,148 +504,187 @@ defineExpose({
         <el-button size="small" text @click="patrolResult = null">收起</el-button>
       </div>
       <div v-if="patrolResult.escalated_tickets.length > 0" class="patrol-tickets">
-        <el-tag
+        <StatusBadge
           v-for="(tkt, idx) in patrolResult.escalated_tickets"
           :key="tkt"
-          size="small"
-          type="danger"
-          effect="dark"
+          status="danger"
+          pulse
+          :label="`CHK-NEW2 · ${tkt}（${patrolResult.escalated_sample_codes[idx] ?? ''}）`"
           :data-testid="`patrol-chk-new2-${tkt}`"
-        >
-          CHK-NEW2 · {{ tkt }}（{{ patrolResult.escalated_sample_codes[idx] ?? '' }}）
-        </el-tag>
-      </div>
-    </el-card>
-
-    <!-- 9 类 DDL 状态快捷筛选胶囊 + 搜索 -->
-    <el-card shadow="never" class="sg-card">
-      <div class="status-pills" data-testid="sample-status-pills">
-        <button
-          type="button"
-          class="status-pill"
-          :class="{ 'is-active': !filters.sample_status && !filters.overdue_only && !filters.abnormal_only }"
-          data-testid="status-pill-ALL"
-          @click="selectStatusPill('')"
-        >
-          全部 9 态
-        </button>
-        <button
-          v-for="st in SAMPLE_STATUS_LIST"
-          :key="st.value"
-          type="button"
-          class="status-pill"
-          :class="{ 'is-active': filters.sample_status === st.value }"
-          :data-testid="`status-pill-${st.value}`"
-          @click="selectStatusPill(st.value)"
-        >
-          {{ st.label }}
-        </button>
-      </div>
-
-      <div class="sg-search-row">
-        <el-input
-          v-model="filters.keyword"
-          clearable
-          size="small"
-          placeholder="搜索样衣唯一码 (SMP-...) 或款式名称"
-          :prefix-icon="Search"
-          style="width: 260px"
-          @keyup.enter="fetchSamples"
         />
-        <el-input
-          v-model="filters.storage_zone"
-          clearable
-          size="small"
-          placeholder="按库位区筛选（如 A区）"
-          style="width: 170px"
-          @keyup.enter="fetchSamples"
-        />
-        <el-button size="small" type="primary" @click="fetchSamples">查询</el-button>
       </div>
+    </div>
 
-      <el-alert
-        v-if="listError"
-        class="mt-10"
-        type="error"
-        show-icon
-        :closable="false"
-        :title="listError"
-      />
+    <!-- 主工作区：左侧 9 态筛选与样衣表 + 右侧不可篡改借还流水（仅追加） -->
+    <div class="aj-grid-main-aside">
+      <div class="aj-panel sg-main-panel">
+        <div class="status-seg-wrap" data-testid="sample-status-pills">
+          <AjSegmented
+            :model-value="filters.sample_status"
+            :options="statusSegmentedOptions"
+            size="sm"
+            aria-label="样衣状态筛选"
+            @update:model-value="(val) => selectStatusPill(String(val) as '' | SampleStatus)"
+          />
+        </div>
 
-      <el-table
-        v-loading="loadingList"
-        :data="records"
-        border
-        stripe
-        row-key="sample_code"
-        style="width: 100%; margin-top: 12px"
-      >
-        <el-table-column prop="sample_code" label="样衣唯一码" width="175" fixed="left">
-          <template #default="{ row }">
-            <span class="mono fw-bold">{{ row.sample_code }}</span>
+        <div class="sg-search-row">
+          <el-input
+            v-model="filters.keyword"
+            clearable
+            size="small"
+            placeholder="搜索样衣唯一码 (SMP-...) 或款式名称"
+            :prefix-icon="Search"
+            style="width: 245px"
+            @keyup.enter="fetchSamples"
+          />
+          <el-input
+            v-model="filters.storage_zone"
+            clearable
+            size="small"
+            placeholder="按库位区筛选（如 A区）"
+            style="width: 160px"
+            @keyup.enter="fetchSamples"
+          />
+          <el-button size="small" type="primary" @click="fetchSamples">查询</el-button>
+        </div>
+
+        <el-alert
+          v-if="listError"
+          type="error"
+          show-icon
+          :closable="false"
+          :title="listError"
+        />
+
+        <SmartBizTable
+          :columns="sampleColumns"
+          :data="records as unknown as Record<string, unknown>[]"
+          row-key="sample_code"
+          :loading="loadingList"
+          empty-text="暂无匹配样衣记录"
+        >
+          <template #garmentCol="{ row }">
+            <AjGarmentCell
+              :title="String(row.temp_style_name || row.sample_code)"
+              :code="String(row.sample_code)"
+              :subtitle="row.spu_code ? String(row.spu_code) : ''"
+              compact
+            />
           </template>
-        </el-table-column>
-        <el-table-column prop="temp_style_name" label="关联款式 / 样衣名称" min-width="170" />
-        <el-table-column prop="spu_code" label="关联 SPU" width="140">
-          <template #default="{ row }">{{ row.spu_code || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="storage_zone" label="存放库位" width="130" />
-        <el-table-column label="当前状态" width="130" align="center">
-          <template #default="{ row }">
-            <el-tag size="small" :type="statusTagType(row.sample_status)">
-              {{ formatSampleStatusLabel(row.sample_status) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="当前持有人" width="115">
-          <template #default="{ row }">{{ row.current_holder_name || '在库无借用人' }}</template>
-        </el-table-column>
-        <el-table-column label="预计归还 / 逾期告警" min-width="195">
-          <template #default="{ row }">
-            <div class="due-cell">
-              <span class="mono">{{ row.expected_return_at ? row.expected_return_at.slice(0, 16).replace('T', ' ') : '-' }}</span>
-              <el-tag v-if="row.is_overdue" size="small" type="warning" effect="dark">
-                已逾期未还
-              </el-tag>
-              <el-tag
+
+          <template #statusCol="{ row }">
+            <div class="status-col-stack">
+              <StatusBadge
+                :status="sampleBadgeStatus(String(row.sample_status ?? ''))"
+                :label="formatSampleStatusLabel(String(row.sample_status ?? ''))"
+                :pulse="Boolean(row.escalated_to_head || row.is_overdue)"
+              />
+              <StatusBadge
                 v-if="row.escalated_to_head"
-                size="small"
-                type="danger"
-                effect="dark"
+                status="danger"
+                pulse
+                label="超期升级 CHK-NEW2"
                 :data-testid="`escalated-badge-${row.sample_code}`"
-              >
-                CHK-NEW2 已升级主管
-              </el-tag>
+              />
             </div>
           </template>
-        </el-table-column>
-        <el-table-column label="操作" width="140" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              size="small"
-              type="primary"
-              text
-              :data-testid="`open-sample-detail-${row.sample_code}`"
-              @click="openSampleDetailByCode(row.sample_code)"
-            >
-              借还 / 时间线
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
 
-      <div v-if="total > 0" class="sg-pagination">
-        <el-pagination
-          v-model:current-page="filters.page"
-          v-model:page-size="filters.page_size"
-          :page-sizes="[20, 50, 100]"
-          :total="total"
-          layout="total, sizes, prev, pager, next"
-          @current-change="fetchSamples"
-          @size-change="fetchSamples"
-        />
+          <template #holderCol="{ row }">
+            <div v-if="row.current_holder_name" class="holder-cell">
+              <span class="surname-avatar">{{ surnameInitial(String(row.current_holder_name)) }}</span>
+              <span>{{ row.current_holder_name }}</span>
+            </div>
+            <span v-else class="muted-dash">—</span>
+          </template>
+
+          <template #dueCol="{ row }">
+            <div class="due-cell aj-num">
+              <span>
+                {{
+                  row.expected_return_at
+                    ? String(row.expected_return_at).slice(5, 16).replace('T', ' ')
+                    : '—'
+                }}
+              </span>
+              <span v-if="row.is_overdue" class="overdue-text">已逾期未还</span>
+            </div>
+          </template>
+
+          <template #actions>
+            <el-table-column label="操作" width="118" fixed="right">
+              <template #default="{ row }">
+                <el-button
+                  size="small"
+                  text
+                  :data-testid="`open-sample-detail-${row.sample_code}`"
+                  @click="openSampleDetailByCode(String(row.sample_code))"
+                >
+                  借还 / 流水
+                </el-button>
+              </template>
+            </el-table-column>
+          </template>
+        </SmartBizTable>
+
+        <div v-if="total > 0" class="sg-pagination">
+          <el-pagination
+            v-model:current-page="filters.page"
+            v-model:page-size="filters.page_size"
+            :page-sizes="[20, 50, 100]"
+            :total="total"
+            layout="total, sizes, prev, pager, next"
+            @current-change="fetchSamples"
+            @size-change="fetchSamples"
+          />
+        </div>
       </div>
-    </el-card>
+
+      <!-- 右侧不可篡改借还流水（仅追加） -->
+      <aside class="aj-panel aside-timeline-panel" data-testid="sample-aside-timeline">
+        <div class="aside-timeline__head">
+          <h2 class="aj-section-title">不可篡改借还流水（仅追加）</h2>
+          <span class="worm-badge aj-mono">
+            <el-icon><Lock /></el-icon>
+            物理防删改 · app_rw_user
+          </span>
+        </div>
+
+        <div v-if="activeSample && activeSample.loan_logs.length > 0" class="v-timeline">
+          <div
+            v-for="log in activeSample.loan_logs"
+            :key="`aside-${log.id}`"
+            class="v-timeline-item"
+          >
+            <span class="v-timeline-dot" :class="timelineDotTone(log.action_type)" />
+            <div class="v-timeline-body">
+              <div class="v-timeline-top">
+                <span class="v-timeline-time aj-num">
+                  {{ log.created_at.slice(5, 16).replace('T', ' ') }}
+                </span>
+                <span class="v-timeline-id aj-mono">#LOG-{{ log.id }}</span>
+              </div>
+              <div class="v-timeline-title">
+                <span v-if="log.borrower_name" class="surname-avatar surname-avatar--xs">
+                  {{ surnameInitial(log.borrower_name) }}
+                </span>
+                <strong>{{ log.borrower_name || `#${log.borrower_user_id}` }}</strong>
+                <span>{{ log.action_type }}</span>
+              </div>
+              <div class="v-timeline-desc">
+                {{ formatSampleStatusLabel(log.from_status) }} →
+                <strong>{{ formatSampleStatusLabel(log.to_status) }}</strong>
+                <template v-if="log.condition_remark"> · {{ log.condition_remark }}</template>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div v-else class="aside-timeline__empty">
+          扫码或点击左侧任意样衣【借还 / 流水】，查看由数据库权限 <code>app_rw_user</code>
+          物理锁定（仅允许 INSERT）的全链路借还审计流水。
+        </div>
+      </aside>
+    </div>
 
     <!-- 样衣入库与可打印二维码标签弹窗 (API-015) -->
     <el-dialog
@@ -608,25 +705,34 @@ defineExpose({
         <div v-if="createdLabel" class="qr-label-card" data-testid="printable-qr-card">
           <div class="qr-label-card__head">
             <strong>入库成功 · 样衣吊牌二维码标签已生成</strong>
-            <el-button size="small" type="primary" plain :icon="Printer" @click="handlePrintLabel">
+            <el-button size="small" plain :icon="Printer" @click="handlePrintLabel">
               打印标签
             </el-button>
           </div>
           <div class="qr-label-card__body">
             <svg class="qr-svg-preview" viewBox="0 0 80 80" aria-label="样衣二维码占位图">
-              <rect x="2" y="2" width="76" height="76" rx="6" fill="#ffffff" stroke="#0f172a" stroke-width="2" />
-              <rect x="10" y="10" width="20" height="20" fill="#0f172a" />
-              <rect x="50" y="10" width="20" height="20" fill="#0f172a" />
-              <rect x="10" y="50" width="20" height="20" fill="#0f172a" />
-              <rect x="36" y="36" width="10" height="10" fill="#0f172a" />
-              <rect x="52" y="52" width="16" height="16" fill="#0f172a" />
+              <rect
+                x="2"
+                y="2"
+                width="76"
+                height="76"
+                rx="6"
+                fill="#ffffff"
+                stroke="#1F1F1F"
+                stroke-width="2"
+              />
+              <rect x="10" y="10" width="20" height="20" fill="#1F1F1F" />
+              <rect x="50" y="10" width="20" height="20" fill="#1F1F1F" />
+              <rect x="10" y="50" width="20" height="20" fill="#1F1F1F" />
+              <rect x="36" y="36" width="10" height="10" fill="#1F1F1F" />
+              <rect x="52" y="52" width="16" height="16" fill="#1F1F1F" />
             </svg>
             <div class="qr-label-card__meta">
-              <div class="mono fw-bold">{{ createdLabel.sample_code }}</div>
+              <div class="aj-num fw-bold">{{ createdLabel.sample_code }}</div>
               <div>款式：{{ createdLabel.temp_style_name }}</div>
               <div>库位：{{ createdLabel.storage_zone }}</div>
               <div class="qr-payload-text">
-                二维码载荷：<code>{{ createdLabel.qr_label_payload }}</code>
+                二维码载荷：<code class="aj-mono">{{ createdLabel.qr_label_payload }}</code>
               </div>
             </div>
           </div>
@@ -636,13 +742,21 @@ defineExpose({
           <el-col :span="12">
             <div class="form-field">
               <label class="form-label">关联货号 SPU（可选）</label>
-              <el-input v-model="inboundForm.spu_code" size="small" placeholder="如 SPU-2026AW-088" />
+              <el-input
+                v-model="inboundForm.spu_code"
+                size="small"
+                placeholder="如 SPU-2026AW-088"
+              />
             </div>
           </el-col>
           <el-col :span="12">
             <div class="form-field">
               <label class="form-label">自定义样衣码（留空自动生成）</label>
-              <el-input v-model="inboundForm.sample_code" size="small" placeholder="留空自动生成 SMP-..." />
+              <el-input
+                v-model="inboundForm.sample_code"
+                size="small"
+                placeholder="留空自动生成 SMP-..."
+              />
             </div>
           </el-col>
         </el-row>
@@ -651,7 +765,11 @@ defineExpose({
           <el-col :span="12">
             <div class="form-field">
               <label class="form-label">款名 / 临时款名</label>
-              <el-input v-model="inboundForm.temp_style_name" size="small" placeholder="如 双面呢大衣初样" />
+              <el-input
+                v-model="inboundForm.temp_style_name"
+                size="small"
+                placeholder="如 双面呢大衣初样"
+              />
             </div>
           </el-col>
           <el-col :span="6">
@@ -670,7 +788,11 @@ defineExpose({
 
         <div class="form-field">
           <label class="form-label is-required">存放库位区</label>
-          <el-input v-model="inboundForm.storage_zone" size="small" placeholder="如 A区-常规样衣架" />
+          <el-input
+            v-model="inboundForm.storage_zone"
+            size="small"
+            placeholder="如 A区-常规样衣架"
+          />
         </div>
 
         <div class="form-field">
@@ -696,7 +818,9 @@ defineExpose({
     <!-- 样衣详情、快速借还、40905 抢借告警与只追加时间线抽屉 (API-016) -->
     <el-drawer
       v-model="detailDrawerVisible"
-      :title="activeSample ? `样衣流转与只追加时间线 · ${activeSample.sample_code}` : '样衣详情与借还办理'"
+      :title="
+        activeSample ? `样衣流转与只追加时间线 · ${activeSample.sample_code}` : '样衣详情与借还办理'
+      "
       size="680px"
       data-testid="sample-detail-drawer"
     >
@@ -723,29 +847,28 @@ defineExpose({
 
           <div class="sample-summary-box">
             <div class="sample-summary-box__head">
-              <span class="mono fw-bold">{{ activeSample.sample_code }}</span>
-              <el-tag size="small" :type="statusTagType(activeSample.sample_status)">
-                {{ formatSampleStatusLabel(activeSample.sample_status) }}
-              </el-tag>
-              <el-tag v-if="activeSample.is_overdue" size="small" type="warning" effect="dark">
-                已逾期未还
-              </el-tag>
-              <el-tag
+              <span class="aj-num fw-bold">{{ activeSample.sample_code }}</span>
+              <StatusBadge
+                :status="sampleBadgeStatus(activeSample.sample_status)"
+                :label="formatSampleStatusLabel(activeSample.sample_status)"
+              />
+              <StatusBadge v-if="activeSample.is_overdue" status="warning" label="已逾期未还" />
+              <StatusBadge
                 v-if="activeSample.escalated_to_head"
-                size="small"
-                type="danger"
-                effect="dark"
-              >
-                CHK-NEW2 已升级商品主管
-              </el-tag>
+                status="danger"
+                pulse
+                label="CHK-NEW2 已升级商品主管"
+              />
             </div>
             <div class="sample-summary-box__grid">
               <div>款式名称：<strong>{{ activeSample.temp_style_name }}</strong></div>
               <div>存放库位：<strong>{{ activeSample.storage_zone }}</strong></div>
               <div>当前持有人：<strong>{{ activeSample.current_holder_name || '在库' }}</strong></div>
-              <div>预计归还：<strong>{{ activeSample.expected_return_at || '-' }}</strong></div>
+              <div class="aj-num">
+                预计归还：<strong>{{ activeSample.expected_return_at || '-' }}</strong>
+              </div>
               <div class="qr-line">
-                吊牌二维码：<code>{{ activeSample.qr_label_payload }}</code>
+                吊牌二维码：<code class="aj-mono">{{ activeSample.qr_label_payload }}</code>
               </div>
             </div>
           </div>
@@ -800,7 +923,6 @@ defineExpose({
               </el-button>
               <el-button
                 size="small"
-                type="success"
                 plain
                 :loading="actionSubmitting"
                 data-testid="drawer-return-btn"
@@ -820,7 +942,6 @@ defineExpose({
               </el-button>
               <el-button
                 size="small"
-                type="warning"
                 plain
                 :loading="actionSubmitting"
                 data-testid="drawer-follow-abnormal-btn"
@@ -843,32 +964,43 @@ defineExpose({
           <div class="timeline-panel" data-testid="sample-loan-timeline">
             <div class="timeline-panel__head">
               <strong>全链路借还流水时间线 (prod_sample_loan_log)</strong>
-              <el-tag size="small" type="info" effect="plain">仅追加 INSERT · 物理防篡改</el-tag>
+              <span class="worm-badge aj-mono">
+                <el-icon><Lock /></el-icon>
+                物理防删改 · app_rw_user
+              </span>
             </div>
 
             <div v-if="activeSample.loan_logs.length === 0" class="timeline-empty">
               暂无借还流水记录
             </div>
-            <div v-else class="timeline-list">
+            <div v-else class="v-timeline">
               <div
                 v-for="log in activeSample.loan_logs"
                 :key="log.id"
-                class="timeline-item"
+                class="v-timeline-item"
                 :data-testid="`loan-log-${log.id}`"
               >
-                <div class="timeline-item__top">
-                  <el-tag size="small" effect="plain">{{ log.action_type }}</el-tag>
-                  <span class="timeline-item__flow">
-                    {{ formatSampleStatusLabel(log.from_status) }} →
-                    <strong>{{ formatSampleStatusLabel(log.to_status) }}</strong>
-                  </span>
-                  <span class="timeline-item__time mono">
-                    {{ log.created_at.slice(0, 19).replace('T', ' ') }}
-                  </span>
-                </div>
-                <div class="timeline-item__meta">
-                  <span>经办/借用人：{{ log.borrower_name || `#${log.borrower_user_id}` }}</span>
-                  <span v-if="log.condition_remark"> · 备注：{{ log.condition_remark }}</span>
+                <span class="v-timeline-dot" :class="timelineDotTone(log.action_type)" />
+                <div class="v-timeline-body">
+                  <div class="v-timeline-top">
+                    <span class="v-timeline-time aj-num">
+                      {{ log.created_at.slice(0, 19).replace('T', ' ') }}
+                    </span>
+                    <span class="v-timeline-id aj-mono">#LOG-{{ log.id }}</span>
+                  </div>
+                  <div class="v-timeline-title">
+                    <span class="aj-pill aj-pill--muted">{{ log.action_type }}</span>
+                    <span>
+                      {{ formatSampleStatusLabel(log.from_status) }} →
+                      <strong>{{ formatSampleStatusLabel(log.to_status) }}</strong>
+                    </span>
+                  </div>
+                  <div class="v-timeline-desc">
+                    经办/借用人：{{ log.borrower_name || `#${log.borrower_user_id}` }}
+                    <template v-if="log.condition_remark">
+                      · 备注：{{ log.condition_remark }}
+                    </template>
+                  </div>
                 </div>
               </div>
             </div>
@@ -887,208 +1019,161 @@ defineExpose({
 </template>
 
 <style scoped>
-.sample-page {
+/* USB 扫码枪突出白卡 */
+.scanner-panel {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
-.sg-hero {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.sg-hero__title-row {
+.scanner-bar {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
 }
 
-.sg-hero__title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.sg-hero__subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: #64748b;
-}
-
-.sg-hero__actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 12px;
-}
-
-.stat-card {
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background-color: #ffffff;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.1s ease;
-}
-
-.stat-card:hover {
-  border-color: #93c5fd;
-  transform: translateY(-1px);
-}
-
-.stat-card__label {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.stat-card__value {
-  font-size: 22px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.stat-card.is-success .stat-card__value {
-  color: #15803d;
-}
-
-.stat-card.is-primary .stat-card__value {
-  color: #1d4ed8;
-}
-
-.stat-card.is-warning .stat-card__value {
-  color: #d97706;
-}
-
-.stat-card.is-danger .stat-card__value {
-  color: #dc2626;
-}
-
-.scanner-card,
-.sg-card,
-.patrol-card {
-  border-radius: 10px;
-  border-color: #e2e8f0;
-}
-
-.scanner-card {
-  border-color: #bfdbfe;
-  background-color: #eff6ff;
-}
-
-.scanner-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.scanner-bar__label {
-  font-size: 13px;
-  color: #1e3a8a;
-}
-
-.scanner-bar__controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.scanner-input-wrap {
   flex: 1;
   min-width: 280px;
-  max-width: 520px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--aj-line-strong, #d6d2cb);
+  background-color: var(--aj-surface, #ffffff);
+  transition: border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.scanner-input-wrap:focus-within {
+  border-color: var(--aj-focus, #2d5bff);
+}
+
+.scanner-icon {
+  font-family: var(--aj-font-mono);
+  font-size: 13px;
+  color: var(--aj-ink-3, #78736b);
+  letter-spacing: -1px;
+  flex-shrink: 0;
 }
 
 .scanner-input {
   flex: 1;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid #93c5fd;
-  border-radius: 6px;
-  font-size: 13px;
-  background-color: #ffffff;
-  color: #0f172a;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  color: var(--aj-ink, #1f1f1f);
 }
 
-.scanner-input:focus {
-  outline: none;
-  border-color: #2563eb;
+.scanner-input::placeholder {
+  color: var(--aj-ink-3, #78736b);
 }
 
 .scanner-error {
-  margin-top: 6px;
   font-size: 12px;
-  color: #dc2626;
+  color: var(--aj-risk-high-ink, #b42318);
 }
 
-.patrol-card {
-  border-color: #fecaca;
-  background-color: #fef2f2;
+.stats-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.patrol-card__head {
+.stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--aj-r-full, 9999px);
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  color: var(--aj-ink-2, #5f5a53);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1)),
+    background-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.stat-chip:hover {
+  border-color: var(--aj-line-strong, #d6d2cb);
+  background-color: var(--aj-surface, #ffffff);
+}
+
+.stat-chip__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.stat-chip.is-emerald .stat-chip__dot {
+  background-color: var(--aj-emerald, #00a67e);
+}
+
+.stat-chip.is-cobalt .stat-chip__dot {
+  background-color: var(--aj-cobalt, #2d5bff);
+}
+
+.stat-chip.is-sun .stat-chip__dot {
+  background-color: var(--aj-sun, #ffb800);
+}
+
+.stat-chip.is-danger .stat-chip__dot {
+  background-color: var(--aj-risk-high, #e5484d);
+}
+
+.stat-chip__val {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+/* 巡检结果 */
+.patrol-panel {
+  border: 1px solid rgba(229, 72, 77, 0.28);
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.patrol-panel__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.patrol-card__title {
+.patrol-panel__title {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  font-weight: 700;
-  color: #991b1b;
+  font-weight: 600;
+  color: var(--aj-risk-high-ink, #b42318);
 }
 
 .patrol-tickets {
-  margin-top: 8px;
   display: flex;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.status-pills {
+/* 左主表 */
+.sg-main-panel {
   display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.status-pill {
-  border: 1px solid #e2e8f0;
-  background-color: #f8fafc;
-  color: #475569;
-  padding: 4px 12px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.status-pill:hover {
-  border-color: #93c5fd;
-  color: #1d4ed8;
-}
-
-.status-pill.is-active {
-  background-color: #2563eb;
-  border-color: #2563eb;
-  color: #ffffff;
+.status-seg-wrap {
+  overflow-x: auto;
+  padding-bottom: 2px;
 }
 
 .sg-search-row {
@@ -1098,19 +1183,193 @@ defineExpose({
   flex-wrap: wrap;
 }
 
+.status-col-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.holder-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.surname-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background-color: #e9e5de;
+  color: var(--aj-ink-2, #5f5a53);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.surname-avatar--xs {
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
+}
+
+.muted-dash {
+  color: var(--aj-ink-3, #78736b);
+}
+
 .due-cell {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.overdue-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--aj-risk-high-ink, #b42318);
 }
 
 .sg-pagination {
-  margin-top: 14px;
+  margin-top: 6px;
   display: flex;
   justify-content: flex-end;
 }
 
+/* 右侧物理防删改垂直时间线 */
+.aside-timeline-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-self: start;
+}
+
+.aside-timeline__head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--aj-line, #e6e3de);
+}
+
+.worm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--aj-r-full, 9999px);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
+  color: var(--aj-ink-2, #5f5a53);
+  font-size: 11.5px;
+}
+
+.aside-timeline__empty {
+  padding: 24px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--aj-ink-3, #78736b);
+}
+
+.v-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-left: 18px;
+}
+
+.v-timeline::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 4px;
+  width: 1.5px;
+  background-color: var(--aj-line, #e6e3de);
+}
+
+.v-timeline-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.v-timeline-dot {
+  position: absolute;
+  left: -17.5px;
+  top: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--aj-cobalt, #2d5bff);
+  box-shadow: 0 0 0 3px var(--aj-surface, #ffffff);
+}
+
+.v-timeline-dot.is-danger {
+  background-color: var(--aj-risk-high, #e5484d);
+}
+
+.v-timeline-dot.is-emerald {
+  background-color: var(--aj-emerald, #00a67e);
+}
+
+.v-timeline-dot.is-cobalt {
+  background-color: var(--aj-cobalt, #2d5bff);
+}
+
+.v-timeline-dot.is-violet {
+  background-color: var(--aj-violet, #7b5cff);
+}
+
+.v-timeline-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.v-timeline-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.v-timeline-time {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.v-timeline-id {
+  font-size: 11px;
+  color: var(--aj-ink-3, #78736b);
+}
+
+.v-timeline-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.v-timeline-desc {
+  font-size: 12px;
+  color: var(--aj-ink-2, #5f5a53);
+  line-height: 1.5;
+}
+
+/* 弹窗与抽屉 */
 .dialog-body,
 .detail-body {
   display: flex;
@@ -1119,10 +1378,10 @@ defineExpose({
 }
 
 .qr-label-card {
-  padding: 12px;
-  border-radius: 8px;
-  background-color: #f0fdf4;
-  border: 1px solid #bbf7d0;
+  padding: 14px;
+  border-radius: 12px;
+  background-color: var(--aj-emerald-tint, #e0f5ef);
+  border: 1px solid rgba(0, 166, 126, 0.28);
 }
 
 .qr-label-card__head {
@@ -1131,7 +1390,7 @@ defineExpose({
   justify-content: space-between;
   margin-bottom: 10px;
   font-size: 13px;
-  color: #14532d;
+  color: var(--aj-emerald-ink, #00785b);
 }
 
 .qr-label-card__body {
@@ -1151,7 +1410,7 @@ defineExpose({
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
-  color: #1e293b;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .qr-payload-text code {
@@ -1160,13 +1419,13 @@ defineExpose({
 }
 
 .sample-summary-box {
-  padding: 12px 14px;
-  border-radius: 8px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .sample-summary-box__head {
@@ -1180,8 +1439,8 @@ defineExpose({
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 12px;
-  font-size: 12px;
-  color: #475569;
+  font-size: 12.5px;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .qr-line {
@@ -1189,9 +1448,10 @@ defineExpose({
 }
 
 .action-panel {
-  padding: 12px 14px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface, #ffffff);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1199,8 +1459,8 @@ defineExpose({
 
 .action-panel__title {
   font-size: 13px;
-  font-weight: 700;
-  color: #0f172a;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .action-buttons {
@@ -1212,88 +1472,46 @@ defineExpose({
 .timeline-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .timeline-panel__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   font-size: 13px;
-  color: #0f172a;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .timeline-empty {
   padding: 16px;
   text-align: center;
   font-size: 12px;
-  color: #64748b;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
-}
-
-.timeline-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.timeline-item {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background-color: #f8fafc;
-  border-left: 3px solid #2563eb;
-  font-size: 12px;
-}
-
-.timeline-item__top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 4px;
-}
-
-.timeline-item__flow {
-  color: #334155;
-}
-
-.timeline-item__time {
-  color: #64748b;
-  font-size: 11px;
-}
-
-.timeline-item__meta {
-  color: #475569;
+  color: var(--aj-ink-3, #78736b);
+  border: 1px dashed var(--aj-line-strong, #d6d2cb);
+  border-radius: 10px;
 }
 
 .form-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .form-label {
   font-size: 12px;
-  font-weight: 600;
-  color: #475569;
+  font-weight: 500;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .form-label.is-required::before {
   content: '* ';
-  color: #dc2626;
-}
-
-.mt-10 {
-  margin-top: 10px;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--aj-risk-high, #e5484d);
 }
 
 .fw-bold {
-  font-weight: 700;
+  font-weight: 600;
 }
 </style>

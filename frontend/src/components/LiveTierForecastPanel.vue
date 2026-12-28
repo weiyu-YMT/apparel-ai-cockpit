@@ -16,7 +16,9 @@ import {
   type ThreeFactorInputs,
 } from '@/api/procurement'
 import { triggerBrowserBlobDownload } from '@/api/products'
+import AjChannelChip from '@/components/AjChannelChip.vue'
 import ExcelImportDrawer, { type ExcelImportOutcome } from '@/components/ExcelImportDrawer.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useAuthStore } from '@/stores/authStore'
 
 export interface ApplyForecastPayload {
@@ -210,17 +212,17 @@ async function handleConfirmOpsTier(row: LiveSalesTierItem): Promise<void> {
   }
 }
 
-function tierTagType(tier: SalesTierLabel | null): 'danger' | 'warning' | 'info' | 'primary' {
+function tierBadgeStatus(tier: SalesTierLabel | null): BadgeStatus {
   if (tier === 'HOT_EXPLOSIVE') {
-    return 'danger'
+    return 'fuchsia'
   }
   if (tier === 'FAST_MOVING') {
-    return 'warning'
+    return 'tangerine'
   }
   if (tier === 'NORMAL') {
-    return 'primary'
+    return 'info'
   }
-  return 'info'
+  return 'muted'
 }
 
 function tierDisplayText(row: LiveSalesTierItem): string {
@@ -337,11 +339,11 @@ onMounted(() => {
 <template>
   <div class="live-tier-panel" data-testid="live-tier-forecast-panel">
     <!-- ==================== REQ-045: 直播播后销量分层与线上对齐 ==================== -->
-    <section class="panel-block" data-testid="live-tier-section">
-      <div class="block-head">
+    <section class="aj-panel panel-block" data-testid="live-tier-section">
+      <div class="aj-section-head">
         <div>
-          <strong>REQ-045 · 直播播后销量自动分层（爆 / 热 / 平 / 滞）与采销线上对齐</strong>
-          <span class="sub-line"> — 下播导入单场销量明细自动打标，经运营确认一致后一键流转追单区间预估</span>
+          <h3 class="aj-section-title">REQ-045 · 直播播后销量自动分层（爆 / 热 / 平 / 滞）与采销线上对齐</h3>
+          <span class="aj-section-sub">下播导入单场销量明细自动打标，经运营确认一致后一键流转追单区间预估</span>
         </div>
         <div class="btn-group">
           <el-button
@@ -355,7 +357,6 @@ onMounted(() => {
           </el-button>
           <el-button
             size="small"
-            type="primary"
             plain
             :icon="Upload"
             data-testid="open-live-tier-import-btn"
@@ -458,101 +459,94 @@ onMounted(() => {
 
       <el-alert v-if="tiersError" :title="tiersError" type="error" show-icon />
 
-      <el-table
-        v-loading="loadingTiers"
-        :data="tierRows"
-        border
-        stripe
-        size="small"
-        row-key="schedule_id"
-        data-testid="live-tiers-table"
-      >
-        <el-table-column label="场次 / 款号" width="210">
-          <template #default="{ row }">
-            <div class="cell-stack">
-              <strong>{{ row.spu_code }} · {{ row.spu_name }}</strong>
-              <span class="sub-line">{{ row.schedule_code }} · {{ row.channel_code }}</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="播后净销 / 售罄率 / 退货率" width="195">
-          <template #default="{ row }">
-            <div class="cell-stack">
-              <strong class="mono">净销 {{ row.post_live_net_sold_qty ?? 0 }} 件 (GMV ¥{{ row.gmv_amt }})</strong>
-              <span class="sub-line">
-                售罄 {{ row.sell_through_rate_pct ?? '—' }}% · 退货 {{ row.return_rate_pct ?? '—' }}%
-              </span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="爆/热/平/滞分层与分歧" min-width="210">
-          <template #default="{ row }">
-            <div class="cell-stack">
-              <div class="badge-line">
-                <el-tag
-                  :type="tierTagType(row.sales_tier_label)"
-                  effect="dark"
-                  size="small"
-                  :data-testid="`tier-badge-${row.spu_code}`"
-                >
-                  {{ tierDisplayText(row) }}
-                </el-tag>
-                <el-tag
-                  v-if="row.has_tier_discrepancy"
-                  type="warning"
-                  effect="plain"
-                  size="small"
-                  :data-testid="`tier-discrepancy-${row.spu_code}`"
-                >
-                  采销分歧调标 (AI原判: {{ row.ai_suggested_tier }})
-                </el-tag>
+      <div class="aj-table aj-table--compact">
+        <el-table
+          v-loading="loadingTiers"
+          :data="tierRows"
+          row-key="schedule_id"
+          data-testid="live-tiers-table"
+        >
+          <el-table-column label="场次 / 款号" width="220">
+            <template #default="{ row }">
+              <div class="cell-stack">
+                <strong>{{ row.spu_code }} · {{ row.spu_name }}</strong>
+                <div class="badge-line">
+                  <AjChannelChip :channel="row.channel_code" size="sm" />
+                  <span class="sub-line aj-num">{{ row.schedule_code }}</span>
+                </div>
               </div>
-              <span v-if="row.override_reason" class="sub-line">备注：{{ row.override_reason }}</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="采销对齐状态" width="145" align="center">
-          <template #default="{ row }">
-            <el-tag
-              v-if="row.ops_tier_confirmed"
-              type="success"
-              effect="dark"
-              size="small"
-              :data-testid="`tier-confirmed-${row.spu_code}`"
-            >
-              双方已对齐
-            </el-tag>
-            <el-tag v-else type="info" effect="plain" size="small">待运营确认</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="215" fixed="right">
-          <template #default="{ row }">
-            <div class="btn-group">
-              <el-button
-                v-if="!row.ops_tier_confirmed && canConfirmOpsTier"
-                link
-                type="success"
-                size="small"
-                :icon="Check"
-                :loading="confirmingScheduleId === row.schedule_id"
-                :data-testid="`confirm-ops-tier-btn-${row.spu_code}`"
-                @click="handleConfirmOpsTier(row)"
-              >
-                确认销量数据一致
-              </el-button>
-              <el-button
-                link
-                type="primary"
-                size="small"
-                :data-testid="`open-forecast-btn-${row.spu_code}`"
-                @click="loadTierIntoForecast(row)"
-              >
-                追单区间预估
-              </el-button>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
+            </template>
+          </el-table-column>
+          <el-table-column label="播后净销 / 售罄率 / 退货率" width="205">
+            <template #default="{ row }">
+              <div class="cell-stack">
+                <strong class="aj-num">净销 {{ row.post_live_net_sold_qty ?? 0 }} 件 (GMV ¥{{ row.gmv_amt }})</strong>
+                <span class="sub-line aj-num">
+                  售罄 {{ row.sell_through_rate_pct ?? '—' }}% · 退货 {{ row.return_rate_pct ?? '—' }}%
+                </span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="爆/热/平/滞分层与分歧" min-width="215">
+            <template #default="{ row }">
+              <div class="cell-stack">
+                <div class="badge-line">
+                  <StatusBadge
+                    :status="tierBadgeStatus(row.sales_tier_label)"
+                    :label="tierDisplayText(row)"
+                    :data-testid="`tier-badge-${row.spu_code}`"
+                  />
+                  <StatusBadge
+                    v-if="row.has_tier_discrepancy"
+                    status="warning"
+                    :label="`采销分歧调标 (AI原判: ${row.ai_suggested_tier})`"
+                    :data-testid="`tier-discrepancy-${row.spu_code}`"
+                  />
+                </div>
+                <span v-if="row.override_reason" class="sub-line">备注：{{ row.override_reason }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="采销对齐状态" width="145" align="center">
+            <template #default="{ row }">
+              <StatusBadge
+                v-if="row.ops_tier_confirmed"
+                status="success"
+                label="双方已对齐"
+                :data-testid="`tier-confirmed-${row.spu_code}`"
+              />
+              <StatusBadge v-else status="muted" label="待运营确认" />
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="215" fixed="right">
+            <template #default="{ row }">
+              <div class="btn-group">
+                <el-button
+                  v-if="!row.ops_tier_confirmed && canConfirmOpsTier"
+                  link
+                  type="success"
+                  size="small"
+                  :icon="Check"
+                  :loading="confirmingScheduleId === row.schedule_id"
+                  :data-testid="`confirm-ops-tier-btn-${row.spu_code}`"
+                  @click="handleConfirmOpsTier(row)"
+                >
+                  确认销量数据一致
+                </el-button>
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :data-testid="`open-forecast-btn-${row.spu_code}`"
+                  @click="loadTierIntoForecast(row)"
+                >
+                  追单区间预估
+                </el-button>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
 
       <div v-if="tierTotal > tierFilters.page_size" class="pager-bar">
         <el-pagination
@@ -567,11 +561,11 @@ onMounted(() => {
     </section>
 
     <!-- ==================== REQ-046: 追单销量区间预估与 4 项推导依据卡 ==================== -->
-    <section class="panel-block" data-testid="forecast-range-card">
-      <div class="block-head">
+    <section class="aj-panel panel-block" data-testid="forecast-range-card">
+      <div class="aj-section-head">
         <div>
-          <strong>REQ-046 · 追单销量区间预估（保守 / 基准 / 乐观）与 4 项推导依据</strong>
-          <span class="sub-line"> — 拒绝拍脑袋追单，锁定依据后一键带入三要素下单测算</span>
+          <h3 class="aj-section-title">REQ-046 · 追单销量区间预估（保守 / 基准 / 乐观）与 4 项推导依据</h3>
+          <span class="aj-section-sub">拒绝拍脑袋追单，锁定依据后一键带入三要素下单测算</span>
         </div>
         <div class="btn-group">
           <el-button
@@ -586,7 +580,6 @@ onMounted(() => {
           <el-button
             v-if="forecastRange"
             size="small"
-            type="success"
             plain
             data-testid="apply-forecast-to-calc-btn"
             @click="handleApplyForecastToCalc"
@@ -614,15 +607,15 @@ onMounted(() => {
         <div class="range-strip" data-testid="forecast-range-strip">
           <div class="range-tile">
             <span class="sub-line">保守预估 (Low)</span>
-            <strong class="range-val mono" data-testid="forecast-low-qty">{{ forecastRange.conservative_qty }} 件</strong>
+            <strong class="range-val aj-num" data-testid="forecast-low-qty">{{ forecastRange.conservative_qty }} 件</strong>
           </div>
           <div class="range-tile is-base">
             <span class="sub-line">基准推荐 (Base)</span>
-            <strong class="range-val mono" data-testid="forecast-base-qty">{{ forecastRange.baseline_qty }} 件</strong>
+            <strong class="range-val aj-num" data-testid="forecast-base-qty">{{ forecastRange.baseline_qty }} 件</strong>
           </div>
           <div class="range-tile">
             <span class="sub-line">乐观预估 (High)</span>
-            <strong class="range-val mono" data-testid="forecast-high-qty">{{ forecastRange.optimistic_qty }} 件</strong>
+            <strong class="range-val aj-num" data-testid="forecast-high-qty">{{ forecastRange.optimistic_qty }} 件</strong>
           </div>
         </div>
 
@@ -643,7 +636,7 @@ onMounted(() => {
             :data-testid="`basis-item-${item.factor_key}`"
           >
             <span class="sub-line">{{ item.label }}</span>
-            <strong class="mono">{{ item.value_display }}</strong>
+            <strong class="aj-num">{{ item.value_display }}</strong>
             <span class="sub-line">{{ item.detail }}</span>
           </div>
         </div>
@@ -651,16 +644,13 @@ onMounted(() => {
         <!-- AI 追单依据解释（含降级标识） -->
         <div class="rationale-box">
           <div class="rationale-head">
-            <strong>AI 追单区间推导说明</strong>
-            <el-tag
+            <strong>AI 预检 · 追单区间推导说明</strong>
+            <StatusBadge
               v-if="forecastDegraded"
-              type="warning"
-              effect="dark"
-              size="small"
+              status="warning"
+              label="AI 超时已降级为规则推导"
               data-testid="forecast-degraded-badge"
-            >
-              AI 超时已降级为规则推导
-            </el-tag>
+            />
           </div>
           <p class="rationale-text">{{ forecastRationale || '已按三要素与退货回流因子完成结构化区间推导。' }}</p>
         </div>
@@ -682,6 +672,8 @@ onMounted(() => {
         'impressions_cnt',
         'clicks_cnt',
       ]"
+      :download-template-handler="downloadLiveTierTemplate"
+      template-filename="live_post_show_tier_template.xlsx"
       :upload-handler="uploadLiveTierExcelHandler"
     />
   </div>
@@ -691,25 +683,13 @@ onMounted(() => {
 .live-tier-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--aj-gap);
 }
 
 .panel-block {
-  padding: 14px 16px;
-  border-radius: 10px;
-  background: #f8fafc;
-  border: 1px solid #cbd5e1;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-
-.block-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 12px;
 }
 
 .btn-group,
@@ -732,16 +712,12 @@ onMounted(() => {
 .cell-stack {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .sub-line {
   font-size: 12px;
-  color: #64748b;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--aj-ink-3);
 }
 
 .pager-bar {
@@ -752,77 +728,83 @@ onMounted(() => {
 .forecast-output {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .range-strip {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .range-tile {
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  padding: 12px 16px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
 .range-tile.is-base {
-  border-color: #3b82f6;
-  background: #eff6ff;
+  background-color: var(--aj-cobalt-tint);
+  border-color: rgba(45, 91, 255, 0.3);
 }
 
 .range-val {
-  font-size: 20px;
-  color: #0f172a;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--aj-ink);
 }
 
 .basis-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
 }
 
 .basis-card {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .rationale-box {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .rationale-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 4px;
+  flex-wrap: wrap;
+  gap: 8px;
   font-size: 13px;
+  color: var(--aj-ink);
 }
 
 .rationale-text {
   margin: 0;
-  font-size: 13px;
-  color: #334155;
-  line-height: 1.55;
+  font-size: 12.5px;
+  color: var(--aj-ink-2);
+  line-height: 1.6;
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 1120px) {
   .inline-form-strip,
   .forecast-inputs-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .basis-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

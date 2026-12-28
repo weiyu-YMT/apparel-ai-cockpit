@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 const props = withDefaults(
   defineProps<{
@@ -12,8 +12,8 @@ const props = withDefaults(
   {
     rawUrl: '',
     candidateUrl: '',
-    rawLabel: '实拍原图 (WORM 只读底片)',
-    candidateLabel: '白底图候选成品',
+    rawLabel: '实拍原图',
+    candidateLabel: '锁纹理白底图',
     rawSha256: null,
   },
 )
@@ -23,6 +23,8 @@ const overlayOpacity = ref<number>(50)
 const splitPercent = ref<number>(50)
 const rawImgError = ref<boolean>(false)
 const candidateImgError = ref<boolean>(false)
+const stageRef = ref<HTMLElement | null>(null)
+const dragging = ref<boolean>(false)
 
 watch(
   () => props.rawUrl,
@@ -52,9 +54,7 @@ const isRenderableUrl = (url?: string | null): boolean => {
   )
 }
 
-const canRenderRawImg = computed<boolean>(
-  () => isRenderableUrl(props.rawUrl) && !rawImgError.value,
-)
+const canRenderRawImg = computed<boolean>(() => isRenderableUrl(props.rawUrl) && !rawImgError.value)
 const canRenderCandidateImg = computed<boolean>(
   () => isRenderableUrl(props.candidateUrl) && !candidateImgError.value,
 )
@@ -82,66 +82,59 @@ const splitLayerStyle = computed<Record<string, string>>(() => {
 const dividerStyle = computed<Record<string, string>>(() => ({
   left: `${Math.max(0, Math.min(100, splitPercent.value))}%`,
 }))
+
+function updateSplitFromClientX(clientX: number): void {
+  const stage = stageRef.value
+  if (!stage) {
+    return
+  }
+  const rect = stage.getBoundingClientRect()
+  if (rect.width <= 0) {
+    return
+  }
+  const ratio = ((clientX - rect.left) / rect.width) * 100
+  splitPercent.value = Math.round(Math.max(0, Math.min(100, ratio)))
+}
+
+function handlePointerMove(ev: PointerEvent): void {
+  if (!dragging.value) {
+    return
+  }
+  updateSplitFromClientX(ev.clientX)
+}
+
+function handlePointerUp(): void {
+  dragging.value = false
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('pointermove', handlePointerMove)
+    window.removeEventListener('pointerup', handlePointerUp)
+  }
+}
+
+function startSplitDrag(ev: PointerEvent): void {
+  if (compareMode.value !== 'split') {
+    return
+  }
+  dragging.value = true
+  updateSplitFromClientX(ev.clientX)
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointermove', handlePointerMove)
+    window.addEventListener('pointerup', handlePointerUp)
+  }
+}
+
+onBeforeUnmount(() => {
+  handlePointerUp()
+})
 </script>
 
 <template>
   <div class="compare-shell" data-testid="image-overlay-compare">
-    <div class="compare-toolbar">
-      <div class="mode-buttons" role="group" aria-label="视觉对比模式">
-        <button
-          type="button"
-          class="mode-btn"
-          :class="{ 'is-active': compareMode === 'overlay' }"
-          data-testid="compare-mode-overlay"
-          @click="compareMode = 'overlay'"
-        >
-          叠影透明度比对
-        </button>
-        <button
-          type="button"
-          class="mode-btn"
-          :class="{ 'is-active': compareMode === 'split' }"
-          data-testid="compare-mode-split"
-          @click="compareMode = 'split'"
-        >
-          左右卷帘分屏
-        </button>
-      </div>
-
-      <div v-if="compareMode === 'overlay'" class="slider-control">
-        <label for="overlay-opacity-range" class="slider-label">
-          成品叠影透明度：<strong class="mono">{{ overlayOpacity }}%</strong>
-        </label>
-        <input
-          id="overlay-opacity-range"
-          v-model.number="overlayOpacity"
-          type="range"
-          min="0"
-          max="100"
-          step="1"
-          class="range-input"
-          data-testid="overlay-opacity-slider"
-        />
-      </div>
-
-      <div v-else class="slider-control">
-        <label for="split-curtain-range" class="slider-label">
-          卷帘分割线：<strong class="mono">{{ splitPercent }}%</strong>
-        </label>
-        <input
-          id="split-curtain-range"
-          v-model.number="splitPercent"
-          type="range"
-          min="0"
-          max="100"
-          step="1"
-          class="range-input"
-          data-testid="split-curtain-slider"
-        />
-      </div>
-    </div>
-
-    <div class="compare-stage">
+    <div
+      ref="stageRef"
+      class="compare-stage"
+      :class="{ 'is-split-mode': compareMode === 'split', 'is-dragging': dragging }"
+    >
       <!-- 底层：实拍原图 (WORM 只读保险库) -->
       <div class="stage-layer stage-layer--raw" data-testid="compare-raw-layer">
         <img
@@ -149,12 +142,13 @@ const dividerStyle = computed<Record<string, string>>(() => ({
           :src="rawUrl || ''"
           :alt="rawLabel"
           class="stage-img"
+          draggable="false"
           @error="rawImgError = true"
         />
         <div v-else class="stage-placeholder stage-placeholder--raw">
           <div class="placeholder-title">{{ rawLabel }}</div>
-          <div class="placeholder-uri mono">{{ rawUrl || '未归档实拍原图' }}</div>
-          <div v-if="shortHash" class="placeholder-hash mono">SHA-256: {{ shortHash }}</div>
+          <div class="placeholder-uri aj-mono">{{ rawUrl || '未归档实拍原图' }}</div>
+          <div v-if="shortHash" class="placeholder-hash aj-mono">SHA-256: {{ shortHash }}</div>
         </div>
         <span class="corner-badge corner-badge--left">{{ rawLabel }}</span>
       </div>
@@ -171,11 +165,12 @@ const dividerStyle = computed<Record<string, string>>(() => ({
           :src="candidateUrl || ''"
           :alt="candidateLabel"
           class="stage-img"
+          draggable="false"
           @error="candidateImgError = true"
         />
         <div v-else class="stage-placeholder stage-placeholder--candidate">
           <div class="placeholder-title">{{ candidateLabel }}</div>
-          <div class="placeholder-uri mono">{{ candidateUrl || '未提供白底图候选成品' }}</div>
+          <div class="placeholder-uri aj-mono">{{ candidateUrl || '未提供白底图候选成品' }}</div>
         </div>
         <span class="corner-badge corner-badge--right">{{ candidateLabel }}</span>
       </div>
@@ -191,16 +186,91 @@ const dividerStyle = computed<Record<string, string>>(() => ({
             :src="candidateUrl || ''"
             :alt="candidateLabel"
             class="stage-img"
+            draggable="false"
             @error="candidateImgError = true"
           />
           <div v-else class="stage-placeholder stage-placeholder--candidate">
             <div class="placeholder-title">{{ candidateLabel }}</div>
-            <div class="placeholder-uri mono">{{ candidateUrl || '未提供白底图候选成品' }}</div>
+            <div class="placeholder-uri aj-mono">{{ candidateUrl || '未提供白底图候选成品' }}</div>
           </div>
           <span class="corner-badge corner-badge--right">{{ candidateLabel }}</span>
         </div>
-        <div class="split-divider" :style="dividerStyle" data-testid="split-divider-bar" />
+
+        <!-- 白色垂直分割线 + 38px 圆形拖拽柄 -->
+        <div
+          class="split-divider"
+          :style="dividerStyle"
+          data-testid="split-divider-bar"
+          @pointerdown.prevent="startSplitDrag"
+        >
+          <button
+            type="button"
+            class="split-handle"
+            aria-label="左右拖动对比分割线"
+            @pointerdown.stop.prevent="startSplitDrag"
+          >
+            <span class="split-handle__arrows" aria-hidden="true">◀ ▶</span>
+          </button>
+        </div>
       </template>
+
+      <!-- DESIGN.md 唯一允许使用毛玻璃的浮层：白底图对比画布底部浮动胶囊工具条 -->
+      <div class="frosted-floating-bar" role="toolbar" aria-label="视觉对比浮动工具条">
+        <div class="mode-pills" role="group" aria-label="视觉对比模式">
+          <button
+            type="button"
+            class="mode-pill"
+            :class="{ 'is-active': compareMode === 'split' }"
+            data-testid="compare-mode-split"
+            @click="compareMode = 'split'"
+          >
+            滑动比对
+          </button>
+          <button
+            type="button"
+            class="mode-pill"
+            :class="{ 'is-active': compareMode === 'overlay' }"
+            data-testid="compare-mode-overlay"
+            @click="compareMode = 'overlay'"
+          >
+            叠影
+          </button>
+        </div>
+
+        <span class="toolbar-sep" aria-hidden="true" />
+
+        <div v-if="compareMode === 'overlay'" class="slider-control">
+          <label for="overlay-opacity-range" class="slider-label">
+            透明度 <strong class="aj-num">{{ overlayOpacity }}%</strong>
+          </label>
+          <input
+            id="overlay-opacity-range"
+            v-model.number="overlayOpacity"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            class="range-input"
+            data-testid="overlay-opacity-slider"
+          />
+        </div>
+
+        <div v-else class="slider-control">
+          <label for="split-curtain-range" class="slider-label">
+            分割线 <strong class="aj-num">{{ splitPercent }}%</strong>
+          </label>
+          <input
+            id="split-curtain-range"
+            v-model.number="splitPercent"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            class="range-input"
+            data-testid="split-curtain-slider"
+          />
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -209,71 +279,20 @@ const dividerStyle = computed<Record<string, string>>(() => ({
 .compare-shell {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 10px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-}
-
-.compare-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.mode-buttons {
-  display: inline-flex;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  overflow: hidden;
-  background: #ffffff;
-}
-
-.mode-btn {
-  border: none;
-  background: transparent;
-  padding: 5px 11px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #475569;
-  cursor: pointer;
-}
-
-.mode-btn.is-active {
-  background: #1d4ed8;
-  color: #ffffff;
-}
-
-.slider-control {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 210px;
-  justify-content: flex-end;
-}
-
-.slider-label {
-  font-size: 12px;
-  color: #334155;
-  white-space: nowrap;
-}
-
-.range-input {
-  width: 150px;
-  accent-color: #1d4ed8;
 }
 
 .compare-stage {
   position: relative;
-  height: 220px;
-  border-radius: 8px;
+  height: 320px;
+  border-radius: 14px;
   overflow: hidden;
-  border: 1px solid #cbd5e1;
-  background: repeating-conic-gradient(#f1f5f9 0% 25%, #ffffff 0% 50%) 50% / 16px 16px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background: linear-gradient(90deg, #cbc2b5 0%, #dcd5ca 50%, #ffffff 50%, #ffffff 100%);
+  user-select: none;
+}
+
+.compare-stage.is-dragging {
+  cursor: ew-resize;
 }
 
 .stage-layer {
@@ -293,7 +312,7 @@ const dividerStyle = computed<Record<string, string>>(() => ({
 .stage-placeholder {
   width: 100%;
   height: 100%;
-  padding: 18px;
+  padding: 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -303,68 +322,177 @@ const dividerStyle = computed<Record<string, string>>(() => ({
 }
 
 .stage-placeholder--raw {
-  background: linear-gradient(135deg, #eff6ff 0%, #e0f2fe 100%);
-  color: #1e3a8a;
+  background: linear-gradient(135deg, #e7e1d7 0%, #ded7cb 100%);
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .stage-placeholder--candidate {
-  background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
-  color: #0f172a;
+  background-color: #ffffff;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .placeholder-title {
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .placeholder-uri {
   font-size: 11px;
-  color: #475569;
+  color: var(--aj-ink-2, #5f5a53);
   word-break: break-all;
-  max-width: 90%;
+  max-width: 85%;
 }
 
 .placeholder-hash {
   font-size: 11px;
-  color: #0f766e;
-  background: #ccfbf1;
-  padding: 2px 8px;
-  border-radius: 999px;
+  color: var(--aj-emerald-ink, #00785b);
+  background-color: var(--aj-emerald-tint, #e0f5ef);
+  padding: 2px 10px;
+  border-radius: var(--aj-r-full, 9999px);
 }
 
 .corner-badge {
   position: absolute;
-  top: 8px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
+  top: 12px;
+  padding: 4px 12px;
+  border-radius: var(--aj-r-sm, 6px);
+  font-size: 12px;
+  font-weight: 500;
   pointer-events: none;
+  box-shadow: var(--aj-e1);
 }
 
 .corner-badge--left {
-  left: 8px;
-  background: rgba(15, 23, 42, 0.78);
-  color: #ffffff;
+  left: 12px;
+  background-color: rgba(255, 255, 255, 0.92);
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .corner-badge--right {
-  right: 8px;
-  background: rgba(29, 78, 216, 0.85);
-  color: #ffffff;
+  right: 12px;
+  background-color: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--aj-line, #e6e3de);
+  color: var(--aj-ink, #1f1f1f);
 }
 
+/* 白色垂直分割线 + 38px 圆形拖拽柄 */
 .split-divider {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 2px;
-  background: #1d4ed8;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9);
-  pointer-events: none;
+  margin-left: -1px;
+  background-color: #ffffff;
+  box-shadow: 0 0 12px rgba(28, 29, 31, 0.32);
+  cursor: ew-resize;
+  z-index: 3;
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+.split-handle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background-color: #ffffff;
+  color: var(--aj-ink, #1f1f1f);
+  box-shadow: var(--aj-e3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  padding: 0;
+  transition: transform var(--aj-dur-press, 100ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.split-handle:active {
+  transform: translate(-50%, -50%) scale(0.95);
+}
+
+.split-handle__arrows {
+  font-size: 10px;
+  letter-spacing: 2px;
+  line-height: 1;
+}
+
+/* 唯一允许毛玻璃的浮动底部胶囊工具条 */
+.frosted-floating-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px 5px 6px;
+  border-radius: var(--aj-r-full, 9999px);
+  background: rgba(28, 29, 31, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--aj-e3);
+  color: #ffffff;
+  max-width: calc(100% - 24px);
+}
+
+.mode-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mode-pill {
+  height: 28px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--aj-r-full, 9999px);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--aj-dur-state, 240ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1)),
+    color var(--aj-dur-state, 240ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.mode-pill:hover {
+  color: #ffffff;
+}
+
+.mode-pill.is-active {
+  background-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.toolbar-sep {
+  width: 1px;
+  height: 16px;
+  background-color: rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+}
+
+.slider-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.slider-label {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.86);
+  white-space: nowrap;
+}
+
+.range-input {
+  width: 112px;
+  accent-color: #ffffff;
+  cursor: pointer;
 }
 </style>

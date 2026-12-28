@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Check, Close, Delete, FolderOpened, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -22,7 +22,11 @@ import {
   type VisualPackageSummary,
   type WhiteBgBatchRunResponse,
 } from '@/api/visualPackages'
+import AjGarmentCell from '@/components/AjGarmentCell.vue'
+import AjPageHeader from '@/components/AjPageHeader.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
 import VisualColorFidelityPane from '@/components/VisualColorFidelityPane.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
@@ -67,6 +71,9 @@ const canRunWhiteBg = computed<boolean>(() =>
   authStore.hasPerm(['visual:white_bg:run', 'visual:package:write']),
 )
 const canReadListings = computed<boolean>(() => authStore.hasPerm('ops:listing:read'))
+
+// 顶部模式切换
+const activeWorkspaceTab = ref<'audit' | 'manual_queue'>('audit')
 
 // 列表状态
 const loadingList = ref<boolean>(false)
@@ -137,14 +144,14 @@ const unsavedGuard = useUnsavedGuard({
 
 // 严格白名单列（0 采购成本 / 0 结算条款）
 const tableColumns: SmartBizTableColumn[] = [
-  { prop: 'spu_code', label: '货号与素材版本', width: 190, fixed: 'left', slotName: 'spuCol' },
-  { prop: 'main_1x1_ok', label: '① 1:1 主图', width: 118, align: 'center', slotName: 'slot1x1' },
-  { prop: 'main_3x4_ok', label: '② 3:4 竖版主图', width: 138, align: 'center', slotName: 'slot3x4' },
-  { prop: 'white_bg_ok', label: '③ 纯白底图', width: 112, align: 'center', slotName: 'slotWhiteBg' },
-  { prop: 'skc_colors_ok', label: '④ 全 SKC 颜色图', minWidth: 190, slotName: 'slotSkc' },
-  { prop: 'detail_slices_ok', label: '⑤ 详情页切片', width: 128, align: 'center', slotName: 'slotDetail' },
-  { prop: 'package_complete_status', label: '齐套准入结论', minWidth: 180, slotName: 'completeStatus' },
-  { prop: 'actions', label: '操作', width: 185, fixed: 'right', slotName: 'rowActions' },
+  { prop: 'spu_code', label: '商品与版本', width: 215, fixed: 'left', slotName: 'spuCol' },
+  { prop: 'main_1x1_ok', label: '① 1:1 主图', width: 112, align: 'center', slotName: 'slot1x1' },
+  { prop: 'main_3x4_ok', label: '② 3:4 竖版', width: 132, align: 'center', slotName: 'slot3x4' },
+  { prop: 'white_bg_ok', label: '③ 纯白底图', width: 116, align: 'center', slotName: 'slotWhiteBg' },
+  { prop: 'skc_colors_ok', label: '④ 全 SKC 颜色图', minWidth: 185, slotName: 'slotSkc' },
+  { prop: 'detail_slices_ok', label: '⑤ 详情切片', width: 116, align: 'center', slotName: 'slotDetail' },
+  { prop: 'package_complete_status', label: '齐套准入', minWidth: 185, slotName: 'completeStatus' },
+  { prop: 'actions', label: '操作', width: 175, fixed: 'right', slotName: 'rowActions' },
 ]
 
 const packageTableRows = computed<Record<string, unknown>[]>(
@@ -161,10 +168,39 @@ const completeCount = computed<number>(
 const incompleteCount = computed<number>(() => packages.value.length - completeCount.value)
 const blockedSlotCount = computed<number>(
   () =>
+    packages.value.filter((item) => !item.main_3x4_ok || item.missing_skc_colors.length > 0).length,
+)
+const manualRoutedCount = computed<number>(
+  () =>
     packages.value.filter(
-      (item) => !item.main_3x4_ok || item.missing_skc_colors.length > 0,
+      (item) =>
+        item.white_bg_route_mode === 'MANUAL_DESIGNER' ||
+        isNonRegularCraftTag(item.craft_complexity_tag),
     ).length,
 )
+
+const workspaceTabOptions = computed<AjSegmentedOption[]>(() => [
+  { value: 'audit', label: '五槽位与色差审核', testId: 'visual-tab-audit' },
+  {
+    value: 'manual_queue',
+    label: '设计师人工精修队列',
+    count: manualQueueData.value?.manual_designer_count ?? (manualRoutedCount.value || undefined),
+    testId: 'open-manual-queue-btn',
+  },
+])
+
+const headerSubtitle = computed<string>(
+  () =>
+    `${completeCount.value} 款五槽位已齐套，${incompleteCount.value} 款未齐套禁上架，${manualRoutedCount.value} 款镂空/非常规工艺自动分流人工精修队列`,
+)
+
+function handleWorkspaceTabChange(val: string | number): void {
+  const next = String(val) as 'audit' | 'manual_queue'
+  activeWorkspaceTab.value = next
+  if (next === 'manual_queue') {
+    openManualQueueDrawer()
+  }
+}
 
 function markDirty(): void {
   collectDirty.value = true
@@ -183,6 +219,20 @@ function formatSlotName(code: string): string {
     DETAIL_SLICES: '缺详情页切片',
   }
   return map[code] ?? code
+}
+
+function craftQueuePillText(item: VisualPackageSummary): string {
+  if (item.ssim_circuit_broken) {
+    return 'SSIM 熔断 → 人工队列'
+  }
+  const tag = (item.craft_complexity_tag || 'REGULAR').toUpperCase()
+  if (isNonRegularCraftTag(tag)) {
+    return `${tag} → 人工队列`
+  }
+  if (item.white_bg_route_mode === 'MANUAL_DESIGNER') {
+    return '人工精修队列'
+  }
+  return '常规款 AI 通道'
 }
 
 async function fetchPackages(): Promise<void> {
@@ -278,7 +328,6 @@ async function openCollectDrawer(prefillSpu?: VisualPackageSummary): Promise<voi
       collectForm.version = fullDetail.version
       collectForm.has_size_chart_slice = fullDetail.has_size_chart_slice
 
-      // 1. 回填 1:1 主图（保留首张元数据与其余附加图）
       const parsed1x1 = (fullDetail.main_1x1_urls_json || [])
         .map(parseAssetMeta)
         .filter((item): item is VisualAssetMeta => item !== null)
@@ -289,7 +338,6 @@ async function openCollectDrawer(prefillSpu?: VisualPackageSummary): Promise<voi
         collectForm.extra_main_1x1_assets = parsed1x1.slice(1)
       }
 
-      // 2. 回填 3:4 竖版主图
       const parsed3x4 = (fullDetail.main_3x4_urls_json || [])
         .map(parseAssetMeta)
         .filter((item): item is VisualAssetMeta => item !== null)
@@ -300,7 +348,6 @@ async function openCollectDrawer(prefillSpu?: VisualPackageSummary): Promise<voi
         collectForm.extra_main_3x4_assets = parsed3x4.slice(1)
       }
 
-      // 3. 回填纯白底图（保留额外白底图键）
       const wbEntries = Object.entries(fullDetail.white_bg_urls_json || {})
       if (wbEntries.length > 0) {
         const primaryEntry = wbEntries.find(([k]) => k === 'main') ?? wbEntries[0]
@@ -322,7 +369,6 @@ async function openCollectDrawer(prefillSpu?: VisualPackageSummary): Promise<voi
         }
       }
 
-      // 4. 回填已有 SKC 颜色图，并追加缺失颜色空行供补齐
       const existingSkcRows: SkcColorInputRow[] = []
       const existingColorKeys = new Set<string>()
       for (const [colorKey, val] of Object.entries(fullDetail.skc_color_imgs_json || {})) {
@@ -346,7 +392,6 @@ async function openCollectDrawer(prefillSpu?: VisualPackageSummary): Promise<voi
       collectForm.skc_rows =
         existingSkcRows.length > 0 ? existingSkcRows : [{ color_name: '', url: '' }]
 
-      // 5. 回填已有详情页切片 URL
       const parsedDetails = (fullDetail.detail_slices_json || [])
         .map(parseAssetMeta)
         .filter((item): item is VisualAssetMeta => item !== null)
@@ -520,6 +565,12 @@ const manualQueueFilters = reactive({
   page_size: 20,
 })
 
+watch(manualQueueVisible, (open) => {
+  if (!open) {
+    activeWorkspaceTab.value = 'audit'
+  }
+})
+
 const manualQueueColumns: SmartBizTableColumn[] = [
   { prop: 'spu_code', label: '货号与款名', width: 175, slotName: 'mqSpuCol' },
   { prop: 'craft_complexity_tag', label: '工艺分类', width: 165, slotName: 'mqCraftCol' },
@@ -640,93 +691,131 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="visual-package-page" data-testid="visual-package-page">
-    <!-- 顶部标题与核心操作 -->
-    <section class="page-hero">
-      <div>
-        <div class="hero-tags">
-          <span class="page-id-badge">PAGE-008</span>
-          <span class="rule-badge">RULE-018 五槽位硬性齐套 · 缺 3:4 或任一 SKC 图禁上架</span>
-        </div>
-        <h2 class="page-title">五槽位视觉素材齐套库</h2>
-        <p class="page-subtitle">
-          自动校验单款 1:1 主图（≥800×800）、3:4 竖版主图（≥750×1000）、纯白底图、全部在售 SKC 颜色图与详情页切片；未齐套素材包硬性拦截流入多渠道上架草稿。
-        </p>
-      </div>
-      <div class="hero-actions">
-        <el-button
-          v-perm="'visual:package:write'"
-          type="primary"
-          :icon="FolderOpened"
-          data-testid="open-collect-drawer-btn"
-          @click="openCollectDrawer()"
-        >
-          按货号归集五槽位素材
-        </el-button>
+  <div class="aj-page visual-package-page" data-testid="visual-package-page">
+    <AjPageHeader
+      title="视觉素材齐套与白底图保真台"
+      page-id="PAGE-008"
+      :subtitle="headerSubtitle"
+    >
+      <template #actions>
+        <AjSegmented
+          :model-value="activeWorkspaceTab"
+          :options="workspaceTabOptions"
+          tone="dark"
+          aria-label="视觉工作台模式切换"
+          @update:model-value="handleWorkspaceTabChange"
+        />
         <el-button
           v-if="canRunWhiteBg"
-          type="success"
+          size="small"
           plain
           data-testid="open-batch-white-bg-btn"
           @click="openBatchWhiteBgDrawer"
         >
-          批量锁纹理白底图 (API-018)
+          批量白底图
         </el-button>
         <el-button
-          type="warning"
-          plain
-          data-testid="open-manual-queue-btn"
-          @click="openManualQueueDrawer"
+          v-perm="'visual:package:write'"
+          type="primary"
+          size="small"
+          :icon="FolderOpened"
+          data-testid="open-collect-drawer-btn"
+          @click="openCollectDrawer()"
         >
-          人工精修队列 (20%非常规/熔断)
+          按货号归集素材
         </el-button>
         <el-button
           v-if="canReadListings"
+          size="small"
           plain
           data-testid="goto-listings-pipeline-btn"
           @click="goToListingsPipeline()"
         >
-          前往四渠道上架流水线
+          四渠道上架流水线
         </el-button>
-      </div>
-    </section>
+      </template>
+    </AjPageHeader>
 
-    <!-- 关键齐套统计卡 -->
-    <section class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">当前页素材包总数</div>
-        <div class="kpi-value">{{ packages.length }}</div>
-        <div class="kpi-desc">数据库累计 {{ total }} 款</div>
+    <!-- 紧凑单行齐套概览与筛选栏 -->
+    <div class="aj-panel summary-filter-bar">
+      <div class="summary-counters">
+        <div class="counter-item">
+          <span class="counter-label">当前页素材包</span>
+          <strong class="counter-val aj-num">{{ packages.length }}</strong>
+          <span class="counter-sub aj-num">/ 累计 {{ total }}</span>
+        </div>
+        <span class="counter-sep" aria-hidden="true" />
+        <div class="counter-item">
+          <span class="counter-dot is-emerald" aria-hidden="true" />
+          <span class="counter-label">五槽位已齐套</span>
+          <strong class="counter-val aj-num is-emerald" data-testid="kpi-complete-count">
+            {{ completeCount }}
+          </strong>
+        </div>
+        <span class="counter-sep" aria-hidden="true" />
+        <div class="counter-item">
+          <span class="counter-dot is-danger" aria-hidden="true" />
+          <span class="counter-label">未齐套禁上架</span>
+          <strong class="counter-val aj-num is-danger" data-testid="kpi-incomplete-count">
+            {{ incompleteCount }}
+          </strong>
+        </div>
+        <span class="counter-sep" aria-hidden="true" />
+        <div class="counter-item">
+          <span class="counter-dot is-sun" aria-hidden="true" />
+          <span class="counter-label">缺 3:4 或 SKC 图</span>
+          <strong class="counter-val aj-num" data-testid="kpi-critical-missing-count">
+            {{ blockedSlotCount }}
+          </strong>
+        </div>
       </div>
-      <div class="kpi-card kpi-card--success">
-        <div class="kpi-label">五槽位已齐套 (COMPLETE)</div>
-        <div class="kpi-value" data-testid="kpi-complete-count">{{ completeCount }}</div>
-        <div class="kpi-desc">允许流转至 PAGE-009 生成四渠道草稿</div>
+
+      <div class="filter-controls">
+        <el-input
+          v-model="filters.keyword"
+          placeholder="按标准货号 SPU 或款名检索"
+          clearable
+          size="small"
+          style="width: 220px"
+          data-testid="visual-search-input"
+          @keyup.enter="handleSearch"
+        >
+          <template #prefix>
+            <el-icon><Search /></el-icon>
+          </template>
+        </el-input>
+        <el-select
+          v-model="filters.package_complete_status"
+          placeholder="全部齐套状态"
+          clearable
+          size="small"
+          style="width: 165px"
+          data-testid="visual-status-filter"
+          @change="handleSearch"
+        >
+          <el-option label="已齐套 (COMPLETE)" value="COMPLETE" />
+          <el-option label="未齐套禁上架 (INCOMPLETE)" value="INCOMPLETE" />
+        </el-select>
+        <el-button type="primary" size="small" :icon="Search" @click="handleSearch">查询</el-button>
+        <el-button plain size="small" :icon="Refresh" @click="handleResetFilters">重置</el-button>
       </div>
-      <div class="kpi-card kpi-card--danger">
-        <div class="kpi-label">未齐套禁上架 (INCOMPLETE)</div>
-        <div class="kpi-value" data-testid="kpi-incomplete-count">{{ incompleteCount }}</div>
-        <div class="kpi-desc">缺项未补齐前系统强制阻止上架</div>
-      </div>
-      <div class="kpi-card kpi-card--warn">
-        <div class="kpi-label">缺 3:4 主图或 SKC 颜色图</div>
-        <div class="kpi-value" data-testid="kpi-critical-missing-count">{{ blockedSlotCount }}</div>
-        <div class="kpi-desc">TC-018 重点拦截槽位</div>
-      </div>
-    </section>
+    </div>
 
     <!-- 最近一次归集结果速报 -->
     <section
       v-if="lastCollectResult"
-      class="collect-result-banner"
+      class="aj-panel collect-result-banner"
       data-testid="last-collect-result-banner"
     >
       <div class="banner-header">
         <strong>最近归集批次：{{ lastCollectResult.batch_no || '实时归集' }}</strong>
-        <el-tag type="success" size="small">齐套 {{ lastCollectResult.complete_count }}</el-tag>
-        <el-tag v-if="lastCollectResult.incomplete_count > 0" type="danger" size="small">
-          未齐套禁上架 {{ lastCollectResult.incomplete_count }}
-        </el-tag>
+        <StatusBadge status="success" :label="`齐套 ${lastCollectResult.complete_count}`" />
+        <StatusBadge
+          v-if="lastCollectResult.incomplete_count > 0"
+          status="danger"
+          pulse
+          :label="`未齐套禁上架 ${lastCollectResult.incomplete_count}`"
+        />
       </div>
       <div class="banner-items">
         <div
@@ -735,11 +824,10 @@ onMounted(() => {
           class="banner-item-chip"
           :class="item.is_complete ? 'chip-ok' : 'chip-missing'"
         >
-          <span class="chip-spu">{{ item.spu_code }} (V{{ item.package_version }})</span>
+          <span class="chip-spu aj-num">{{ item.spu_code }} (V{{ item.package_version }})</span>
           <span v-if="item.is_complete">五槽位全部齐套</span>
           <span v-else>
-            未齐套：
-            {{ item.missing_slots.map(formatSlotName).join('、') }}
+            未齐套：{{ item.missing_slots.map(formatSlotName).join('、') }}
             <template v-if="item.missing_skc_colors.length > 0">
               （缺 {{ item.missing_skc_colors.join('、') }} SKC 图）
             </template>
@@ -748,46 +836,195 @@ onMounted(() => {
       </div>
     </section>
 
-    <!-- 筛选栏 -->
-    <section class="filter-bar">
-      <el-input
-        v-model="filters.keyword"
-        placeholder="按标准货号 SPU 或款名检索"
-        clearable
-        style="width: 260px"
-        data-testid="visual-search-input"
-        @keyup.enter="handleSearch"
+    <el-alert v-if="listError" :title="listError" type="error" show-icon closable />
+
+    <!-- 核心工作室分栏：左 SPU 队列（五槽位圆点 + 工艺路由胶囊） + 右保真审核工作室 -->
+    <section class="studio-split-grid">
+      <aside class="aj-panel spu-queue-panel" data-testid="visual-spu-queue">
+        <div class="spu-queue-head">
+          <h2 class="aj-section-title aj-num">款式列表 ({{ packages.length }})</h2>
+          <span class="aj-section-sub">点击切换审核</span>
+        </div>
+
+        <div v-if="packages.length === 0 && !loadingList" class="spu-queue-empty">
+          暂无素材包，点击右上角【按货号归集素材】建包。
+        </div>
+        <div v-else class="spu-queue-list">
+          <button
+            v-for="pkg in packages"
+            :key="pkg.package_id"
+            type="button"
+            class="spu-queue-item"
+            :class="{ 'is-selected': selectedSpuCode === pkg.spu_code }"
+            @click="selectSpu(pkg.spu_code)"
+          >
+            <div class="spu-queue-item__top">
+              <AjGarmentCell
+                :title="pkg.spu_name || '标准款号'"
+                :code="pkg.spu_code"
+                compact
+              />
+              <span
+                v-if="selectedSpuCode === pkg.spu_code"
+                class="active-selected-badge"
+              >
+                ACTIVE SELECTED
+              </span>
+            </div>
+
+            <div class="slot-dots-row">
+              <span class="slot-dot-pair">
+                <span class="slot-dot" :class="pkg.main_1x1_ok ? 'is-ok' : 'is-err'" />
+                <span>1:1</span>
+              </span>
+              <span class="slot-dot-pair">
+                <span class="slot-dot" :class="pkg.main_3x4_ok ? 'is-ok' : 'is-err'" />
+                <span>3:4</span>
+              </span>
+              <span class="slot-dot-pair">
+                <span class="slot-dot" :class="pkg.white_bg_ok ? 'is-ok' : 'is-err'" />
+                <span>白底</span>
+              </span>
+              <span class="slot-dot-pair">
+                <span
+                  class="slot-dot"
+                  :class="
+                    pkg.skc_colors_ok && pkg.missing_skc_colors.length === 0 ? 'is-ok' : 'is-err'
+                  "
+                />
+                <span>SKC</span>
+              </span>
+              <span class="slot-dot-pair">
+                <span class="slot-dot" :class="pkg.detail_slices_ok ? 'is-ok' : 'is-err'" />
+                <span>详情</span>
+              </span>
+            </div>
+
+            <div class="spu-queue-item__foot">
+              <StatusBadge
+                :status="
+                  pkg.ssim_circuit_broken
+                    ? 'danger'
+                    : isNonRegularCraftTag(pkg.craft_complexity_tag) ||
+                      pkg.white_bg_route_mode === 'MANUAL_DESIGNER'
+                      ? 'violet'
+                      : 'success'
+                "
+                :label="craftQueuePillText(pkg)"
+              />
+            </div>
+          </button>
+        </div>
+      </aside>
+
+      <!-- 右侧保真审核工作室 -->
+      <section
+        v-if="selectedSpuCode"
+        class="aj-panel detail-panel"
+        data-testid="visual-package-detail-panel"
       >
-        <template #prefix>
-          <el-icon><Search /></el-icon>
-        </template>
-      </el-input>
-      <el-select
-        v-model="filters.package_complete_status"
-        placeholder="全部齐套状态"
-        clearable
-        style="width: 170px"
-        data-testid="visual-status-filter"
-        @change="handleSearch"
-      >
-        <el-option label="已齐套 (COMPLETE)" value="COMPLETE" />
-        <el-option label="未齐套禁上架 (INCOMPLETE)" value="INCOMPLETE" />
-      </el-select>
-      <el-button type="primary" plain :icon="Search" @click="handleSearch">查询</el-button>
-      <el-button plain :icon="Refresh" @click="handleResetFilters">一键清空筛选</el-button>
+        <div class="detail-header">
+          <div>
+            <div class="detail-title-row">
+              <h3 class="aj-num">单款保真与五槽位审核：{{ selectedSpuCode }}</h3>
+              <StatusBadge
+                v-if="detail"
+                :status="isRowComplete(detail) ? 'success' : 'danger'"
+                :pulse="!isRowComplete(detail)"
+                :label="isRowComplete(detail) ? 'COMPLETE 已齐套' : 'INCOMPLETE 未齐套禁上架'"
+              />
+            </div>
+            <p v-if="detail" class="detail-meta aj-num">
+              {{ detail.spu_name }} · 版本 V{{ detail.package_version }} · 尺码表切片：{{
+                detail.has_size_chart_slice ? '已包含' : '未标记'
+              }}
+              · 色差状态：{{ detail.color_audit_status }}
+            </p>
+          </div>
+          <el-button
+            v-if="detail && canWritePackage"
+            plain
+            size="small"
+            @click="openCollectDrawer(detail)"
+          >
+            追加/补齐此款素材
+          </el-button>
+        </div>
+
+        <el-alert v-if="detailError" :title="detailError" type="error" show-icon />
+        <el-skeleton v-else-if="loadingDetail" :rows="4" animated />
+        <div v-else-if="detail" class="five-slots-grid">
+          <div class="slot-detail-card" :class="detail.main_1x1_ok ? 'card-ok' : 'card-missing'">
+            <div class="slot-card-title">① 1:1 方形主图</div>
+            <div class="slot-card-status">
+              {{ detail.main_1x1_ok ? '校验通过 (≥800×800)' : '缺失或不合规' }}
+            </div>
+            <div class="slot-card-count aj-num">已归集 {{ detail.main_1x1_cnt }} 张</div>
+          </div>
+          <div class="slot-detail-card" :class="detail.main_3x4_ok ? 'card-ok' : 'card-missing'">
+            <div class="slot-card-title">② 3:4 竖版主图</div>
+            <div class="slot-card-status">
+              {{ detail.main_3x4_ok ? '校验通过 (≥750×1000)' : '缺 3:4 竖版主图（禁上架）' }}
+            </div>
+            <div class="slot-card-count aj-num">已归集 {{ detail.main_3x4_cnt }} 张</div>
+          </div>
+          <div class="slot-detail-card" :class="detail.white_bg_ok ? 'card-ok' : 'card-missing'">
+            <div class="slot-card-title">③ 纯白底图</div>
+            <div class="slot-card-status">{{ detail.white_bg_ok ? '校验通过' : '缺失纯白底图' }}</div>
+            <div class="slot-card-count aj-num">
+              {{ detail.white_bg_route_mode }} · {{ detail.white_bg_cnt }} 张
+            </div>
+          </div>
+          <div
+            class="slot-detail-card"
+            :class="
+              detail.skc_colors_ok && detail.missing_skc_colors.length === 0
+                ? 'card-ok'
+                : 'card-missing'
+            "
+          >
+            <div class="slot-card-title">④ 全 SKC 颜色图</div>
+            <div class="slot-card-status">
+              {{
+                detail.missing_skc_colors.length === 0 && detail.skc_colors_ok
+                  ? '全部在售颜色齐套'
+                  : `缺 ${detail.missing_skc_colors.join('、')} SKC 图（禁上架）`
+              }}
+            </div>
+            <div class="slot-card-count">
+              应配：{{
+                Object.values(detail.required_skc_map || {}).join('、') ||
+                  `${detail.required_skc_cnt} 色`
+              }}
+            </div>
+          </div>
+          <div
+            class="slot-detail-card"
+            :class="detail.detail_slices_ok ? 'card-ok' : 'card-missing'"
+          >
+            <div class="slot-card-title">⑤ 详情页切片</div>
+            <div class="slot-card-status">
+              {{ detail.detail_slices_ok ? '校验通过' : '缺失详情切片' }}
+            </div>
+            <div class="slot-card-count aj-num">已归集 {{ detail.detail_slices_cnt }} 张</div>
+          </div>
+        </div>
+
+        <div v-if="detail" class="fidelity-workspace-wrap">
+          <VisualColorFidelityPane :detail="detail" @updated="handleColorFidelityUpdated" />
+        </div>
+      </section>
     </section>
 
-    <el-alert
-      v-if="listError"
-      :title="listError"
-      type="error"
-      show-icon
-      closable
-      style="margin-bottom: 12px"
-    />
+    <!-- 全量五槽位齐套审核矩阵表 (SmartBizTable 0 成本字段) -->
+    <section class="aj-panel matrix-card">
+      <div class="aj-section-head">
+        <div>
+          <h2 class="aj-section-title">五槽位硬性齐套校验矩阵 (RULE-018)</h2>
+          <span class="aj-section-sub">缺 3:4 竖版主图或任一在售 SKC 颜色图将硬性拦截上架</span>
+        </div>
+      </div>
 
-    <!-- 五槽位齐套矩阵表 (SmartBizTable 0 成本字段) -->
-    <section class="matrix-card">
       <SmartBizTable
         :data="packageTableRows"
         :columns="tableColumns"
@@ -797,17 +1034,17 @@ onMounted(() => {
       >
         <template #spuCol="{ row }">
           <div class="spu-cell">
-            <div class="spu-code-line">
-              <strong class="spu-code">{{ asVisualRow(row).spu_code }}</strong>
-              <el-tag size="small" effect="plain">V{{ asVisualRow(row).package_version }}</el-tag>
-            </div>
-            <div class="spu-name">{{ asVisualRow(row).spu_name || '标准款号' }}</div>
+            <AjGarmentCell
+              :title="asVisualRow(row).spu_name || '标准款号'"
+              :code="`${asVisualRow(row).spu_code} · V${asVisualRow(row).package_version}`"
+              compact
+            />
           </div>
         </template>
 
         <template #slot1x1="{ row }">
           <span
-            class="slot-pill"
+            class="slot-pill aj-num"
             :class="asVisualRow(row).main_1x1_ok ? 'slot-pill--ok' : 'slot-pill--missing'"
             :data-testid="`slot-1x1-${asVisualRow(row).spu_code}`"
           >
@@ -818,52 +1055,62 @@ onMounted(() => {
 
         <template #slot3x4="{ row }">
           <span
-            class="slot-pill"
+            class="slot-pill aj-num"
             :class="asVisualRow(row).main_3x4_ok ? 'slot-pill--ok' : 'slot-pill--missing'"
             :data-testid="`slot-3x4-${asVisualRow(row).spu_code}`"
           >
             <el-icon><Check v-if="asVisualRow(row).main_3x4_ok" /><Close v-else /></el-icon>
-            {{ asVisualRow(row).main_3x4_ok ? `OK (${asVisualRow(row).main_3x4_cnt})` : '缺 3:4 竖版主图' }}
+            {{
+              asVisualRow(row).main_3x4_ok
+                ? `OK (${asVisualRow(row).main_3x4_cnt})`
+                : '缺 3:4 竖版主图'
+            }}
           </span>
         </template>
 
         <template #slotWhiteBg="{ row }">
           <div class="whitebg-slot-cell">
             <span
-              class="slot-pill"
+              class="slot-pill aj-num"
               :class="asVisualRow(row).white_bg_ok ? 'slot-pill--ok' : 'slot-pill--missing'"
               :data-testid="`slot-whitebg-${asVisualRow(row).spu_code}`"
             >
               <el-icon><Check v-if="asVisualRow(row).white_bg_ok" /><Close v-else /></el-icon>
-              {{ asVisualRow(row).white_bg_ok ? `OK (${asVisualRow(row).white_bg_cnt})` : 'MISSING' }}
+              {{
+                asVisualRow(row).white_bg_ok ? `OK (${asVisualRow(row).white_bg_cnt})` : 'MISSING'
+              }}
             </span>
-            <el-tag
+            <StatusBadge
               v-if="asVisualRow(row).ssim_circuit_broken"
-              type="danger"
-              size="small"
-              effect="plain"
-            >
-              SSIM熔断
-            </el-tag>
-            <el-tag
+              status="danger"
+              pulse
+              label="SSIM熔断"
+            />
+            <StatusBadge
               v-else-if="asVisualRow(row).white_bg_route_mode === 'MANUAL_DESIGNER'"
-              type="warning"
-              size="small"
-              effect="plain"
-            >
-              人工精修
-            </el-tag>
+              status="violet"
+              label="人工精修"
+            />
           </div>
         </template>
 
         <template #slotSkc="{ row }">
           <div class="skc-slot-cell" :data-testid="`slot-skc-${asVisualRow(row).spu_code}`">
             <span
-              class="slot-pill"
-              :class="asVisualRow(row).skc_colors_ok && asVisualRow(row).missing_skc_colors.length === 0 ? 'slot-pill--ok' : 'slot-pill--missing'"
+              class="slot-pill aj-num"
+              :class="
+                asVisualRow(row).skc_colors_ok && asVisualRow(row).missing_skc_colors.length === 0
+                  ? 'slot-pill--ok'
+                  : 'slot-pill--missing'
+              "
             >
               <el-icon>
-                <Check v-if="asVisualRow(row).skc_colors_ok && asVisualRow(row).missing_skc_colors.length === 0" />
+                <Check
+                  v-if="
+                    asVisualRow(row).skc_colors_ok &&
+                      asVisualRow(row).missing_skc_colors.length === 0
+                  "
+                />
                 <Close v-else />
               </el-icon>
               {{
@@ -873,40 +1120,48 @@ onMounted(() => {
               }}
             </span>
             <div v-if="asVisualRow(row).missing_skc_colors.length > 0" class="missing-skc-tags">
-              <el-tag
+              <span
                 v-for="color in asVisualRow(row).missing_skc_colors"
                 :key="color"
-                type="danger"
-                size="small"
-                effect="plain"
+                class="aj-pill aj-pill--danger"
                 :data-testid="`missing-skc-tag-${asVisualRow(row).spu_code}-${color}`"
               >
+                <span class="aj-pill__dot" aria-hidden="true" />
                 缺 {{ color }} SKC 图
-              </el-tag>
+              </span>
             </div>
           </div>
         </template>
 
         <template #slotDetail="{ row }">
           <span
-            class="slot-pill"
+            class="slot-pill aj-num"
             :class="asVisualRow(row).detail_slices_ok ? 'slot-pill--ok' : 'slot-pill--missing'"
             :data-testid="`slot-detail-${asVisualRow(row).spu_code}`"
           >
             <el-icon><Check v-if="asVisualRow(row).detail_slices_ok" /><Close v-else /></el-icon>
-            {{ asVisualRow(row).detail_slices_ok ? `OK (${asVisualRow(row).detail_slices_cnt}张)` : 'MISSING' }}
+            {{
+              asVisualRow(row).detail_slices_ok
+                ? `OK (${asVisualRow(row).detail_slices_cnt}张)`
+                : 'MISSING'
+            }}
           </span>
         </template>
 
         <template #completeStatus="{ row }">
-          <div class="complete-status-cell" :data-testid="`package-status-${asVisualRow(row).spu_code}`">
-            <el-tag
-              :type="isRowComplete(asVisualRow(row)) ? 'success' : 'danger'"
-              effect="dark"
-              size="small"
-            >
-              {{ isRowComplete(asVisualRow(row)) ? 'COMPLETE · 已齐套' : 'INCOMPLETE · 未齐套禁上架' }}
-            </el-tag>
+          <div
+            class="complete-status-cell"
+            :data-testid="`package-status-${asVisualRow(row).spu_code}`"
+          >
+            <StatusBadge
+              :status="isRowComplete(asVisualRow(row)) ? 'success' : 'danger'"
+              :pulse="!isRowComplete(asVisualRow(row))"
+              :label="
+                isRowComplete(asVisualRow(row))
+                  ? 'COMPLETE · 已齐套'
+                  : 'INCOMPLETE · 未齐套禁上架'
+              "
+            />
             <div v-if="!isRowComplete(asVisualRow(row))" class="incomplete-hint">
               {{
                 asVisualRow(row).slot_issues.length > 0
@@ -919,13 +1174,12 @@ onMounted(() => {
 
         <template #rowActions="{ row }">
           <div class="row-actions">
-            <el-button link type="primary" size="small" @click="selectSpu(asVisualRow(row).spu_code)">
-              查看明细
+            <el-button link size="small" @click="selectSpu(asVisualRow(row).spu_code)">
+              审核保真
             </el-button>
             <el-button
               v-perm="'visual:package:write'"
               link
-              type="warning"
               size="small"
               :data-testid="`rescan-btn-${asVisualRow(row).spu_code}`"
               @click="openCollectDrawer(asVisualRow(row))"
@@ -935,7 +1189,6 @@ onMounted(() => {
             <el-button
               v-if="isRowComplete(asVisualRow(row)) && canReadListings"
               link
-              type="success"
               size="small"
               :data-testid="`go-draft-btn-${asVisualRow(row).spu_code}`"
               @click="goToListingsPipeline(asVisualRow(row).spu_code)"
@@ -958,96 +1211,6 @@ onMounted(() => {
       </div>
     </section>
 
-    <!-- 选中 SPU 五槽位详情卡 -->
-    <section
-      v-if="selectedSpuCode"
-      class="detail-panel"
-      data-testid="visual-package-detail-panel"
-    >
-      <div class="detail-header">
-        <div>
-          <h3>
-            单款五槽位素材明细：{{ selectedSpuCode }}
-            <el-tag
-              v-if="detail"
-              :type="isRowComplete(detail) ? 'success' : 'danger'"
-              size="small"
-              effect="dark"
-              style="margin-left: 8px"
-            >
-              {{ isRowComplete(detail) ? 'COMPLETE 已齐套' : 'INCOMPLETE 未齐套禁上架' }}
-            </el-tag>
-          </h3>
-          <p v-if="detail" class="detail-meta">
-            {{ detail.spu_name }} · 版本 V{{ detail.package_version }} · 尺码表切片：
-            {{ detail.has_size_chart_slice ? '已包含' : '未标记' }} · 色差状态：{{ detail.color_audit_status }}
-          </p>
-        </div>
-        <el-button
-          v-if="detail && canWritePackage"
-          type="primary"
-          plain
-          size="small"
-          @click="openCollectDrawer(detail)"
-        >
-          追加/补齐此款素材
-        </el-button>
-      </div>
-
-      <el-alert v-if="detailError" :title="detailError" type="error" show-icon />
-      <el-skeleton v-else-if="loadingDetail" :rows="3" animated />
-      <div v-else-if="detail" class="five-slots-grid">
-        <div class="slot-detail-card" :class="detail.main_1x1_ok ? 'card-ok' : 'card-missing'">
-          <div class="slot-card-title">① 1:1 方形主图</div>
-          <div class="slot-card-status">{{ detail.main_1x1_ok ? '校验通过 (≥800×800)' : '缺失或不合规' }}</div>
-          <div class="slot-card-count">已归集 {{ detail.main_1x1_cnt }} 张</div>
-        </div>
-        <div class="slot-detail-card" :class="detail.main_3x4_ok ? 'card-ok' : 'card-missing'">
-          <div class="slot-card-title">② 3:4 竖版主图</div>
-          <div class="slot-card-status">
-            {{ detail.main_3x4_ok ? '校验通过 (≥750×1000)' : '缺 3:4 竖版主图（禁上架）' }}
-          </div>
-          <div class="slot-card-count">已归集 {{ detail.main_3x4_cnt }} 张</div>
-        </div>
-        <div class="slot-detail-card" :class="detail.white_bg_ok ? 'card-ok' : 'card-missing'">
-          <div class="slot-card-title">③ 纯白底图</div>
-          <div class="slot-card-status">{{ detail.white_bg_ok ? '校验通过' : '缺失纯白底图' }}</div>
-          <div class="slot-card-count">
-            路由：{{ detail.white_bg_route_mode }} · 已归集 {{ detail.white_bg_cnt }} 张
-          </div>
-        </div>
-        <div
-          class="slot-detail-card"
-          :class="detail.skc_colors_ok && detail.missing_skc_colors.length === 0 ? 'card-ok' : 'card-missing'"
-        >
-          <div class="slot-card-title">④ 全 SKC 颜色图</div>
-          <div class="slot-card-status">
-            {{
-              detail.missing_skc_colors.length === 0 && detail.skc_colors_ok
-                ? '全部在售颜色齐套'
-                : `缺 ${detail.missing_skc_colors.join('、')} SKC 图（禁上架）`
-            }}
-          </div>
-          <div class="slot-card-count">
-            应配颜色：{{ Object.values(detail.required_skc_map || {}).join('、') || `${detail.required_skc_cnt} 色` }}
-          </div>
-        </div>
-        <div class="slot-detail-card" :class="detail.detail_slices_ok ? 'card-ok' : 'card-missing'">
-          <div class="slot-card-title">⑤ 详情页切片</div>
-          <div class="slot-card-status">{{ detail.detail_slices_ok ? '校验通过' : '缺失详情切片' }}</div>
-          <div class="slot-card-count">已归集 {{ detail.detail_slices_cnt }} 张</div>
-        </div>
-      </div>
-
-      <!-- DEV-026 右栏：实拍原图 WORM 保险库、叠影比对与 CIELAB ΔE2000 / SSIM 保真审核工作台 -->
-      <div v-if="detail" class="fidelity-workspace-wrap">
-        <VisualColorFidelityPane
-          :detail="detail"
-          @updated="handleColorFidelityUpdated"
-        />
-      </div>
-    </section>
-
     <!-- 归集五槽位素材抽屉 (API-017) -->
     <el-drawer
       v-model="collectDrawerVisible"
@@ -1060,15 +1223,13 @@ onMounted(() => {
         <strong>42212 硬拦截：关联商品主数据尚未生效</strong>
         <p>{{ notActiveBlockError.message }}</p>
         <div v-if="notActiveBlockError.inactive_spu_codes.length > 0" class="blocked-spu-chips">
-          <el-tag
+          <StatusBadge
             v-for="code in notActiveBlockError.inactive_spu_codes"
             :key="code"
-            type="danger"
-            effect="dark"
-            size="small"
-          >
-            {{ code }}
-          </el-tag>
+            status="danger"
+            pulse
+            :label="code"
+          />
         </div>
       </div>
 
@@ -1243,19 +1404,19 @@ onMounted(() => {
       <div v-if="manualQueueData" class="mq-kpi-grid" data-testid="manual-queue-kpis">
         <div class="mq-kpi-card">
           <span class="mq-kpi-label">人工精修队列总数</span>
-          <strong class="mq-kpi-val">{{ manualQueueData.manual_designer_count }}</strong>
+          <strong class="mq-kpi-val aj-num">{{ manualQueueData.manual_designer_count }}</strong>
         </div>
-        <div class="mq-kpi-card mq-kpi-card--warn">
+        <div class="mq-kpi-card mq-kpi-card--violet">
           <span class="mq-kpi-label">非常规工艺款 (20%)</span>
-          <strong class="mq-kpi-val">{{ manualQueueData.non_regular_craft_count }}</strong>
+          <strong class="mq-kpi-val aj-num">{{ manualQueueData.non_regular_craft_count }}</strong>
         </div>
         <div class="mq-kpi-card mq-kpi-card--danger">
           <span class="mq-kpi-label">SSIM 熔断转人工</span>
-          <strong class="mq-kpi-val">{{ manualQueueData.ssim_circuit_broken_count }}</strong>
+          <strong class="mq-kpi-val aj-num">{{ manualQueueData.ssim_circuit_broken_count }}</strong>
         </div>
         <div class="mq-kpi-card mq-kpi-card--ok">
           <span class="mq-kpi-label">常规款 AI 通道 (80%)</span>
-          <strong class="mq-kpi-val">{{ manualQueueData.ai_batch_count }}</strong>
+          <strong class="mq-kpi-val aj-num">{{ manualQueueData.ai_batch_count }}</strong>
         </div>
       </div>
 
@@ -1316,45 +1477,40 @@ onMounted(() => {
         :data="manualQueueTableRows"
         :columns="manualQueueColumns"
         :loading="manualQueueLoading"
+        density="compact"
         row-key="package_id"
         data-testid="manual-designer-queue-table"
       >
         <template #mqSpuCol="{ row }">
           <div class="spu-cell">
-            <strong>{{ asManualQueueRow(row).spu_code }}</strong>
+            <strong class="aj-num">{{ asManualQueueRow(row).spu_code }}</strong>
             <span class="spu-name">{{ asManualQueueRow(row).spu_name || '标准款号' }}</span>
           </div>
         </template>
 
         <template #mqCraftCol="{ row }">
-          <el-tag
-            :type="isNonRegularCraftTag(asManualQueueRow(row).craft_complexity_tag) ? 'warning' : 'info'"
-            size="small"
-            effect="plain"
-          >
-            {{ formatCraftTagLabel(asManualQueueRow(row).craft_complexity_tag) }}
-          </el-tag>
+          <StatusBadge
+            :status="
+              isNonRegularCraftTag(asManualQueueRow(row).craft_complexity_tag) ? 'violet' : 'muted'
+            "
+            :label="formatCraftTagLabel(asManualQueueRow(row).craft_complexity_tag)"
+          />
         </template>
 
         <template #mqReasonCol="{ row }">
           <div class="mq-reason-cell">
             <div class="mq-reason-tags">
-              <el-tag
+              <StatusBadge
                 v-if="asManualQueueRow(row).ssim_circuit_broken"
-                type="danger"
-                effect="dark"
-                size="small"
-              >
-                SSIM 熔断
-              </el-tag>
-              <el-tag
+                status="danger"
+                pulse
+                label="SSIM 熔断"
+              />
+              <StatusBadge
                 v-if="asManualQueueRow(row).degraded_to_manual"
-                type="warning"
-                effect="plain"
-                size="small"
-              >
-                10s 超时降级
-              </el-tag>
+                status="warning"
+                label="10s 超时降级"
+              />
             </div>
             <span class="mq-reason-text">
               {{ asManualQueueRow(row).routing_reason || '非标准工艺或质量保护转人工精修' }}
@@ -1363,7 +1519,7 @@ onMounted(() => {
         </template>
 
         <template #mqMetricCol="{ row }">
-          <div class="mq-metric-cell">
+          <div class="mq-metric-cell aj-num">
             <span>ΔE: {{ asManualQueueRow(row).measured_delta_e ?? '—' }}</span>
             <span>SSIM: {{ asManualQueueRow(row).texture_ssim_score ?? '—' }}</span>
           </div>
@@ -1371,7 +1527,6 @@ onMounted(() => {
 
         <template #mqActionsCol="{ row }">
           <el-button
-            type="primary"
             link
             size="small"
             :data-testid="`inspect-manual-queue-btn-${asManualQueueRow(row).spu_code}`"
@@ -1412,14 +1567,12 @@ onMounted(() => {
         style="margin-bottom: 12px"
       />
       <el-form label-position="top" size="small">
-        <el-form-item label="选择当前页待处理货号（80% 常规款走 AI 锁纹理，20% 非常规款自动分流人工队列）">
+        <el-form-item
+          label="选择当前页待处理货号（80% 常规款走 AI 锁纹理，20% 非常规款自动分流人工队列）"
+        >
           <el-checkbox-group v-model="batchWhiteBgForm.selected_spus">
             <div class="batch-spu-list">
-              <el-checkbox
-                v-for="item in packages"
-                :key="item.spu_code"
-                :value="item.spu_code"
-              >
+              <el-checkbox v-for="item in packages" :key="item.spu_code" :value="item.spu_code">
                 {{ item.spu_code }} · {{ item.spu_name }}
               </el-checkbox>
             </div>
@@ -1454,23 +1607,31 @@ onMounted(() => {
         data-testid="batch-white-bg-result-summary"
       >
         <div class="batch-result-tags">
-          <el-tag type="success" size="small">AI 完成 {{ batchWhiteBgResult.ai_completed_count }}</el-tag>
-          <el-tag type="warning" size="small">
-            转人工 {{ batchWhiteBgResult.routed_manual_count + batchWhiteBgResult.degraded_manual_count }}
-          </el-tag>
-          <el-tag v-if="batchWhiteBgResult.queued_async_count > 0" type="primary" size="small">
-            异步入队 {{ batchWhiteBgResult.queued_async_count }}
-          </el-tag>
-          <el-tag v-if="batchWhiteBgResult.blocked_count > 0" type="danger" size="small">
-            拦截 {{ batchWhiteBgResult.blocked_count }}
-          </el-tag>
+          <StatusBadge
+            status="success"
+            :label="`AI 完成 ${batchWhiteBgResult.ai_completed_count}`"
+          />
+          <StatusBadge
+            status="violet"
+            :label="`转人工 ${batchWhiteBgResult.routed_manual_count + batchWhiteBgResult.degraded_manual_count}`"
+          />
+          <StatusBadge
+            v-if="batchWhiteBgResult.queued_async_count > 0"
+            status="info"
+            :label="`异步入队 ${batchWhiteBgResult.queued_async_count}`"
+          />
+          <StatusBadge
+            v-if="batchWhiteBgResult.blocked_count > 0"
+            status="danger"
+            :label="`拦截 ${batchWhiteBgResult.blocked_count}`"
+          />
         </div>
         <div
           v-for="item in batchWhiteBgResult.results"
           :key="item.spu_code"
           class="batch-result-row"
         >
-          <strong>{{ item.spu_code }}</strong>
+          <strong class="aj-num">{{ item.spu_code }}</strong>
           <span v-if="!item.ok" class="batch-err-text">
             [{{ item.error_code ?? 'ERR' }}] {{ item.error_msg }}
           </span>
@@ -1499,115 +1660,87 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.visual-package-page {
+/* 紧凑单行概览与筛选条 */
+.summary-filter-bar {
   display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.page-hero {
-  display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  padding: 20px 22px;
-  background: linear-gradient(135deg, #ffffff 0%, #f0f9ff 100%);
-  border: 1px solid #dbeafe;
-  border-radius: 12px;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
 }
 
-.hero-tags {
+.summary-counters {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.counter-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.counter-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  align-self: center;
+}
+
+.counter-dot.is-emerald {
+  background-color: var(--aj-emerald, #00a67e);
+}
+
+.counter-dot.is-danger {
+  background-color: var(--aj-risk-high, #e5484d);
+}
+
+.counter-dot.is-sun {
+  background-color: var(--aj-sun, #ffb800);
+}
+
+.counter-label {
+  font-size: 13px;
+  color: var(--aj-ink-2, #5f5a53);
+}
+
+.counter-val {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.counter-val.is-emerald {
+  color: var(--aj-emerald-ink, #00785b);
+}
+
+.counter-val.is-danger {
+  color: var(--aj-risk-high-ink, #b42318);
+}
+
+.counter-sub {
+  font-size: 12px;
+  color: var(--aj-ink-3, #78736b);
+}
+
+.counter-sep {
+  width: 1px;
+  height: 18px;
+  background-color: var(--aj-line, #e6e3de);
+}
+
+.filter-controls {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  flex-wrap: wrap;
 }
 
-.page-id-badge {
-  font-size: 12px;
-  font-weight: 700;
-  color: #1d4ed8;
-  background: #dbeafe;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
-.rule-badge {
-  font-size: 12px;
-  color: #b45309;
-  background: #fef3c7;
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-weight: 600;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.page-subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: #475569;
-  max-width: 760px;
-}
-
-.hero-actions {
-  display: flex;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.kpi-card {
-  padding: 14px 16px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-}
-
-.kpi-card--success {
-  border-left: 4px solid #16a34a;
-}
-
-.kpi-card--danger {
-  border-left: 4px solid #dc2626;
-}
-
-.kpi-card--warn {
-  border-left: 4px solid #d97706;
-}
-
-.kpi-label {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.kpi-value {
-  font-size: 26px;
-  font-weight: 700;
-  color: #0f172a;
-  margin: 4px 0;
-}
-
-.kpi-desc {
-  font-size: 12px;
-  color: #64748b;
-}
-
+/* 归集结果速报 */
 .collect-result-banner {
-  padding: 14px 16px;
-  background: #f8fafc;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1617,6 +1750,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .banner-items {
@@ -1626,84 +1760,276 @@ onMounted(() => {
 }
 
 .banner-item-chip {
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-size: 12px;
+  padding: 6px 12px;
+  border-radius: var(--aj-r-md, 10px);
+  font-size: 12.5px;
   display: flex;
   gap: 8px;
 }
 
 .chip-ok {
-  background: #dcfce7;
-  color: #166534;
+  background-color: var(--aj-emerald-tint, #e0f5ef);
+  color: var(--aj-emerald-ink, #00785b);
 }
 
 .chip-missing {
-  background: #fee2e2;
-  color: #991b1b;
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  color: var(--aj-risk-high-ink, #b42318);
 }
 
 .chip-spu {
-  font-weight: 700;
+  font-weight: 600;
 }
 
-.filter-bar {
+/* 核心工作室分栏：左 310px 款式队列 + 右保真审核台 */
+.studio-split-grid {
+  display: grid;
+  grid-template-columns: 310px minmax(0, 1fr);
+  gap: var(--aj-gap, 16px);
+  align-items: start;
+}
+
+.spu-queue-panel {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.spu-queue-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--aj-line, #e6e3de);
+}
+
+.spu-queue-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--aj-ink-3, #78736b);
+}
+
+.spu-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 760px;
+  overflow-y: auto;
+}
+
+.spu-queue-item {
+  width: 100%;
+  text-align: left;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  cursor: pointer;
+  transition:
+    background-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1)),
+    border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.spu-queue-item:hover {
+  background-color: var(--aj-surface-hover, #faf9f7);
+  border-color: var(--aj-line-strong, #d6d2cb);
+}
+
+.spu-queue-item.is-selected {
+  background-color: rgba(232, 238, 255, 0.55);
+  border-color: rgba(45, 91, 255, 0.35);
+}
+
+.spu-queue-item__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.active-selected-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: var(--aj-r-xs, 4px);
+  background-color: var(--aj-cobalt-tint, #e8eeff);
+  color: var(--aj-cobalt-ink, #1f45d6);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.slot-dots-row {
+  display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 16px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
+  flex-wrap: wrap;
 }
 
-.matrix-card {
-  padding: 16px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+.slot-dot-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--aj-ink-2, #5f5a53);
+}
+
+.slot-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.slot-dot.is-ok {
+  background-color: var(--aj-emerald, #00a67e);
+}
+
+.slot-dot.is-err {
+  background-color: var(--aj-risk-high, #e5484d);
+}
+
+.spu-queue-item__foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 右侧详情与保真工作区 */
+.detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.detail-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.detail-title-row h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.detail-meta {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--aj-ink-3, #78736b);
+}
+
+.five-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.slot-detail-card {
+  padding: 10px 12px;
   border-radius: 12px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+}
+
+.card-ok {
+  background-color: var(--aj-emerald-tint, #e0f5ef);
+  border-color: rgba(0, 166, 126, 0.25);
+}
+
+.card-missing {
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  border-color: rgba(229, 72, 77, 0.28);
+}
+
+.slot-card-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.slot-card-status {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.card-ok .slot-card-status {
+  color: var(--aj-emerald-ink, #00785b);
+}
+
+.card-missing .slot-card-status {
+  color: var(--aj-risk-high-ink, #b42318);
+}
+
+.slot-card-count {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--aj-ink-2, #5f5a53);
+}
+
+.fidelity-workspace-wrap {
+  padding-top: 4px;
+}
+
+/* 全量矩阵表 */
+.matrix-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .spu-cell {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-
-.spu-code-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.spu-code {
-  color: #0f172a;
+  gap: 3px;
 }
 
 .spu-name {
   font-size: 12px;
-  color: #475569;
+  color: var(--aj-ink-3, #78736b);
 }
 
 .slot-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 9px;
-  border-radius: 999px;
+  padding: 3px 10px;
+  border-radius: var(--aj-r-full, 9999px);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .slot-pill--ok {
-  background: #dcfce7;
-  color: #15803d;
+  background-color: var(--aj-emerald-tint, #e0f5ef);
+  color: var(--aj-emerald-ink, #00785b);
 }
 
 .slot-pill--missing {
-  background: #fee2e2;
-  color: #b91c1c;
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  color: var(--aj-risk-high-ink, #b42318);
+}
+
+.whitebg-slot-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
 
 .skc-slot-cell {
@@ -1721,112 +2047,35 @@ onMounted(() => {
 .complete-status-cell {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 4px;
 }
 
 .incomplete-hint {
   font-size: 12px;
-  color: #b91c1c;
+  color: var(--aj-risk-high-ink, #b42318);
 }
 
 .row-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
 }
 
 .pager-bar {
-  margin-top: 14px;
+  margin-top: 8px;
   display: flex;
   justify-content: flex-end;
 }
 
-.detail-panel {
-  padding: 18px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-}
-
-.detail-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.detail-header h3 {
-  margin: 0;
-  font-size: 16px;
-  color: #0f172a;
-}
-
-.detail-meta {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #64748b;
-}
-
-.five-slots-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.fidelity-workspace-wrap {
-  margin-top: 14px;
-}
-
-.slot-detail-card {
-  padding: 12px;
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
-}
-
-.card-ok {
-  background: #f0fdf4;
-  border-color: #86efac;
-}
-
-.card-missing {
-  background: #fef2f2;
-  border-color: #fca5a5;
-}
-
-.slot-card-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.slot-card-status {
-  margin-top: 6px;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.card-ok .slot-card-status {
-  color: #15803d;
-}
-
-.card-missing .slot-card-status {
-  color: #b91c1c;
-}
-
-.slot-card-count {
-  margin-top: 4px;
-  font-size: 12px;
-  color: #475569;
-}
-
+/* 抽屉内样式 */
 .not-active-banner {
   padding: 12px 14px;
   margin-bottom: 12px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
-  border-radius: 8px;
-  color: #991b1b;
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  border: 1px solid rgba(229, 72, 77, 0.32);
+  border-radius: 10px;
+  color: var(--aj-risk-high-ink, #b42318);
   font-size: 13px;
 }
 
@@ -1866,53 +2115,47 @@ onMounted(() => {
   gap: 10px;
 }
 
-.whitebg-slot-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-
 .mq-kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .mq-kpi-card {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.mq-kpi-card--warn {
-  border-color: #fcd34d;
-  background: #fffbeb;
+.mq-kpi-card--violet {
+  border-color: rgba(123, 92, 255, 0.28);
+  background-color: var(--aj-violet-tint, #efebff);
 }
 
 .mq-kpi-card--danger {
-  border-color: #fca5a5;
-  background: #fef2f2;
+  border-color: rgba(229, 72, 77, 0.28);
+  background-color: var(--aj-risk-high-tint, #fdecec);
 }
 
 .mq-kpi-card--ok {
-  border-color: #86efac;
-  background: #f0fdf4;
+  border-color: rgba(0, 166, 126, 0.28);
+  background-color: var(--aj-emerald-tint, #e0f5ef);
 }
 
 .mq-kpi-label {
-  font-size: 11px;
-  color: #475569;
+  font-size: 12px;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .mq-kpi-val {
-  font-size: 20px;
-  color: #0f172a;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .mq-filter-row {
@@ -1937,15 +2180,14 @@ onMounted(() => {
 
 .mq-reason-text {
   font-size: 12px;
-  color: #334155;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .mq-metric-cell {
   display: flex;
   flex-direction: column;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  color: #334155;
+  font-size: 12px;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .batch-spu-list {
@@ -1956,10 +2198,10 @@ onMounted(() => {
 
 .batch-result-box {
   margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1976,10 +2218,19 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 8px;
   font-size: 12px;
-  color: #334155;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .batch-err-text {
-  color: #b91c1c;
+  color: var(--aj-risk-high-ink, #b42318);
+}
+
+@media (max-width: 1180px) {
+  .studio-split-grid {
+    grid-template-columns: 1fr;
+  }
+  .five-slots-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

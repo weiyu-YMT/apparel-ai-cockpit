@@ -10,7 +10,6 @@ import {
   Promotion,
   Refresh,
   Search,
-  WarningFilled,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import {
@@ -38,7 +37,12 @@ import {
   type SkippedSpuItem,
   type VisualCheckKey,
 } from '@/api/listings'
+import AjBulkActionBar from '@/components/AjBulkActionBar.vue'
+import AjChannelChip from '@/components/AjChannelChip.vue'
+import AjGarmentCell from '@/components/AjGarmentCell.vue'
+import AjPageHeader from '@/components/AjPageHeader.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
@@ -61,11 +65,12 @@ interface VisualCardCell {
 const route = useRoute()
 const authStore = useAuthStore()
 
-const ALL_CHANNELS: { code: ListingChannelCode; label: string }[] = [
-  { code: 'DOUYIN', label: '抖音旗舰店' },
-  { code: 'TMALL', label: '天猫旗舰店' },
-  { code: 'WECHAT_VIDEO', label: '微信视频号' },
-  { code: 'XIAOHONGSHU', label: '小红书旗舰店' },
+// 严格锁定四渠道（天猫 / 抖音 / 视频号 / 小红书）
+const ALL_CHANNELS: { code: ListingChannelCode; label: string; shortLabel: string }[] = [
+  { code: 'TMALL', label: '天猫旗舰店', shortLabel: '天猫' },
+  { code: 'DOUYIN', label: '抖音旗舰店', shortLabel: '抖音' },
+  { code: 'WECHAT_VIDEO', label: '微信视频号', shortLabel: '视频号' },
+  { code: 'XIAOHONGSHU', label: '小红书旗舰店', shortLabel: '小红书' },
 ]
 
 const ATTR_12_DEFS: { key: string; label: string }[] = [
@@ -114,6 +119,8 @@ const serverTabCounts = ref<ListingTabCounts>({
   published: 0,
 })
 const selectedListingIds = ref<number[]>([])
+const showDraftGenerator = ref<boolean>(true)
+const appealExpanded = ref<boolean>(false)
 
 const filters = reactive({
   keyword: '',
@@ -125,7 +132,7 @@ const filters = reactive({
 // 四渠道草稿生成栏 (API-020)
 const generateForm = reactive({
   spu_codes_text: typeof route.query.spu_code === 'string' ? route.query.spu_code : '',
-  target_channels: ['DOUYIN', 'TMALL', 'WECHAT_VIDEO', 'XIAOHONGSHU'] as ListingChannelCode[],
+  target_channels: ['TMALL', 'DOUYIN', 'WECHAT_VIDEO', 'XIAOHONGSHU'] as ListingChannelCode[],
   shop_code: 'MAIN_FLAGSHIP',
 })
 const generating = ref<boolean>(false)
@@ -206,16 +213,15 @@ const patrolSnapshotForm = reactive({
 const patrolFindings = ref<BypassPatrolFinding[]>([])
 const patrolTicketNos = ref<string[]>([])
 
-// 严格白名单列（0 采购成本 / 0 结算条款）
+// 严格 8 列以内白名单列（0 采购成本 / 0 结算条款）
 const tableColumns: SmartBizTableColumn[] = [
-  { prop: 'select', label: '勾选', width: 58, align: 'center', fixed: 'left', slotName: 'selectCol' },
-  { prop: 'spu_code', label: '货号与渠道', width: 205, fixed: 'left', slotName: 'spuChannel' },
-  { prop: 'channel_title', label: '渠道上架标题', minWidth: 210, slotName: 'titleCol' },
-  { prop: 'attr_check_status', label: '12 项属性核对 (CHK-003)', width: 170, align: 'center', slotName: 'attrStatus' },
-  { prop: 'visual_precheck_status', label: '4 项视觉质检 (CHK-025)', width: 170, align: 'center', slotName: 'visualStatus' },
-  { prop: 'listing_status', label: '流水线状态', width: 145, align: 'center', slotName: 'listingStatus' },
-  { prop: 'platform_item_id', label: '平台商品 ID', width: 145, slotName: 'platformId' },
-  { prop: 'actions', label: '操作', width: 210, fixed: 'right', slotName: 'rowActions' },
+  { prop: 'select', label: '选', width: 48, align: 'center', fixed: 'left', slotName: 'selectCol' },
+  { prop: 'spu_code', label: '商品', minWidth: 210, fixed: 'left', slotName: 'spuChannel' },
+  { prop: 'channel_code', label: '目标渠道', width: 96, align: 'center', slotName: 'channelCol' },
+  { prop: 'attr_check_status', label: '12项属性核对', width: 140, align: 'center', slotName: 'attrStatus' },
+  { prop: 'visual_precheck_status', label: '4项AI视觉', width: 140, align: 'center', slotName: 'visualStatus' },
+  { prop: 'listing_status', label: '草稿状态', width: 138, align: 'center', slotName: 'listingStatus' },
+  { prop: 'actions', label: '操作', width: 175, fixed: 'right', slotName: 'rowActions' },
 ]
 
 function asListingRow(row: Record<string, unknown>): ListingSummaryItem {
@@ -234,6 +240,11 @@ const tabCounts = computed<ListingTabCounts>(() => {
       .length,
     published: listings.value.filter((item) => item.listing_status === 'PUBLISHED').length,
   }
+})
+
+const headerSubtitle = computed<string>(() => {
+  const c = tabCounts.value
+  return `待发布 ${c.all} 条草稿，${c.intercepted} 条被 12 项属性 (CHK-003) 或 4 项 AI 视觉预检 (CHK-025) 硬拦截`
 })
 
 const listingTableRows = computed<Record<string, unknown>[]>(
@@ -389,19 +400,27 @@ const selectedVisualCards = computed<VisualCardCell[]>(() => {
   })
 })
 
+const failedVisualSummary = computed<string>(() => {
+  const fails = selectedVisualCards.value.filter((c) => c.status === 'FAIL')
+  if (fails.length === 0) {
+    return ''
+  }
+  return fails.map((f) => `${f.label}：${f.detail}`).join('；')
+})
+
 function channelLabel(code: string): string {
   const found = ALL_CHANNELS.find((item) => item.code === code)
   return found ? found.label : code
 }
 
-function checkStatusTagType(status: string): 'success' | 'danger' | 'info' {
+function checkBadgeStatus(status: string): BadgeStatus {
   if (status === 'PASS') {
     return 'success'
   }
   if (status === 'INTERCEPTED') {
     return 'danger'
   }
-  return 'info'
+  return 'muted'
 }
 
 function checkStatusLabel(status: string): string {
@@ -414,7 +433,7 @@ function checkStatusLabel(status: string): string {
   return 'PENDING 待检'
 }
 
-function listingStatusTagType(status: string): 'success' | 'danger' | 'warning' | 'info' {
+function listingBadgeStatus(status: string): BadgeStatus {
   if (status === 'PUBLISHED' || status === 'READY_TO_PUBLISH') {
     return 'success'
   }
@@ -422,21 +441,34 @@ function listingStatusTagType(status: string): 'success' | 'danger' | 'warning' 
     return 'danger'
   }
   if (status === 'AI_CHECKING') {
-    return 'warning'
+    return 'violet'
   }
-  return 'info'
+  return 'muted'
 }
 
 function listingStatusLabel(status: string): string {
   const map: Record<string, string> = {
     DRAFT: '待质检草稿',
-    AI_CHECKING: 'AI 质检中',
+    AI_CHECKING: 'AI 预检中',
     INTERCEPTED: '硬拦截(禁发)',
     READY_TO_PUBLISH: '可发布就绪',
     PUBLISHED: '已上架完成',
     OFFLINE_RECTIFYING: '下架整改中',
   }
   return map[status] ?? status
+}
+
+function visualCardBadgeStatus(status: VisualCardCell['status']): BadgeStatus {
+  if (status === 'PASS' || status === 'EXEMPTED') {
+    return 'success'
+  }
+  if (status === 'FAIL') {
+    return 'danger'
+  }
+  if (status === 'PENDING_MANUAL') {
+    return 'warning'
+  }
+  return 'muted'
 }
 
 function isSelected(listingId: number): boolean {
@@ -451,6 +483,21 @@ function toggleSelect(listingId: number, checked: boolean): void {
   } else {
     selectedListingIds.value = selectedListingIds.value.filter((id) => id !== listingId)
   }
+}
+
+function clearSelection(): void {
+  selectedListingIds.value = []
+}
+
+function selectChannelFilter(code: '' | ListingChannelCode): void {
+  filters.channel_code = filters.channel_code === code ? '' : code
+  filters.page = 1
+  void fetchListings()
+}
+
+function selectStatusTab(tabValue: string): void {
+  activeTab.value = tabValue
+  handleTabChange()
 }
 
 function toggleChecklistIdx(idx: number, checked: boolean): void {
@@ -799,49 +846,210 @@ async function handleSubmitPatch(): Promise<void> {
   }
 }
 
+function handleAppealClick(): void {
+  if (canVisualOverride.value) {
+    appealExpanded.value = true
+    return
+  }
+  ElMessage.info('已记录 AI 误报复核申诉指引，请联系视觉主管或总经理在留痕通道复核放行')
+}
+
 onMounted(() => {
   void fetchListings()
 })
 </script>
 
 <template>
-  <div class="channel-listing-page" data-testid="channel-listing-page">
-    <!-- 顶部流水线步骤条 -->
-    <section class="page-hero">
-      <div>
-        <div class="hero-tags">
-          <span class="page-id-badge">PAGE-009</span>
-          <span class="rule-badge">12 项属性 (CHK-003) + 4 项视觉 (CHK-025) 任一不过 100% 硬拦截</span>
+  <div class="aj-page listing-page" data-testid="channel-listing-page">
+    <!-- 顶部非 KPI 工作台页头 -->
+    <AjPageHeader
+      title="四渠道上架前置双检流水线"
+      :subtitle="headerSubtitle"
+      page-id="PAGE-009"
+      badge="12+4 双检硬拦截"
+    >
+      <template #actions>
+        <el-button
+          v-perm="'ops:listing:publish'"
+          plain
+          data-testid="open-patrol-bypass-btn"
+          @click="patrolDrawerVisible = true"
+        >
+          绕过上架巡检 (CHK-027)
+        </el-button>
+        <el-button
+          v-perm="'ops:listing:precheck'"
+          plain
+          :icon="DocumentChecked"
+          :loading="prechecking"
+          data-testid="run-precheck-btn"
+          @click="handleRunPrecheck()"
+        >
+          执行 12+4 前置双检 ({{ selectedListingIds.length }})
+        </el-button>
+        <el-button
+          v-perm="'ops:listing:publish'"
+          type="primary"
+          :icon="Promotion"
+          :loading="publishing"
+          data-testid="batch-publish-btn"
+          @click="handleBatchPublish()"
+        >
+          批量发布合规草稿 ({{ selectedListingIds.length }})
+        </el-button>
+      </template>
+    </AjPageHeader>
+
+    <!-- 四渠道芯片筛选条（严格 天猫 / 抖音 / 视频号 / 小红书）+ 状态分段与检索 -->
+    <section class="listing-filter-strip">
+      <div class="channel-chip-filters" role="group" aria-label="目标渠道筛选">
+        <button
+          type="button"
+          class="ch-filter-btn"
+          :class="{ 'is-active': filters.channel_code === '' }"
+          @click="selectChannelFilter('')"
+        >
+          全部
+        </button>
+        <button
+          v-for="ch in ALL_CHANNELS"
+          :key="ch.code"
+          type="button"
+          class="ch-filter-btn ch-filter-btn--chip"
+          :class="{ 'is-active': filters.channel_code === ch.code }"
+          :data-testid="`channel-filter-${ch.code}`"
+          @click="selectChannelFilter(ch.code)"
+        >
+          <AjChannelChip :channel="ch.code" :label="ch.shortLabel" />
+        </button>
+      </div>
+
+      <div class="filter-right">
+        <div class="aj-seg-inline" role="radiogroup" aria-label="草稿状态视图">
+          <label
+            class="aj-seg-inline__item"
+            :class="{ 'is-active': activeTab === 'ALL' }"
+          >
+            <input
+              type="radio"
+              name="listing-tab"
+              value="ALL"
+              :checked="activeTab === 'ALL'"
+              class="sr-only-radio"
+              @change="selectStatusTab('ALL')"
+            />
+            <span>全部草稿</span>
+            <span class="seg-count aj-num">{{ tabCounts.all }}</span>
+          </label>
+          <label
+            class="aj-seg-inline__item"
+            :class="{ 'is-active': activeTab === 'DRAFT' }"
+          >
+            <input
+              type="radio"
+              name="listing-tab"
+              value="DRAFT"
+              :checked="activeTab === 'DRAFT'"
+              class="sr-only-radio"
+              @change="selectStatusTab('DRAFT')"
+            />
+            <span>待质检</span>
+            <span class="seg-count aj-num">{{ tabCounts.pending_check }}</span>
+          </label>
+          <label
+            class="aj-seg-inline__item"
+            :class="{ 'is-active': activeTab === 'INTERCEPTED' }"
+            data-testid="tab-intercepted"
+          >
+            <input
+              type="radio"
+              name="listing-tab"
+              value="INTERCEPTED"
+              :checked="activeTab === 'INTERCEPTED'"
+              class="sr-only-radio"
+              @change="selectStatusTab('INTERCEPTED')"
+            />
+            <span>《异常拦截清单》</span>
+            <span class="seg-count aj-num">{{ tabCounts.intercepted }}</span>
+          </label>
+          <label
+            class="aj-seg-inline__item"
+            :class="{ 'is-active': activeTab === 'READY_TO_PUBLISH' }"
+          >
+            <input
+              type="radio"
+              name="listing-tab"
+              value="READY_TO_PUBLISH"
+              :checked="activeTab === 'READY_TO_PUBLISH'"
+              class="sr-only-radio"
+              @change="selectStatusTab('READY_TO_PUBLISH')"
+            />
+            <span>可发布</span>
+            <span class="seg-count aj-num">{{ tabCounts.ready_to_publish }}</span>
+          </label>
+          <label
+            class="aj-seg-inline__item"
+            :class="{ 'is-active': activeTab === 'PUBLISHED' }"
+            data-testid="tab-published"
+          >
+            <input
+              type="radio"
+              name="listing-tab"
+              value="PUBLISHED"
+              :checked="activeTab === 'PUBLISHED'"
+              class="sr-only-radio"
+              @change="selectStatusTab('PUBLISHED')"
+            />
+            <span>《上架完成清单》</span>
+            <span class="seg-count aj-num">{{ tabCounts.published }}</span>
+          </label>
         </div>
-        <h2 class="page-title">四渠道上架与前置双检拦截流水线</h2>
-        <div class="pipeline-steps">
-          <span class="step-pill">1. 选齐套主数据生成四渠道草稿 (API-020)</span>
-          <span class="step-arrow">→</span>
-          <span class="step-pill">2. 12 项属性 + 4 项视觉 AI 前置双检 (API-021)</span>
-          <span class="step-arrow">→</span>
-          <span class="step-pill">3. 合规款批量上架坑位回填 / 异常硬拦截 + CHK-027 巡检 (API-022)</span>
-        </div>
+
+        <el-input
+          v-model="filters.keyword"
+          placeholder="搜索 SPU 货号或标题"
+          clearable
+          style="width: 210px"
+          @keyup.enter="handleFilterSearch"
+        >
+          <template #prefix>
+            <el-icon><Search /></el-icon>
+          </template>
+        </el-input>
+        <el-button plain :icon="Refresh" @click="fetchListings">刷新</el-button>
       </div>
     </section>
 
     <!-- 四渠道草稿生成栏 (API-020) -->
     <section
       v-perm="'ops:listing:draft'"
-      class="draft-generator-card"
+      class="aj-panel draft-generator-panel"
       data-testid="draft-generator-bar"
     >
-      <div class="gen-header">
-        <strong>一键生成四渠道上架草稿 (API-020)</strong>
-        <span class="gen-hint">仅允许主数据已生效、未暂停推广且五槽位已齐套 (COMPLETE) 的 SPU 进入草稿</span>
+      <div class="aj-section-head">
+        <div class="gen-head-left">
+          <h3 class="aj-section-title">一键生成四渠道上架草稿 (API-020)</h3>
+          <span class="aj-section-sub">
+            仅允许主数据已生效、未暂停推广且五槽位齐套 (COMPLETE) 的 SPU 进入四渠道草稿队列
+          </span>
+        </div>
+        <button
+          type="button"
+          class="aj-btn aj-btn--ghost aj-btn--sm"
+          @click="showDraftGenerator = !showDraftGenerator"
+        >
+          {{ showDraftGenerator ? '收起' : '展开' }}
+        </button>
       </div>
-      <div class="gen-controls">
+
+      <div v-show="showDraftGenerator" class="gen-controls">
         <el-input
           v-model="generateForm.spu_codes_text"
           placeholder="输入已齐套 SPU 货号（多个以逗号分隔，如 SPU-2026AW-088）"
-          style="width: 340px"
+          style="width: 320px"
           data-testid="gen-spu-codes-input"
         />
-        <el-checkbox-group v-model="generateForm.target_channels">
+        <el-checkbox-group v-model="generateForm.target_channels" class="gen-channel-checks">
           <el-checkbox v-for="ch in ALL_CHANNELS" :key="ch.code" :value="ch.code">
             {{ ch.label }}
           </el-checkbox>
@@ -856,10 +1064,9 @@ onMounted(() => {
         </el-button>
       </div>
 
-      <!-- 42215 前置条件拦截提示 -->
       <div
         v-if="preconditionError"
-        class="precondition-error-banner"
+        class="aj-callout aj-callout--danger"
         data-testid="precondition-42215-banner"
       >
         <strong>42215 前置准入拦截：{{ preconditionError.message }}</strong>
@@ -870,10 +1077,9 @@ onMounted(() => {
         </ul>
       </div>
 
-      <!-- 部分跳过提示 -->
       <div
         v-if="generateResult && generateResult.skipped_spus.length > 0"
-        class="precondition-warn-banner"
+        class="aj-callout aj-callout--warning"
       >
         <strong>
           已生成 {{ generateResult.created_drafts.length }} 条草稿，以下货号因未满足前置条件被跳过：
@@ -889,12 +1095,12 @@ onMounted(() => {
     <!-- 10s AI 超时降级人工核对清单横幅 (50301) -->
     <section
       v-if="degradedBanner"
-      class="ai-degraded-banner"
+      class="aj-panel degraded-panel"
       data-testid="ai-timeout-degraded-banner"
     >
       <div class="degraded-header">
-        <el-icon><WarningFilled /></el-icon>
-        <strong>AI 视觉服务 10s 超时安全降级（50301）：已切换 4 项人工逐项核对清单</strong>
+        <StatusBadge status="warning" label="50301 超时降级" />
+        <strong>AI 视觉服务 10s 超时安全降级：已切换 4 项人工逐项核对清单（严禁假绿灯放行）</strong>
       </div>
       <p class="degraded-desc">{{ degradedBanner.message }}</p>
       <div class="manual-checklist-grid" data-testid="manual-checklist-items">
@@ -914,387 +1120,341 @@ onMounted(() => {
       </div>
     </section>
 
-    <!-- 工作视图页签 + 批量双检/批量发布/绕过巡检工具栏 -->
-    <section class="toolbar-card">
-      <div class="tab-bar">
-        <el-radio-group v-model="activeTab" size="small" @change="handleTabChange">
-          <el-radio-button value="ALL">全部草稿 ({{ tabCounts.all }})</el-radio-button>
-          <el-radio-button value="DRAFT">待质检 ({{ tabCounts.pending_check }})</el-radio-button>
-          <el-radio-button value="INTERCEPTED" data-testid="tab-intercepted">
-            《异常拦截清单》 ({{ tabCounts.intercepted }})
-          </el-radio-button>
-          <el-radio-button value="READY_TO_PUBLISH">
-            可发布就绪 ({{ tabCounts.ready_to_publish }})
-          </el-radio-button>
-          <el-radio-button value="PUBLISHED" data-testid="tab-published">
-            《上架完成清单》 ({{ tabCounts.published }})
-          </el-radio-button>
-        </el-radio-group>
+    <el-alert v-if="listError" :title="listError" type="error" show-icon closable />
 
-        <div class="batch-actions">
-          <el-button
-            v-perm="'ops:listing:precheck'"
-            type="warning"
-            :icon="DocumentChecked"
-            :loading="prechecking"
-            data-testid="run-precheck-btn"
-            @click="handleRunPrecheck()"
-          >
-            执行 12+4 前置双检 ({{ selectedListingIds.length }})
-          </el-button>
-          <el-button
-            v-perm="'ops:listing:publish'"
-            type="success"
-            :icon="Promotion"
-            :loading="publishing"
-            data-testid="batch-publish-btn"
-            @click="handleBatchPublish()"
-          >
-            批量上架与坑位回填 ({{ selectedListingIds.length }})
-          </el-button>
-          <el-button
-            v-perm="'ops:listing:publish'"
-            plain
-            type="danger"
-            data-testid="open-patrol-bypass-btn"
-            @click="patrolDrawerVisible = true"
-          >
-            绕过发布巡检 (CHK-027)
-          </el-button>
-        </div>
-      </div>
-
-      <div class="filter-row">
-        <el-input
-          v-model="filters.keyword"
-          placeholder="按 SPU 货号或标题检索"
-          clearable
-          style="width: 240px"
-          @keyup.enter="handleFilterSearch"
+    <!-- 主工作区：左侧四渠道草稿列表 + 右侧 AI 预检 · 12+4 前置双检详情 -->
+    <div class="aj-grid-main-aside listing-workspace">
+      <section class="aj-panel listing-table-panel">
+        <SmartBizTable
+          :data="listingTableRows"
+          :columns="tableColumns"
+          :loading="loadingList"
+          row-key="id"
+          data-testid="channel-listing-table"
         >
-          <template #prefix>
-            <el-icon><Search /></el-icon>
+          <template #selectCol="{ row }">
+            <el-checkbox
+              :model-value="isSelected(asListingRow(row).id)"
+              :data-testid="`select-listing-${asListingRow(row).id}`"
+              @change="(val: unknown) => toggleSelect(asListingRow(row).id, Boolean(val))"
+            />
           </template>
-        </el-input>
-        <el-select
-          v-model="filters.channel_code"
-          placeholder="全部渠道"
-          clearable
-          style="width: 150px"
-          @change="handleFilterSearch"
-        >
-          <el-option
-            v-for="ch in ALL_CHANNELS"
-            :key="ch.code"
-            :label="ch.label"
-            :value="ch.code"
+
+          <template #spuChannel="{ row }">
+            <div class="garment-col-wrap">
+              <AjGarmentCell
+                :title="asListingRow(row).spu_name || asListingRow(row).channel_title"
+                :code="asListingRow(row).spu_code"
+                :subtitle="`${asListingRow(row).shop_code} · v${asListingRow(row).version}`"
+                compact
+              />
+              <div
+                v-if="asListingRow(row).ticket_nos && asListingRow(row).ticket_nos.length > 0"
+                class="ticket-chips"
+              >
+                <span
+                  v-for="tno in asListingRow(row).ticket_nos"
+                  :key="tno"
+                  class="aj-pill aj-pill--warning"
+                >
+                  <span class="aj-pill__dot" />
+                  <span class="aj-num">{{ tno }}</span>
+                </span>
+              </div>
+            </div>
+          </template>
+
+          <template #channelCol="{ row }">
+            <AjChannelChip :channel="asListingRow(row).channel_code" />
+          </template>
+
+          <template #attrStatus="{ row }">
+            <StatusBadge
+              :status="checkBadgeStatus(asListingRow(row).attr_check_status)"
+              :label="checkStatusLabel(asListingRow(row).attr_check_status)"
+              :data-testid="`attr-status-${asListingRow(row).id}`"
+            />
+          </template>
+
+          <template #visualStatus="{ row }">
+            <StatusBadge
+              :status="checkBadgeStatus(asListingRow(row).visual_precheck_status)"
+              :label="checkStatusLabel(asListingRow(row).visual_precheck_status)"
+              :data-testid="`visual-status-${asListingRow(row).id}`"
+            />
+          </template>
+
+          <template #listingStatus="{ row }">
+            <StatusBadge
+              :status="listingBadgeStatus(asListingRow(row).listing_status)"
+              :label="listingStatusLabel(asListingRow(row).listing_status)"
+              :pulse="asListingRow(row).listing_status === 'INTERCEPTED'"
+              :data-testid="`listing-status-${asListingRow(row).id}`"
+            />
+          </template>
+
+          <template #rowActions="{ row }">
+            <div class="row-actions">
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :data-testid="`inspect-listing-btn-${asListingRow(row).id}`"
+                @click="inspectListing(asListingRow(row).id)"
+              >
+                12+4 明细
+              </el-button>
+              <el-button
+                v-perm="'ops:listing:precheck'"
+                link
+                size="small"
+                @click="handleRunPrecheck([asListingRow(row).id])"
+              >
+                重检
+              </el-button>
+              <el-button
+                v-perm="'ops:listing:publish'"
+                link
+                type="success"
+                size="small"
+                :disabled="asListingRow(row).listing_status !== 'READY_TO_PUBLISH'"
+                @click="handleBatchPublish([asListingRow(row).id])"
+              >
+                单条上架
+              </el-button>
+            </div>
+          </template>
+        </SmartBizTable>
+
+        <div v-if="total > filters.page_size" class="pager-bar" data-testid="listings-pagination">
+          <el-pagination
+            v-model:current-page="filters.page"
+            v-model:page-size="filters.page_size"
+            :total="total"
+            :page-sizes="[20, 50, 100]"
+            layout="total, sizes, prev, pager, next"
+            @change="fetchListings"
           />
-        </el-select>
-        <el-button plain :icon="Refresh" @click="fetchListings">刷新</el-button>
-      </div>
-    </section>
+        </div>
+      </section>
 
-    <el-alert
-      v-if="listError"
-      :title="listError"
-      type="error"
-      show-icon
-      closable
-      style="margin-bottom: 12px"
-    />
-
-    <!-- 主草稿列表 (SmartBizTable 0 成本字段) -->
-    <section class="table-card">
-      <SmartBizTable
-        :data="listingTableRows"
-        :columns="tableColumns"
-        :loading="loadingList"
-        row-key="id"
-        data-testid="channel-listing-table"
+      <!-- 右侧：AI 预检 · 12+4 前置双检详情 -->
+      <aside
+        v-if="selectedDetail"
+        class="aj-panel precheck-detail-panel"
+        data-testid="listing-precheck-detail-panel"
       >
-        <template #selectCol="{ row }">
-          <el-checkbox
-            :model-value="isSelected(asListingRow(row).id)"
-            :data-testid="`select-listing-${asListingRow(row).id}`"
-            @change="(val: unknown) => toggleSelect(asListingRow(row).id, Boolean(val))"
+        <div class="detail-top">
+          <div class="detail-top__info">
+            <div class="detail-title-row">
+              <h3 class="aj-section-title">
+                AI 预检 · 12+4 前置双检详情
+              </h3>
+              <AjChannelChip :channel="selectedDetail.channel_code" size="sm" />
+            </div>
+            <div class="detail-meta-line">
+              <strong class="aj-num">{{ selectedDetail.spu_code }}</strong>
+              <span>· {{ selectedDetail.channel_title }}</span>
+              <span class="aj-num">· v{{ selectedDetail.version }}</span>
+            </div>
+          </div>
+          <StatusBadge
+            :status="listingBadgeStatus(selectedDetail.listing_status)"
+            :label="listingStatusLabel(selectedDetail.listing_status)"
+            :pulse="selectedDetail.listing_status === 'INTERCEPTED'"
           />
-        </template>
+        </div>
 
-        <template #spuChannel="{ row }">
-          <div class="spu-channel-cell">
-            <strong>{{ asListingRow(row).spu_code }}</strong>
-            <el-tag size="small" effect="plain">
-              {{ channelLabel(asListingRow(row).channel_code) }}
-            </el-tag>
+        <!-- 拦截摘要横幅 + AI 误报人工复核入口 -->
+        <div
+          v-if="selectedDetail.listing_status === 'INTERCEPTED'"
+          class="aj-callout aj-callout--danger"
+        >
+          <div class="intercept-callout-head">
+            <span class="aj-pill__dot aj-breathe-dot intercept-dot" />
+            <strong>已硬拦截：须修正或复核后方可解锁发布</strong>
           </div>
-          <div class="shop-sub">
-            {{ asListingRow(row).shop_code }} · v{{ asListingRow(row).version }}
+          <p v-if="failedVisualSummary" class="intercept-callout-detail">
+            {{ failedVisualSummary }}
+          </p>
+        </div>
+
+        <div class="ai-precheck-card">
+          <div class="ai-precheck-card__head">
+            <StatusBadge status="violet" label="AI 预检" />
+            <span class="aj-section-sub">
+              {{ selectedDetail.platform_item_id ? `平台 ID: ${selectedDetail.platform_item_id}` : '草稿待发布' }}
+            </span>
           </div>
-        </template>
-
-        <template #titleCol="{ row }">
-          <div class="listing-title">{{ asListingRow(row).channel_title }}</div>
-          <div
-            v-if="asListingRow(row).ticket_nos && asListingRow(row).ticket_nos.length > 0"
-            class="ticket-chips"
-          >
-            <el-tag
-              v-for="tno in asListingRow(row).ticket_nos"
-              :key="tno"
-              size="small"
-              type="warning"
-              effect="dark"
-            >
-              {{ tno }}
-            </el-tag>
-          </div>
-        </template>
-
-        <template #attrStatus="{ row }">
-          <el-tag
-            :type="checkStatusTagType(asListingRow(row).attr_check_status)"
-            size="small"
-            :data-testid="`attr-status-${asListingRow(row).id}`"
-          >
-            {{ checkStatusLabel(asListingRow(row).attr_check_status) }}
-          </el-tag>
-        </template>
-
-        <template #visualStatus="{ row }">
-          <el-tag
-            :type="checkStatusTagType(asListingRow(row).visual_precheck_status)"
-            size="small"
-            :data-testid="`visual-status-${asListingRow(row).id}`"
-          >
-            {{ checkStatusLabel(asListingRow(row).visual_precheck_status) }}
-          </el-tag>
-        </template>
-
-        <template #listingStatus="{ row }">
-          <el-tag
-            :type="listingStatusTagType(asListingRow(row).listing_status)"
-            effect="dark"
-            size="small"
-            :data-testid="`listing-status-${asListingRow(row).id}`"
-          >
-            {{ listingStatusLabel(asListingRow(row).listing_status) }}
-          </el-tag>
-        </template>
-
-        <template #platformId="{ row }">
-          <span v-if="asListingRow(row).platform_item_id" class="platform-id">
-            {{ asListingRow(row).platform_item_id }}
-          </span>
-          <span v-else class="muted">—</span>
-        </template>
-
-        <template #rowActions="{ row }">
-          <div class="row-actions">
+          <div class="detail-top-actions">
             <el-button
-              link
-              type="primary"
+              v-perm="'ops:listing:draft'"
+              plain
               size="small"
-              :data-testid="`inspect-listing-btn-${asListingRow(row).id}`"
-              @click="inspectListing(asListingRow(row).id)"
+              :icon="Edit"
+              data-testid="open-patch-drawer-btn"
+              @click="openPatchDrawer(selectedDetail)"
             >
-              12+4 明细
+              补正属性/字段 (40901)
             </el-button>
             <el-button
               v-perm="'ops:listing:precheck'"
-              link
-              type="warning"
+              plain
               size="small"
-              @click="handleRunPrecheck([asListingRow(row).id])"
+              :loading="prechecking"
+              @click="handleRunPrecheck([selectedDetail.id])"
             >
-              重检
+              重新执行双检
             </el-button>
-            <el-button
-              v-perm="'ops:listing:publish'"
-              link
-              type="success"
-              size="small"
-              :disabled="asListingRow(row).listing_status !== 'READY_TO_PUBLISH'"
-              @click="handleBatchPublish([asListingRow(row).id])"
+            <button
+              v-if="selectedDetail.visual_precheck_status === 'INTERCEPTED'"
+              type="button"
+              class="appeal-link"
+              data-testid="ai-appeal-link"
+              @click="handleAppealClick"
             >
-              单条上架
-            </el-button>
+              认为是 AI 误报 · 申请视觉主管人工复核
+            </button>
+          </div>
+        </div>
+
+        <el-skeleton v-if="loadingDetail" :rows="4" animated />
+        <template v-else>
+          <!-- 12 项属性核对 (CHK-003) -->
+          <div class="section-block">
+            <div class="section-title-row">
+              <strong>12 项属性核对 (CHK-003)</strong>
+              <StatusBadge
+                :status="checkBadgeStatus(selectedDetail.attr_check_status)"
+                :label="checkStatusLabel(selectedDetail.attr_check_status)"
+              />
+              <span
+                v-if="attrTicketNo"
+                class="aj-pill aj-pill--warning"
+                data-testid="chk003-ticket-badge"
+              >
+                <span class="aj-pill__dot" />
+                <span>CHK-003 · {{ attrTicketNo }}</span>
+              </span>
+            </div>
+            <div class="attr-12-grid" data-testid="attr-12-grid">
+              <div
+                v-for="cell in selectedAttrGrid"
+                :key="cell.key"
+                class="attr-cell"
+                :class="`attr-cell--${cell.status.toLowerCase()}`"
+                :data-testid="`attr-cell-${cell.key}`"
+              >
+                <div class="attr-cell-head">
+                  <span>{{ cell.label }}</span>
+                  <el-icon v-if="cell.status === 'PASS'" class="icon-pass"><Check /></el-icon>
+                  <el-icon v-else-if="cell.status === 'FAIL'" class="icon-fail"><Close /></el-icon>
+                </div>
+                <div class="attr-cell-reason">
+                  {{ cell.detail || (cell.status === 'PASS' ? '一致' : '待核对') }}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4 项视觉 AI 前置质检 (CHK-025) -->
+          <div class="section-block">
+            <div class="section-title-row">
+              <strong>4 项 AI 视觉预检 (CHK-025)</strong>
+              <StatusBadge
+                :status="checkBadgeStatus(selectedDetail.visual_precheck_status)"
+                :label="checkStatusLabel(selectedDetail.visual_precheck_status)"
+              />
+              <span
+                v-if="visualTicketNo"
+                class="aj-pill aj-pill--warning"
+                data-testid="chk025-ticket-badge"
+              >
+                <span class="aj-pill__dot" />
+                <span>CHK-025 · {{ visualTicketNo }}</span>
+              </span>
+            </div>
+            <div class="visual-4-grid" data-testid="visual-4-grid">
+              <div
+                v-for="card in selectedVisualCards"
+                :key="card.key"
+                class="visual-card"
+                :class="`visual-card--${card.status.toLowerCase()}`"
+                :data-testid="`visual-card-${card.key}`"
+              >
+                <div class="visual-card-head">
+                  <strong>{{ card.label }}</strong>
+                  <StatusBadge :status="visualCardBadgeStatus(card.status)" :label="card.status" />
+                </div>
+                <p class="visual-card-reason">{{ card.detail || '待视觉引擎检测' }}</p>
+                <span v-if="card.ticketNo" class="aj-pill aj-pill--warning">
+                  <span class="aj-pill__dot" />
+                  <span>CHK-025 · {{ card.ticketNo }}</span>
+                </span>
+              </div>
+            </div>
+
+            <!-- 视觉主管 / 总经理 OCR 误报留痕豁免 -->
+            <div
+              v-if="canVisualOverride && selectedDetail.visual_precheck_status === 'INTERCEPTED'"
+              class="override-box"
+              :class="{ 'is-highlighted': appealExpanded }"
+              data-testid="visual-override-box"
+            >
+              <div class="override-title">视觉主管 / 总经理 AI 误报留痕豁免通道 (REQ-024)</div>
+              <div class="override-row">
+                <el-select v-model="overrideCheckKey" style="width: 195px">
+                  <el-option
+                    v-for="def in VISUAL_4_DEFS"
+                    :key="def.key"
+                    :label="def.label"
+                    :value="def.key"
+                  />
+                </el-select>
+                <el-input
+                  v-model="overrideReason"
+                  placeholder="填写人工复核确认依据（≥4 字，写入不可篡改审计日志）"
+                  data-testid="visual-override-reason-input"
+                />
+                <el-button
+                  type="primary"
+                  :loading="prechecking"
+                  data-testid="visual-override-submit-btn"
+                  @click="handleRunPrecheck([selectedDetail.id], true)"
+                >
+                  留痕复核豁免重检
+                </el-button>
+              </div>
+            </div>
           </div>
         </template>
-      </SmartBizTable>
+      </aside>
 
-      <div v-if="total > filters.page_size" class="pager-bar" data-testid="listings-pagination">
-        <el-pagination
-          v-model:current-page="filters.page"
-          v-model:page-size="filters.page_size"
-          :total="total"
-          :page-sizes="[20, 50, 100]"
-          layout="total, sizes, prev, pager, next"
-          @change="fetchListings"
-        />
-      </div>
-    </section>
+      <aside v-else class="aj-panel precheck-empty-panel">
+        <div class="empty-panel-title">选择左侧草稿查看 AI 预检 · 12+4 双检详情</div>
+        <p class="aj-section-sub">
+          点击任意草稿的「12+4 明细」即可核查 12 项主数据属性与 4 项 AI 视觉预检结果。
+        </p>
+      </aside>
+    </div>
 
-    <!-- 12 项属性宫格 + 4 项视觉 AI 前置质检详情面板 -->
-    <section
-      v-if="selectedDetail"
-      class="precheck-detail-card"
-      data-testid="listing-precheck-detail-panel"
-    >
-      <div class="detail-top">
-        <div>
-          <h3>
-            前置双检报告：{{ selectedDetail.spu_code }} · {{ channelLabel(selectedDetail.channel_code) }}
-            <el-tag
-              :type="listingStatusTagType(selectedDetail.listing_status)"
-              effect="dark"
-              size="small"
-              style="margin-left: 8px"
-            >
-              {{ listingStatusLabel(selectedDetail.listing_status) }}
-            </el-tag>
-          </h3>
-          <p class="detail-sub">
-            草稿 #{{ selectedDetail.id }} · 版本 v{{ selectedDetail.version }} ·
-            {{ selectedDetail.channel_title }}
-          </p>
-        </div>
-        <div class="detail-top-actions">
-          <el-button
-            v-perm="'ops:listing:draft'"
-            plain
-            size="small"
-            :icon="Edit"
-            data-testid="open-patch-drawer-btn"
-            @click="openPatchDrawer(selectedDetail)"
-          >
-            补正属性/字段 (40901)
-          </el-button>
-          <el-button
-            v-perm="'ops:listing:precheck'"
-            type="warning"
-            size="small"
-            :loading="prechecking"
-            @click="handleRunPrecheck([selectedDetail.id])"
-          >
-            重新执行双检
-          </el-button>
-        </div>
-      </div>
-
-      <el-skeleton v-if="loadingDetail" :rows="4" animated />
-      <template v-else>
-        <!-- 12 项属性宫格 (CHK-003) -->
-        <div class="section-block">
-          <div class="section-title-row">
-            <strong>一、整链接 12 项属性核对宫格 (CHK-003)</strong>
-            <el-tag :type="checkStatusTagType(selectedDetail.attr_check_status)" size="small">
-              {{ checkStatusLabel(selectedDetail.attr_check_status) }}
-            </el-tag>
-            <el-tag
-              v-if="attrTicketNo"
-              type="warning"
-              effect="dark"
-              size="small"
-              data-testid="chk003-ticket-badge"
-            >
-              CHK-003 · {{ attrTicketNo }}
-            </el-tag>
-          </div>
-          <div class="attr-12-grid" data-testid="attr-12-grid">
-            <div
-              v-for="cell in selectedAttrGrid"
-              :key="cell.key"
-              class="attr-cell"
-              :class="`attr-cell--${cell.status.toLowerCase()}`"
-              :data-testid="`attr-cell-${cell.key}`"
-            >
-              <div class="attr-cell-head">
-                <span>{{ cell.label }}</span>
-                <el-icon v-if="cell.status === 'PASS'"><Check /></el-icon>
-                <el-icon v-else-if="cell.status === 'FAIL'"><Close /></el-icon>
-              </div>
-              <div class="attr-cell-reason">
-                {{ cell.detail || (cell.status === 'PASS' ? '一致' : '待核对') }}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 4 项视觉 AI 前置质检卡片 (CHK-025) -->
-        <div class="section-block">
-          <div class="section-title-row">
-            <strong>二、上架前置 4 项视觉 AI 质检面板 (CHK-025)</strong>
-            <el-tag :type="checkStatusTagType(selectedDetail.visual_precheck_status)" size="small">
-              {{ checkStatusLabel(selectedDetail.visual_precheck_status) }}
-            </el-tag>
-            <el-tag
-              v-if="visualTicketNo"
-              type="warning"
-              effect="dark"
-              size="small"
-              data-testid="chk025-ticket-badge"
-            >
-              CHK-025 · {{ visualTicketNo }}
-            </el-tag>
-          </div>
-          <div class="visual-4-grid" data-testid="visual-4-grid">
-            <div
-              v-for="card in selectedVisualCards"
-              :key="card.key"
-              class="visual-card"
-              :class="`visual-card--${card.status.toLowerCase()}`"
-              :data-testid="`visual-card-${card.key}`"
-            >
-              <div class="visual-card-head">
-                <strong>{{ card.label }}</strong>
-                <el-tag
-                  size="small"
-                  :type="card.status === 'PASS' || card.status === 'EXEMPTED' ? 'success' : card.status === 'FAIL' ? 'danger' : 'warning'"
-                >
-                  {{ card.status }}
-                </el-tag>
-              </div>
-              <p class="visual-card-reason">{{ card.detail || '待视觉引擎检测' }}</p>
-              <el-tag v-if="card.ticketNo" size="small" type="warning" effect="dark">
-                CHK-025 · {{ card.ticketNo }}
-              </el-tag>
-            </div>
-          </div>
-
-          <!-- 视觉主管 / 总经理 OCR 误报留痕豁免 -->
-          <div
-            v-if="canVisualOverride && selectedDetail.visual_precheck_status === 'INTERCEPTED'"
-            class="override-box"
-            data-testid="visual-override-box"
-          >
-            <div class="override-title">视觉主管 / 总经理 OCR 误报留痕豁免通道 (REQ-024)</div>
-            <div class="override-row">
-              <el-select v-model="overrideCheckKey" style="width: 220px">
-                <el-option
-                  v-for="def in VISUAL_4_DEFS"
-                  :key="def.key"
-                  :label="def.label"
-                  :value="def.key"
-                />
-              </el-select>
-              <el-input
-                v-model="overrideReason"
-                placeholder="填写人工复核确认依据（≥4 字，写入不可篡改审计日志）"
-                data-testid="visual-override-reason-input"
-              />
-              <el-button
-                type="warning"
-                :loading="prechecking"
-                data-testid="visual-override-submit-btn"
-                @click="handleRunPrecheck([selectedDetail.id], true)"
-              >
-                留痕复核豁免重检
-              </el-button>
-            </div>
-          </div>
-        </div>
-      </template>
-    </section>
+    <!-- 浮动批量操作条 -->
+    <AjBulkActionBar :count="selectedListingIds.length" label="条草稿" @clear="clearSelection">
+      <button
+        v-perm="'ops:listing:precheck'"
+        type="button"
+        @click="handleRunPrecheck()"
+      >
+        执行 12+4 双检
+      </button>
+      <button
+        v-perm="'ops:listing:publish'"
+        type="button"
+        @click="handleBatchPublish()"
+      >
+        批量发布合规草稿
+      </button>
+    </AjBulkActionBar>
 
     <!-- 批量上架进度与结果抽屉 (API-022) -->
     <el-drawer
@@ -1305,14 +1465,13 @@ onMounted(() => {
     >
       <el-skeleton v-if="publishing" :rows="5" animated />
 
-      <!-- 42216 全部拦截硬拒绝横幅 -->
       <div
         v-else-if="interceptedBatchError"
-        class="batch-42216-banner"
+        class="aj-callout aj-callout--danger"
         data-testid="publish-42216-banner"
       >
         <strong>42216 批量上架硬拦截：{{ interceptedBatchError.message }}</strong>
-        <p>所选草稿全部未通过 12+4 前置双检，严禁导出平台上传包！</p>
+        <p class="callout-desc">所选草稿全部未通过 12+4 前置双检，严禁导出平台上传包！</p>
         <div
           v-for="item in interceptedBatchError.intercepted_list"
           :key="item.listing_id"
@@ -1325,12 +1484,14 @@ onMounted(() => {
 
       <template v-else-if="lastPublishResponse">
         <div class="publish-summary-row">
-          <el-tag type="success" effect="dark">
-            《上架完成清单》 {{ lastPublishResponse.published_list.length }} 条
-          </el-tag>
-          <el-tag type="danger" effect="dark">
-            《异常拦截清单》 {{ lastPublishResponse.intercepted_list.length }} 条
-          </el-tag>
+          <StatusBadge
+            status="success"
+            :label="`《上架完成清单》 ${lastPublishResponse.published_list.length} 条`"
+          />
+          <StatusBadge
+            status="danger"
+            :label="`《异常拦截清单》 ${lastPublishResponse.intercepted_list.length} 条`"
+          />
           <el-button
             v-if="lastPublishResponse.export_file_url || lastPublishResponse.export_package_name"
             type="primary"
@@ -1361,13 +1522,16 @@ onMounted(() => {
           :data-testid="`published-item-${item.listing_id}`"
         >
           <div>
-            <strong>{{ item.spu_code }} · {{ channelLabel(item.channel_code) }}</strong>
-            <div class="item-meta">平台商品 ID：{{ item.platform_item_id || '坑位包回填' }}</div>
+            <div class="item-head-inline">
+              <strong class="aj-num">{{ item.spu_code }}</strong>
+              <AjChannelChip :channel="item.channel_code" size="sm" />
+            </div>
+            <div class="item-meta aj-num">平台商品 ID：{{ item.platform_item_id || '坑位包回填' }}</div>
           </div>
-          <el-tag type="success" size="small">坑位回填 OK</el-tag>
+          <StatusBadge status="success" label="坑位回填 OK" />
         </div>
 
-        <h4 class="drawer-sub-title" style="margin-top: 16px">
+        <h4 class="drawer-sub-title drawer-sub-title--mt">
           《异常拦截清单》（绝对禁止导出平台上传包）
         </h4>
         <div v-if="lastPublishResponse.intercepted_list.length === 0" class="empty-hint">
@@ -1380,7 +1544,10 @@ onMounted(() => {
           :data-testid="`intercepted-item-${item.listing_id}`"
         >
           <div class="intercepted-head">
-            <strong>{{ item.spu_code }} · {{ channelLabel(item.channel_code) }}</strong>
+            <div class="item-head-inline">
+              <strong class="aj-num">{{ item.spu_code }}</strong>
+              <AjChannelChip :channel="item.channel_code" size="sm" />
+            </div>
             <el-button
               link
               type="primary"
@@ -1436,7 +1603,7 @@ onMounted(() => {
           />
         </el-form-item>
         <el-button
-          type="danger"
+          type="primary"
           :loading="patrolling"
           data-testid="run-patrol-bypass-btn"
           @click="handleRunBypassPatrol"
@@ -1450,30 +1617,28 @@ onMounted(() => {
         class="patrol-ticket-list"
         data-testid="patrol-bypass-results"
       >
-        <h4>捕获的绕过发布违规链接 (CHK-027)</h4>
+        <h4 class="drawer-sub-title">捕获的绕过发布违规链接 (CHK-027)</h4>
         <div
           v-for="finding in patrolFindings"
           :key="`${finding.ticket_no}-${finding.spu_code}`"
           class="patrol-ticket-card"
         >
           <div class="patrol-ticket-head">
-            <strong>{{ finding.spu_code }} · {{ channelLabel(finding.channel_code) }}</strong>
-            <el-tag type="warning" effect="dark" size="small">
-              CHK-027 · {{ finding.ticket_no }}
-            </el-tag>
+            <div class="item-head-inline">
+              <strong class="aj-num">{{ finding.spu_code }}</strong>
+              <AjChannelChip :channel="finding.channel_code" size="sm" />
+            </div>
+            <StatusBadge status="warning" :label="`CHK-027 · ${finding.ticket_no}`" />
           </div>
           <p class="patrol-ticket-reason">{{ finding.reason }}</p>
         </div>
         <div v-if="patrolFindings.length === 0 && patrolTicketNos.length > 0" class="ticket-chips">
-          <el-tag
+          <StatusBadge
             v-for="tno in patrolTicketNos"
             :key="tno"
-            type="warning"
-            effect="dark"
-            size="small"
-          >
-            CHK-027 · {{ tno }}
-          </el-tag>
+            status="warning"
+            :label="`CHK-027 · ${tno}`"
+          />
         </div>
       </div>
     </el-drawer>
@@ -1552,144 +1717,197 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.channel-listing-page {
+.listing-filter-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.channel-chip-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ch-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--aj-r-sm);
+  border: 1px solid var(--aj-line-strong);
+  background-color: var(--aj-surface);
+  color: var(--aj-ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--aj-dur-hover) var(--aj-ease-standard),
+    border-color var(--aj-dur-hover) var(--aj-ease-standard),
+    transform var(--aj-dur-press) var(--aj-ease-standard);
+}
+
+.ch-filter-btn--chip {
+  padding: 3px;
+  border-color: transparent;
+  background-color: transparent;
+}
+
+.ch-filter-btn.is-active {
+  border-color: var(--aj-ink);
+  background-color: var(--aj-ink);
+  color: var(--aj-on-hero);
+}
+
+.ch-filter-btn--chip.is-active {
+  background-color: var(--aj-surface);
+  border-color: var(--aj-ink);
+  box-shadow: var(--aj-e1);
+}
+
+.ch-filter-btn:active {
+  transform: scale(0.97);
+}
+
+.filter-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.aj-seg-inline {
+  display: inline-flex;
+  align-items: center;
+  background-color: var(--aj-surface-sunken);
+  border-radius: var(--aj-r-full);
+  padding: 3px;
+  box-shadow: inset 0 0 0 1px var(--aj-line);
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.aj-seg-inline__item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--aj-r-full);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--aj-ink-2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--aj-dur-state) var(--aj-ease-standard),
+    color var(--aj-dur-state) var(--aj-ease-standard),
+    box-shadow var(--aj-dur-state) var(--aj-ease-standard);
+}
+
+.aj-seg-inline__item.is-active {
+  background-color: var(--aj-surface);
+  color: var(--aj-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(31, 31, 31, 0.1);
+}
+
+.sr-only-radio {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.seg-count {
+  font-size: 11.5px;
+  color: var(--aj-ink-3);
+}
+
+.draft-generator-panel {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
-.page-hero {
-  padding: 18px 22px;
-  background: linear-gradient(135deg, #ffffff 0%, #f5f3ff 100%);
-  border: 1px solid #ddd6fe;
-  border-radius: 12px;
+.gen-head-left {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
-.hero-tags {
+.gen-controls {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
-.page-id-badge {
-  font-size: 12px;
-  font-weight: 700;
-  color: #6d28d9;
-  background: #ede9fe;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
-.rule-badge {
-  font-size: 12px;
-  font-weight: 600;
-  color: #b91c1c;
-  background: #fee2e2;
-  padding: 2px 10px;
-  border-radius: 999px;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.pipeline-steps {
-  margin-top: 10px;
+.gen-channel-checks {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
-.step-pill {
-  font-size: 12px;
-  font-weight: 600;
-  color: #334155;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  padding: 4px 10px;
-  border-radius: 999px;
+.aj-callout {
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.step-arrow {
-  color: #64748b;
-  font-weight: 700;
+.aj-callout--danger {
+  background-color: var(--aj-risk-high-tint);
+  color: var(--aj-risk-high-ink);
+  border: 1px solid rgba(229, 72, 77, 0.25);
 }
 
-.draft-generator-card {
-  padding: 16px 18px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+.aj-callout--warning {
+  background-color: var(--aj-sun-tint);
+  color: var(--aj-sun-ink);
+  border: 1px solid rgba(255, 184, 0, 0.35);
+}
+
+.callout-desc {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.skipped-list {
+  margin: 2px 0 0 18px;
+  padding: 0;
+}
+
+.degraded-panel {
+  border: 1px solid rgba(255, 184, 0, 0.45);
+  background-color: var(--aj-sun-tint);
+  color: var(--aj-sun-ink);
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.gen-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.gen-hint {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.gen-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-
-.precondition-error-banner {
-  padding: 10px 14px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
-  border-radius: 8px;
-  color: #991b1b;
-  font-size: 13px;
-}
-
-.precondition-warn-banner {
-  padding: 10px 14px;
-  background: #fffbeb;
-  border: 1px solid #fbbf24;
-  border-radius: 8px;
-  color: #92400e;
-  font-size: 13px;
-}
-
-.skipped-list {
-  margin: 6px 0 0 18px;
-  padding: 0;
-}
-
-.ai-degraded-banner {
-  padding: 16px 18px;
-  background: #fffbeb;
-  border: 2px solid #f59e0b;
-  border-radius: 12px;
-  color: #92400e;
-}
-
 .degraded-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 15px;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 14px;
 }
 
 .degraded-desc {
-  margin: 6px 0 12px;
+  margin: 0;
   font-size: 13px;
+  color: var(--aj-ink-2);
 }
 
 .manual-checklist-grid {
@@ -1700,93 +1918,35 @@ onMounted(() => {
 
 .manual-checklist-card {
   padding: 10px 12px;
-  background: #ffffff;
-  border: 1px solid #fcd34d;
-  border-radius: 8px;
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
+  border-radius: var(--aj-r-md);
 }
 
 .checklist-guidance {
   margin-top: 4px;
   font-size: 12px;
-  color: #475569;
+  color: var(--aj-ink-2);
 }
 
-.toolbar-card {
-  padding: 14px 16px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+.listing-workspace {
+  align-items: start;
+}
+
+.listing-table-panel {
+  min-width: 0;
+}
+
+.garment-col-wrap {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-
-.tab-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.batch-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.table-card {
-  padding: 16px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-}
-
-.pager-bar {
-  margin-top: 14px;
-  display: flex;
-  justify-content: flex-end;
-}
-
-.spu-channel-cell {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.shop-sub {
-  margin-top: 3px;
-  font-size: 12px;
-  color: #64748b;
-}
-
-.listing-title {
-  font-size: 13px;
-  color: #0f172a;
-}
-
-.ticket-chips {
-  margin-top: 4px;
-  display: flex;
-  flex-wrap: wrap;
   gap: 4px;
 }
 
-.platform-id {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  color: #0f766e;
-}
-
-.muted {
-  color: #94a3b8;
+.ticket-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .row-actions {
@@ -1795,38 +1955,113 @@ onMounted(() => {
   gap: 6px;
 }
 
-.precheck-detail-card {
-  padding: 18px 20px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+.pager-bar {
+  margin-top: 14px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.precheck-detail-panel {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+  min-width: 0;
+}
+
+.precheck-empty-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 240px;
+  gap: 6px;
+}
+
+.empty-panel-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--aj-ink);
 }
 
 .detail-top {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: 10px;
 }
 
-.detail-top h3 {
+.detail-top__info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.detail-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.detail-meta-line {
+  font-size: 12.5px;
+  color: var(--aj-ink-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.intercept-callout-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.intercept-dot {
+  background-color: var(--aj-risk-high);
+}
+
+.intercept-callout-detail {
   margin: 0;
-  font-size: 16px;
-  color: #0f172a;
+  font-size: 12.5px;
+  color: var(--aj-risk-high-ink);
 }
 
-.detail-sub {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #64748b;
+.ai-precheck-card {
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-precheck-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .detail-top-actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.appeal-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--aj-cobalt-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .section-block {
@@ -1838,114 +2073,129 @@ onMounted(() => {
 .section-title-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--aj-ink);
 }
 
 .attr-12-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .attr-cell {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
+  padding: 9px 11px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
   font-size: 12px;
 }
 
 .attr-cell--pass {
-  background: #f0fdf4;
-  border-color: #86efac;
-  color: #166534;
+  background-color: var(--aj-emerald-tint);
+  border-color: rgba(0, 166, 126, 0.25);
+  color: var(--aj-emerald-ink);
 }
 
 .attr-cell--fail {
-  background: #fef2f2;
-  border-color: #f87171;
-  color: #991b1b;
+  background-color: var(--aj-risk-high-tint);
+  border-color: rgba(229, 72, 77, 0.35);
+  color: var(--aj-risk-high-ink);
 }
 
-.attr-cell--exempt_domestic {
-  background: #f8fafc;
-  border-color: #cbd5e1;
-  color: #475569;
-}
-
+.attr-cell--exempt_domestic,
 .attr-cell--pending {
-  background: #f8fafc;
-  color: #64748b;
+  color: var(--aj-ink-2);
 }
 
 .attr-cell-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-weight: 700;
+  font-weight: 600;
+}
+
+.icon-pass {
+  color: var(--aj-emerald);
+}
+
+.icon-fail {
+  color: var(--aj-risk-high);
 }
 
 .attr-cell-reason {
-  margin-top: 4px;
-  font-size: 11px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.4;
 }
 
 .visual-4-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: 1fr;
+  gap: 8px;
 }
 
 .visual-card {
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
 }
 
 .visual-card--pass,
 .visual-card--exempted {
-  background: #f0fdf4;
-  border-color: #86efac;
+  background-color: var(--aj-emerald-tint);
+  border-color: rgba(0, 166, 126, 0.25);
 }
 
 .visual-card--fail {
-  background: #fef2f2;
-  border-color: #f87171;
+  background-color: var(--aj-risk-high-tint);
+  border-color: rgba(229, 72, 77, 0.35);
 }
 
-.visual-card--pending,
 .visual-card--pending_manual {
-  background: #fffbeb;
-  border-color: #fcd34d;
+  background-color: var(--aj-sun-tint);
+  border-color: rgba(255, 184, 0, 0.35);
 }
 
 .visual-card-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--aj-ink);
 }
 
 .visual-card-reason {
   margin: 6px 0;
   font-size: 12px;
-  color: #334155;
+  color: var(--aj-ink-2);
 }
 
 .override-box {
   padding: 12px 14px;
-  background: #fffbeb;
-  border: 1px solid #fcd34d;
-  border-radius: 8px;
+  background-color: var(--aj-sun-tint);
+  border: 1px solid rgba(255, 184, 0, 0.45);
+  border-radius: var(--aj-r-md);
+}
+
+.override-box.is-highlighted {
+  box-shadow: 0 0 0 2px var(--aj-sun);
 }
 
 .override-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: #92400e;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aj-sun-ink);
   margin-bottom: 8px;
 }
 
 .override-row {
   display: flex;
+  flex-direction: column;
   gap: 8px;
 }
 
@@ -1960,13 +2210,24 @@ onMounted(() => {
 .drawer-sub-title {
   margin: 0 0 8px;
   font-size: 14px;
-  color: #0f172a;
+  font-weight: 600;
+  color: var(--aj-ink);
+}
+
+.drawer-sub-title--mt {
+  margin-top: 16px;
 }
 
 .empty-hint {
-  font-size: 12px;
-  color: #94a3b8;
+  font-size: 12.5px;
+  color: var(--aj-ink-3);
   margin-bottom: 10px;
+}
+
+.item-head-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .published-item-card {
@@ -1974,25 +2235,25 @@ onMounted(() => {
   justify-content: space-between;
   align-items: center;
   padding: 10px 12px;
-  background: #f0fdf4;
-  border: 1px solid #86efac;
-  border-radius: 8px;
+  background-color: var(--aj-emerald-tint);
+  border: 1px solid rgba(0, 166, 126, 0.25);
+  border-radius: var(--aj-r-md);
   margin-bottom: 8px;
 }
 
 .item-meta {
   margin-top: 3px;
   font-size: 12px;
-  color: #475569;
+  color: var(--aj-ink-2);
 }
 
 .intercepted-item-card {
   padding: 10px 12px;
-  background: #fef2f2;
-  border: 1px solid #fca5a5;
-  border-radius: 8px;
+  background-color: var(--aj-risk-high-tint);
+  border: 1px solid rgba(229, 72, 77, 0.3);
+  border-radius: var(--aj-r-md);
   margin-bottom: 8px;
-  color: #991b1b;
+  color: var(--aj-risk-high-ink);
 }
 
 .intercepted-head {
@@ -2006,18 +2267,10 @@ onMounted(() => {
   font-size: 12px;
 }
 
-.batch-42216-banner {
-  padding: 14px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
-  border-radius: 10px;
-  color: #991b1b;
-}
-
 .patrol-intro {
   margin: 0 0 14px;
   font-size: 13px;
-  color: #475569;
+  color: var(--aj-ink-2);
   line-height: 1.6;
 }
 
@@ -2027,9 +2280,9 @@ onMounted(() => {
 
 .patrol-ticket-card {
   padding: 10px 12px;
-  background: #fffbeb;
-  border: 1px solid #f59e0b;
-  border-radius: 8px;
+  background-color: var(--aj-sun-tint);
+  border: 1px solid rgba(255, 184, 0, 0.4);
+  border-radius: var(--aj-r-md);
   margin-bottom: 8px;
 }
 
@@ -2037,12 +2290,13 @@ onMounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
 }
 
 .patrol-ticket-reason {
   margin: 6px 0 0;
   font-size: 12px;
-  color: #78350f;
+  color: var(--aj-sun-ink);
 }
 
 .drawer-footer {

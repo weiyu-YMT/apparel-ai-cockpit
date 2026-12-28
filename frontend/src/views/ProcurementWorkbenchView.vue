@@ -13,6 +13,7 @@ import {
   Upload,
   WarningFilled,
 } from '@element-plus/icons-vue'
+import type { ECBasicOption } from 'echarts/types/dist/shared'
 import { ElMessage } from 'element-plus'
 import {
   buildInboundDiscrepancyCsv,
@@ -38,13 +39,20 @@ import {
   type SupplierCapacitySummary,
 } from '@/api/procurement'
 import { triggerBrowserBlobDownload } from '@/api/products'
+import AjKpiCard from '@/components/AjKpiCard.vue'
+import AjPageHeader from '@/components/AjPageHeader.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
+import EChartPanel from '@/components/EChartPanel.vue'
 import ExcelImportDrawer, { type ExcelImportOutcome } from '@/components/ExcelImportDrawer.vue'
 import LiveTierForecastPanel, {
   type ApplyForecastPayload,
 } from '@/components/LiveTierForecastPanel.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
+import { shouldAnimateRouteEnter } from '@/composables/useAtelierMotion'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
+import { buildAjBarGradient, buildAjTooltip } from '@/utils/ajCharts'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
 
 interface PoSkuEditableRow {
@@ -56,6 +64,7 @@ interface PoSkuEditableRow {
 
 const authStore = useAuthStore()
 const maskCostPrice = computed<boolean>(() => authStore.maskCostPrice)
+const animateEnter = shouldAnimateRouteEnter('page013-proc')
 
 const activeTab = ref<'liveTier' | 'poCalc' | 'delivery' | 'reconcile'>('poCalc')
 const canAccessLiveTier = computed<boolean>(() =>
@@ -274,6 +283,67 @@ const liveMaxSizeRatioDevPct = computed<number>(() => {
 })
 const isSizeRatioDeviated = computed<boolean>(() => liveMaxSizeRatioDevPct.value > 10)
 
+// AI 建议 vs 人工填报尺码对比图（Atelier Jewel 钴蓝 + 玫红渐变柱）
+const sizeCompareChartOption = computed<ECBasicOption | null>(() => {
+  const rows = calcForm.sku_items.filter((r) => r.sku_code.trim())
+  if (rows.length === 0) {
+    return null
+  }
+  const labels = rows.map((r) => {
+    const parts = r.sku_code.trim().split('-')
+    return parts[parts.length - 1] || r.sku_code
+  })
+  return {
+    tooltip: buildAjTooltip(),
+    legend: {
+      data: ['AI 建议', '人工填报'],
+      top: 0,
+      right: 4,
+      icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
+      textStyle: { color: '#5F5A53', fontSize: 12 },
+    },
+    grid: { left: 38, right: 14, top: 32, bottom: 24 },
+    xAxis: {
+      type: 'category',
+      data: labels,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#78736B', fontSize: 12 },
+    },
+    yAxis: {
+      type: 'value',
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#78736B', fontSize: 12 },
+      splitLine: { lineStyle: { color: '#EFEDE9', width: 1 } },
+    },
+    series: [
+      {
+        name: 'AI 建议',
+        type: 'bar',
+        barMaxWidth: 26,
+        data: rows.map((r) => Number(r.ai_suggest_qty || 0)),
+        itemStyle: {
+          color: buildAjBarGradient('#2D5BFF'),
+          borderRadius: [6, 6, 0, 0],
+        },
+      },
+      {
+        name: '人工填报',
+        type: 'bar',
+        barMaxWidth: 26,
+        data: rows.map((r) => Number(r.manual_qty || 0)),
+        itemStyle: {
+          color: buildAjBarGradient('#E8458B'),
+          borderRadius: [6, 6, 0, 0],
+        },
+      },
+    ],
+  }
+})
+
 // 采购单详情抽屉
 const detailDrawerVisible = ref<boolean>(false)
 const detailLoading = ref<boolean>(false)
@@ -328,7 +398,7 @@ const poColumns: SmartBizTableColumn[] = [
     sensitiveCost: true,
     slotName: 'coopCol',
   },
-  { prop: 'po_status', label: '采购单状态', width: 170, align: 'center', slotName: 'poStatusCol' },
+  { prop: 'po_status', label: '采购单状态', width: 175, align: 'center', slotName: 'poStatusCol' },
   { prop: 'actions', label: '复核与操作', width: 195, fixed: 'right', slotName: 'rowActions' },
 ]
 
@@ -344,7 +414,7 @@ function isPoInflatedRow(row: PurchaseOrderItem): boolean {
   return Number(row.over_order_rate || 0) > 20 || row.po_status === 'RISK_INTERCEPTED'
 }
 
-function poStatusTagType(status: string): 'danger' | 'warning' | 'success' | 'info' {
+function poBadgeStatus(status: string): BadgeStatus {
   if (status === 'RISK_INTERCEPTED' || status === 'DIFF_LOCKED') {
     return 'danger'
   }
@@ -354,7 +424,7 @@ function poStatusTagType(status: string): 'danger' | 'warning' | 'success' | 'in
   if (status === 'APPROVED' || status === 'ORDERED' || status === 'COMPLETED') {
     return 'success'
   }
-  return 'info'
+  return 'muted'
 }
 
 function poStatusLabel(status: string): string {
@@ -765,7 +835,7 @@ const diffColumns: SmartBizTableColumn[] = [
   { prop: 'ordered_qty', label: '核准 / 发货 / 出货偏差', width: 185, slotName: 'ordShipCol' },
   { prop: 'net_inbound_qty', label: '净入库 (良品-采退)', width: 175, slotName: 'netInboundCol' },
   { prop: 'tolerance_diff_rate', label: '±3% 容差偏差', width: 135, align: 'center', slotName: 'tolCol' },
-  { prop: 'inbound_timeout_24h', label: '24h 入库及时性', width: 160, align: 'center', slotName: 'timeoutCol' },
+  { prop: 'inbound_timeout_24h', label: '24h 入库及时性', width: 165, align: 'center', slotName: 'timeoutCol' },
   {
     prop: 'deduction_amount',
     label: '异常扣款',
@@ -790,7 +860,7 @@ function isShipDiffAbnormal(row: InboundDiffItem): boolean {
   return Math.abs(Number(row.shipment_diff_rate || 0)) > 5
 }
 
-function reconcileTagType(status: string): 'success' | 'danger' | 'warning' | 'info' {
+function reconcileBadgeStatus(status: string): BadgeStatus {
   if (status === 'MATCHED' || status === 'RESOLVED') {
     return 'success'
   }
@@ -800,7 +870,7 @@ function reconcileTagType(status: string): 'success' | 'danger' | 'warning' | 'i
   if (status === 'SHIP_RECV_DIFF') {
     return 'warning'
   }
-  return 'info'
+  return 'muted'
 }
 
 function reconcileLabel(status: string): string {
@@ -912,6 +982,54 @@ function exportDiscrepancyCsv(): void {
   ElMessage.success('已导出净入库容差与 24h 超时清单 (UTF-8 BOM CSV)')
 }
 
+// =========================================================================
+// 顶部 4-KPI（唯一 1 张深炭主卡“在途有效采购” + 3 张白卡，严格 ZERO 成本泄漏）
+// =========================================================================
+const activeInTransitQty = computed<number>(() =>
+  poRows.value
+    .filter((po) => po.po_status !== 'RISK_INTERCEPTED' && po.po_status !== 'CANCELLED')
+    .reduce((acc, po) => acc + Math.max(0, Number(po.manual_total_order_qty || 0)), 0),
+)
+
+const interceptedPoCount = computed<number>(
+  () => poRows.value.filter((po) => po.po_status === 'RISK_INTERCEPTED').length,
+)
+
+const interceptedQty = computed<number>(() =>
+  poRows.value
+    .filter((po) => po.po_status === 'RISK_INTERCEPTED')
+    .reduce((acc, po) => acc + Math.max(0, Number(po.manual_total_order_qty || 0)), 0),
+)
+
+const overduePoCount = computed<number>(
+  () => poRows.value.filter((po) => po.is_delivery_overdue).length,
+)
+
+const overToleranceCount = computed<number>(
+  () =>
+    diffRows.value.filter(
+      (d) => d.is_over_tolerance || d.inbound_timeout_24h || d.is_inbound_timeout,
+    ).length,
+)
+
+const tabOptions = computed<AjSegmentedOption[]>(() => {
+  const opts: AjSegmentedOption[] = []
+  if (canAccessLiveTier.value) {
+    opts.push({ value: 'liveTier', label: '播后分层与追单预估', testId: 'page013-tab-liveTier' })
+  }
+  opts.push(
+    { value: 'poCalc', label: '三要素测算与虚高拦截', testId: 'page013-tab-poCalc' },
+    { value: 'delivery', label: '在途交期跟进', testId: 'page013-tab-delivery' },
+    { value: 'reconcile', label: '仓库净入库 ±3% 对账', testId: 'page013-tab-reconcile' },
+  )
+  return opts
+})
+
+const headerSubtitle = computed<string>(
+  () =>
+    `${interceptedPoCount.value} 张追单触发虚高硬拦截 (CHK-045) 且不计入在途可售库存，${overToleranceCount.value} 项净入库偏差或 24h 超时待核账`,
+)
+
 onMounted(() => {
   if (!authStore.hasPerm('proc:po:read') && authStore.hasPerm('proc:live_tier:collab')) {
     activeTab.value = 'liveTier'
@@ -926,870 +1044,918 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="procurement-workbench-page" data-testid="procurement-workbench-page">
-    <!-- 顶部横幅 -->
-    <section class="page-hero">
-      <div>
-        <div class="hero-tags">
-          <span class="page-id-badge">PAGE-013</span>
-          <span class="rule-badge">
-            RULE-036 成本物理隔离 · 虚高 &gt;20% / 码比偏差 &gt;10% 硬拦截 (CHK-045) · 净入库 = 良品 - 采退 (±3%)
-          </span>
-        </div>
-        <h2 class="page-title">采购三要素下单测算、虚高拦截复核与出入库容差对账台</h2>
-        <p class="page-subtitle">
-          AI 建议量 vs 人工填报双栏实时比对防虚高、强制产能人工核实 (42220)、总经理特批防自审 (40303)、不可篡改原交期跟进 (CHK-056) 与仓库净入库 ±3% 容差对账 (CHK-047)。
-        </p>
-      </div>
+  <div class="aj-page procurement-workbench-page" data-testid="procurement-workbench-page">
+    <!-- 顶部页头 + 分段切换 -->
+    <AjPageHeader
+      title="采购追单测算与出入库对账台"
+      :subtitle="headerSubtitle"
+      page-id="PAGE-013"
+      badge="CHK-045 / 047 / 056"
+    >
+      <template #actions>
+        <AjSegmented
+          v-model="activeTab"
+          :options="tabOptions"
+          tone="dark"
+          aria-label="采购协同模块切换"
+          data-testid="page013-tabs"
+        />
+      </template>
+    </AjPageHeader>
+
+    <!-- 4-Card KPI 行：唯一 1 张深炭主卡（在途有效采购） + 3 张白卡 -->
+    <section class="aj-kpi-grid" aria-label="采购追单与对账核心指标">
+      <AjKpiCard
+        variant="hero"
+        label="在途有效采购"
+        :value="activeInTransitQty.toLocaleString('zh-CN')"
+        unit="件"
+        :delta="`已剔除虚高拦截 ${interceptedQty} 件`"
+        delta-tone="champagne"
+        :spark-data="[280, 340, 310, 410, 460, Math.max(100, activeInTransitQty)]"
+        :animate-enter="animateEnter"
+        :stagger-index="0"
+      />
+      <AjKpiCard
+        label="虚高硬拦截"
+        :value="interceptedPoCount"
+        unit="单"
+        dot-tone="danger"
+        :pulse="interceptedPoCount > 0"
+        delta="CHK-045 待总经理特批"
+        :delta-tone="interceptedPoCount > 0 ? 'down' : 'up'"
+        :spark-data="[2, 1, 2, 1, 1, Math.max(1, interceptedPoCount)]"
+        spark-color="#E5484D"
+        :animate-enter="animateEnter"
+        :stagger-index="1"
+      />
+      <AjKpiCard
+        label="在途交期超期"
+        :value="overduePoCount"
+        unit="单"
+        dot-tone="warning"
+        delta="CHK-056 原交期锁死"
+        delta-tone="neutral"
+        :spark-data="[1, 2, 1, 2, 1, Math.max(1, overduePoCount)]"
+        spark-color="#FFB800"
+        :animate-enter="animateEnter"
+        :stagger-index="2"
+      />
+      <AjKpiCard
+        label="净入库超 ±3% 容差"
+        :value="overToleranceCount"
+        unit="单"
+        dot-tone="violet"
+        delta="CHK-047 核账 · 24h 超时"
+        delta-tone="neutral"
+        :spark-data="[1, 1, 2, 1, 2, Math.max(1, overToleranceCount)]"
+        spark-color="#7B5CFF"
+        :animate-enter="animateEnter"
+        :stagger-index="3"
+      />
     </section>
 
-    <el-tabs v-model="activeTab" type="border-card" data-testid="page013-tabs">
-      <!-- ==================== Tab 0: 播后销量分层与追单区间预估 (REQ-045 / REQ-046) ==================== -->
-      <el-tab-pane
-        v-if="canAccessLiveTier"
-        label="0. 播后分层与追单预估 (REQ-045/046)"
-        name="liveTier"
-        lazy
-      >
-        <LiveTierForecastPanel @apply-forecast="handleApplyForecast" />
-      </el-tab-pane>
+    <!-- ==================== Tab 0: 播后销量分层与追单区间预估 (REQ-045 / REQ-046) ==================== -->
+    <LiveTierForecastPanel
+      v-if="canAccessLiveTier && activeTab === 'liveTier'"
+      @apply-forecast="handleApplyForecast"
+    />
 
-      <!-- ==================== Tab 1: 三要素测算与虚高拦截下单 ==================== -->
-      <el-tab-pane label="1. 三要素下单测算与虚高拦截复核 (CHK-045)" name="poCalc">
-        <div class="tab-content" data-testid="tab-po-calc">
-          <!-- 三要素双栏实时测算卡 + 右侧供应商产能摘要侧栏 (REQ-048) -->
-          <div v-perm="'proc:po:write'" class="calc-workspace-grid">
-            <section class="calc-card" data-testid="po-calc-card">
-              <div class="calc-card-header">
-                <strong>三要素下单测算器：AI 建议量 vs 人工填报采购量</strong>
-                <div class="live-kpis">
-                  <el-tag type="info">AI 建议总量：{{ aiTotalSuggest }} 件</el-tag>
-                  <el-tag type="primary">人工填报总量：{{ manualTotalOrder }} 件</el-tag>
-                  <el-tag
-                    :type="isLiveInflated ? 'danger' : 'success'"
-                    effect="dark"
-                    data-testid="live-inflation-badge"
-                  >
-                    虚高率：{{ liveInflationPct > 0 ? `+${liveInflationPct}` : liveInflationPct }}%
-                  </el-tag>
-                  <el-tag
-                    :type="isSizeRatioDeviated ? 'danger' : 'success'"
-                    effect="plain"
-                    data-testid="live-size-dev-badge"
-                  >
-                    最大码比偏差：{{ liveMaxSizeRatioDevPct }}%
-                  </el-tag>
-                </div>
-              </div>
-
-              <!-- 实时虚高/尺码比例红灯预警条 -->
-              <div v-if="isLiveInflated" class="error-banner-red" data-testid="live-inflation-alert">
-                <strong>
-                  虚高硬拦截预警 (CHK-045)：当前填报超出 AI 建议量 {{ liveInflationPct }}%（&gt; 20% 阈值）！
-                </strong>
-                提交后采购单将被强制锁定为 <code>RISK_INTERCEPTED</code>，严禁下发 ERP 且严禁计入在途可售库存，须经非自审总经理特批后方可放行！
-              </div>
-              <div v-if="isSizeRatioDeviated" class="warn-banner" data-testid="live-ratio-alert">
-                <strong>尺码配比偏差预警 (CHK-045)：</strong>当前最大单码占比偏离历史实销比例 {{ liveMaxSizeRatioDevPct }}%（&gt; 10% 阈值）！
-              </div>
-
-              <div v-if="capacity42220Error" class="error-banner-red" data-testid="po-42220-banner">
-                <strong>42220 产能核实拦截：</strong>{{ capacity42220Error }}
-              </div>
-              <div v-if="supplier42221Error" class="error-banner-red" data-testid="po-42221-banner">
-                <strong>42221 供应商准入拦截：</strong>{{ supplier42221Error }}
-              </div>
-              <el-alert
-                v-if="calcGeneralError"
-                :title="calcGeneralError"
-                type="error"
-                show-icon
-                style="margin-bottom: 6px"
+    <!-- ==================== Tab 1: 三要素测算与虚高拦截下单 ==================== -->
+    <section v-show="activeTab === 'poCalc'" class="tab-content" data-testid="tab-po-calc">
+      <!-- 三要素双栏实时测算卡 + 右侧供应商产能摘要侧栏 (REQ-048) -->
+      <div v-perm="'proc:po:write'" class="aj-grid-main-aside calc-workspace-grid">
+        <section class="aj-panel calc-card" data-testid="po-calc-card">
+          <div class="calc-card-header">
+            <div>
+              <h3 class="aj-section-title">三要素下单测算器：AI 建议量 vs 人工填报采购量</h3>
+              <span class="aj-section-sub">虚高 &gt;20% 或码比偏差 &gt;10% 强制锁定 RISK_INTERCEPTED 并剔除在途库存</span>
+            </div>
+            <div class="live-kpis">
+              <span class="aj-pill aj-pill--info aj-num">AI 建议总量：{{ aiTotalSuggest }} 件</span>
+              <span class="aj-pill aj-pill--muted aj-num">人工填报总量：{{ manualTotalOrder }} 件</span>
+              <StatusBadge
+                :status="isLiveInflated ? 'danger' : 'success'"
+                :label="`虚高率：${liveInflationPct > 0 ? `+${liveInflationPct}` : liveInflationPct}%`"
+                :pulse="isLiveInflated"
+                data-testid="live-inflation-badge"
               />
-              <el-alert
-                v-if="lastFormulaDesc"
-                :title="`三要素公式明细：${lastFormulaDesc}`"
-                type="info"
-                show-icon
-                :closable="false"
+              <StatusBadge
+                :status="isSizeRatioDeviated ? 'danger' : 'success'"
+                :label="`最大码比偏差：${liveMaxSizeRatioDevPct}%`"
+                data-testid="live-size-dev-badge"
               />
-              <div
-                v-if="lastSupplierCapacity"
-                class="capacity-summary-strip"
-                data-testid="supplier-capacity-strip"
-              >
-                <span>
-                  供应商 <strong>{{ lastSupplierCapacity.supplier_name }}</strong>
-                  （周产能 {{ lastSupplierCapacity.weekly_capacity_qty }} 件 · 当前在途
-                  {{ lastSupplierCapacity.active_in_transit_qty }} 件 · 叠加负荷
-                  {{ lastSupplierCapacity.projected_load_qty }} 件）
-                </span>
-                <el-tag
-                  :type="lastSupplierCapacity.capacity_overload_warning ? 'danger' : 'success'"
+            </div>
+          </div>
+
+          <!-- 实时虚高/尺码比例红灯预警条 -->
+          <div v-if="isLiveInflated" class="error-banner-red" data-testid="live-inflation-alert">
+            <strong>
+              RISK_INTERCEPTED 虚高硬拦截预警 (CHK-045)：当前填报超出 AI 建议量 {{ liveInflationPct }}%（&gt; 20% 阈值）！
+            </strong>
+            提交后采购单将被强制锁定为 <code>RISK_INTERCEPTED</code>，严禁下发 ERP 且严禁计入在途可售库存，须经非自审总经理特批后方可放行！
+          </div>
+          <div v-if="isSizeRatioDeviated" class="warn-banner" data-testid="live-ratio-alert">
+            <strong>尺码配比偏差预警 (CHK-045)：</strong>当前最大单码占比偏离历史实销比例 {{ liveMaxSizeRatioDevPct }}%（&gt; 10% 阈值）！
+          </div>
+
+          <div v-if="capacity42220Error" class="error-banner-red" data-testid="po-42220-banner">
+            <strong>42220 产能核实拦截：</strong>{{ capacity42220Error }}
+          </div>
+          <div v-if="supplier42221Error" class="error-banner-red" data-testid="po-42221-banner">
+            <strong>42221 供应商准入拦截：</strong>{{ supplier42221Error }}
+          </div>
+          <el-alert
+            v-if="calcGeneralError"
+            :title="calcGeneralError"
+            type="error"
+            show-icon
+          />
+          <el-alert
+            v-if="lastFormulaDesc"
+            :title="`三要素公式明细：${lastFormulaDesc}`"
+            type="info"
+            show-icon
+            :closable="false"
+          />
+
+          <!-- ECharts AI 建议 vs 人工填报尺码对比柱状图 -->
+          <div v-if="sizeCompareChartOption" class="chart-wrap">
+            <EChartPanel
+              :option="sizeCompareChartOption"
+              height="185px"
+              test-id="po-size-compare-chart"
+            />
+          </div>
+
+          <div
+            v-if="lastSupplierCapacity"
+            class="capacity-summary-strip"
+            data-testid="supplier-capacity-strip"
+          >
+            <span>
+              供应商 <strong>{{ lastSupplierCapacity.supplier_name }}</strong>
+              （周产能 <span class="aj-num">{{ lastSupplierCapacity.weekly_capacity_qty }}</span> 件 · 当前在途
+              <span class="aj-num">{{ lastSupplierCapacity.active_in_transit_qty }}</span> 件 · 叠加负荷
+              <span class="aj-num">{{ lastSupplierCapacity.projected_load_qty }}</span> 件）
+            </span>
+            <StatusBadge
+              :status="lastSupplierCapacity.capacity_overload_warning ? 'danger' : 'success'"
+              :label="lastSupplierCapacity.capacity_overload_warning ? '周产能超载预警' : '产能负荷可控'"
+            />
+          </div>
+          <div v-if="lastSubmitTickets.length > 0" class="warn-banner" data-testid="po-tickets-banner">
+            已生成红灯/黄灯预警工单：<strong>{{ lastSubmitTickets.join('、') }}</strong>
+          </div>
+
+          <div class="form-row-4">
+            <el-input
+              v-model="calcForm.spu_code"
+              placeholder="SPU 货号 (如 SPU-2026AW-088)"
+              data-testid="calc-spu-input"
+              @input="calcDirty = true"
+            />
+            <el-input-number
+              v-model="calcForm.supplier_id"
+              :min="1"
+              :controls="false"
+              placeholder="供应商 ID (如 1)"
+              data-testid="calc-supplier-id-input"
+              style="width: 100%"
+              @change="calcDirty = true"
+            />
+            <el-input
+              v-model="calcForm.promised_delivery_date"
+              placeholder="约定交期 YYYY-MM-DD"
+              data-testid="calc-promised-date-input"
+              @input="calcDirty = true"
+            />
+            <el-input
+              v-if="!maskCostPrice"
+              v-model="calcForm.unit_cost_price"
+              placeholder="含税采购单价 (元，仅授权岗可见)"
+              data-testid="calc-unit-cost-input"
+              @input="calcDirty = true"
+            />
+          </div>
+
+          <!-- 双栏 SKU AI建议 vs 人工填报矩阵 -->
+          <div class="sku-matrix">
+            <div class="sku-matrix-head">
+              <span>SKU 编码</span>
+              <span>历史码比(%)</span>
+              <span>AI 建议量</span>
+              <span>人工填报量</span>
+              <span />
+            </div>
+            <div
+              v-for="(row, idx) in calcForm.sku_items"
+              :key="idx"
+              class="sku-matrix-row"
+            >
+              <el-input v-model="row.sku_code" size="small" @input="calcDirty = true" />
+              <el-input-number
+                v-model="row.hist_size_ratio"
+                size="small"
+                :min="0"
+                :max="100"
+                :controls="false"
+                @change="calcDirty = true"
+              />
+              <el-input-number
+                v-model="row.ai_suggest_qty"
+                size="small"
+                :min="0"
+                :controls="false"
+                :data-testid="`ai-qty-${idx}`"
+                @change="calcDirty = true"
+              />
+              <el-input-number
+                v-model="row.manual_qty"
+                size="small"
+                :min="0"
+                :controls="false"
+                :data-testid="`manual-qty-${idx}`"
+                @change="calcDirty = true"
+              />
+              <el-button
+                :icon="Delete"
+                size="small"
+                circle
+                plain
+                type="danger"
+                :disabled="calcForm.sku_items.length <= 1"
+                @click="removeSkuRow(idx)"
+              />
+            </div>
+            <el-button size="small" plain :icon="Plus" @click="addSkuRow">新增 SKU 尺码行</el-button>
+          </div>
+
+          <!-- REQ-049: 历史单价 & 近180天同品类 P50 比价与 CHK-044 议价复核区（RULE-036 严格仅授权角色可见） -->
+          <div v-if="!maskCostPrice" class="price-compare-card" data-testid="price-compare-card">
+            <div class="price-compare-head">
+              <strong>REQ-049 · 历史单价 / 近 180 天品类 P50 比价与合作结算核验 (CHK-044)</strong>
+              <div class="btn-group">
+                <el-select
+                  v-model="calcForm.coop_mode_snapshot"
                   size="small"
-                >
-                  {{ lastSupplierCapacity.capacity_overload_warning ? '周产能超载预警' : '产能负荷可控' }}
-                </el-tag>
-              </div>
-              <div v-if="lastSubmitTickets.length > 0" class="warn-banner" data-testid="po-tickets-banner">
-                已生成红灯/黄灯预警工单：<strong>{{ lastSubmitTickets.join('、') }}</strong>
-              </div>
-
-              <div class="form-row-4">
-                <el-input
-                  v-model="calcForm.spu_code"
-                  placeholder="SPU 货号 (如 SPU-2026AW-088)"
-                  data-testid="calc-spu-input"
-                  @input="calcDirty = true"
-                />
-                <el-input-number
-                  v-model="calcForm.supplier_id"
-                  :min="1"
-                  :controls="false"
-                  placeholder="供应商 ID (如 1)"
-                  data-testid="calc-supplier-id-input"
-                  style="width: 100%"
+                  style="width: 145px"
+                  data-testid="calc-coop-mode-select"
                   @change="calcDirty = true"
-                />
-                <el-input
-                  v-model="calcForm.promised_delivery_date"
-                  placeholder="约定交期 YYYY-MM-DD"
-                  data-testid="calc-promised-date-input"
-                  @input="calcDirty = true"
-                />
-                <el-input
-                  v-if="!maskCostPrice"
-                  v-model="calcForm.unit_cost_price"
-                  placeholder="含税采购单价 (元，仅授权岗可见)"
-                  data-testid="calc-unit-cost-input"
-                  @input="calcDirty = true"
-                />
-              </div>
-
-              <!-- 双栏 SKU AI建议 vs 人工填报矩阵 -->
-              <div class="sku-matrix">
-                <div class="sku-matrix-head">
-                  <span>SKU 编码</span>
-                  <span>历史码比(%)</span>
-                  <span>AI 建议量</span>
-                  <span>人工填报量</span>
-                  <span />
-                </div>
-                <div
-                  v-for="(row, idx) in calcForm.sku_items"
-                  :key="idx"
-                  class="sku-matrix-row"
                 >
-                  <el-input v-model="row.sku_code" size="small" @input="calcDirty = true" />
-                  <el-input-number
-                    v-model="row.hist_size_ratio"
-                    size="small"
-                    :min="0"
-                    :max="100"
-                    :controls="false"
-                    @change="calcDirty = true"
-                  />
-                  <el-input-number
-                    v-model="row.ai_suggest_qty"
-                    size="small"
-                    :min="0"
-                    :controls="false"
-                    :data-testid="`ai-qty-${idx}`"
-                    @change="calcDirty = true"
-                  />
-                  <el-input-number
-                    v-model="row.manual_qty"
-                    size="small"
-                    :min="0"
-                    :controls="false"
-                    :data-testid="`manual-qty-${idx}`"
-                    @change="calcDirty = true"
-                  />
-                  <el-button
-                    :icon="Delete"
-                    size="small"
-                    circle
-                    plain
-                    type="danger"
-                    :disabled="calcForm.sku_items.length <= 1"
-                    @click="removeSkuRow(idx)"
-                  />
-                </div>
-                <el-button size="small" plain :icon="Plus" @click="addSkuRow">新增 SKU 尺码行</el-button>
-              </div>
-
-              <!-- REQ-049: 历史单价 & 近180天同品类 P50 比价与 CHK-044 议价复核区（RULE-036 严格仅授权角色可见） -->
-              <div v-if="!maskCostPrice" class="price-compare-card" data-testid="price-compare-card">
-                <div class="price-compare-head">
-                  <strong>REQ-049 · 历史单价 / 近 180 天品类 P50 比价与合作结算核验 (CHK-044)</strong>
-                  <div class="btn-group">
-                    <el-select
-                      v-model="calcForm.coop_mode_snapshot"
-                      size="small"
-                      style="width: 145px"
-                      data-testid="calc-coop-mode-select"
-                      @change="calcDirty = true"
-                    >
-                      <el-option v-for="m in COOP_MODE_OPTIONS" :key="m" :label="m" :value="m" />
-                    </el-select>
-                    <el-button
-                      size="small"
-                      plain
-                      type="warning"
-                      :loading="loadingPriceCompare"
-                      data-testid="run-price-compare-btn"
-                      @click="handleFetchPriceCompare"
-                    >
-                      实时历史/P50 比价
-                    </el-button>
-                  </div>
-                </div>
-
-                <el-alert v-if="priceCompareError" :title="priceCompareError" type="error" show-icon />
-
-                <div v-if="lastPriceCompare" class="price-compare-body">
-                  <div
-                    v-if="lastPriceCompare.triggers_chk044 || lastPriceCompare.is_price_high"
-                    class="warn-banner"
-                    data-testid="chk044-price-banner"
-                  >
-                    <strong>CHK-044 价格上浮议价复核预警：</strong>
-                    {{ (lastPriceCompare.price_reasons ?? []).join('；') || '当前报价高于同款历史或品类 180 天 P50 基准，须经采购主管议价复核留痕！' }}
-                    <div v-if="(lastPriceCompare.negotiation_hints ?? []).length > 0" class="sub-line">
-                      议价建议：{{ (lastPriceCompare.negotiation_hints ?? []).join(' · ') }}
-                    </div>
-                  </div>
-
-                  <div class="price-metrics-grid">
-                    <div class="price-metric-item">
-                      <span class="sub-line">同款历史最近价 / 最低价</span>
-                      <strong class="mono" data-testid="price-hist-latest">
-                        {{ lastPriceCompare.hist_latest_unit_cost_price ? `¥${lastPriceCompare.hist_latest_unit_cost_price}` : '无历史记录' }}
-                        / {{ lastPriceCompare.hist_min_unit_cost_price ? `¥${lastPriceCompare.hist_min_unit_cost_price}` : '—' }}
-                      </strong>
-                      <span class="sub-line">
-                        历史价差：{{ lastPriceCompare.hist_price_diff_rate ? `${lastPriceCompare.hist_price_diff_rate}%` : '—' }}
-                      </span>
-                    </div>
-                    <div class="price-metric-item">
-                      <span class="sub-line">近180天同品类 P50 中位价 (样本 {{ lastPriceCompare.category_p50_sample_count }})</span>
-                      <strong class="mono" data-testid="price-cat-p50">
-                        {{ lastPriceCompare.category_p50_unit_cost_price ? `¥${lastPriceCompare.category_p50_unit_cost_price}` : '样本不足' }}
-                      </strong>
-                      <span class="sub-line">
-                        P50 偏差：{{ lastPriceCompare.category_p50_diff_rate ? `${lastPriceCompare.category_p50_diff_rate}%` : '—' }}
-                      </span>
-                    </div>
-                    <div class="price-metric-item">
-                      <span class="sub-line">合作结算方式一致性</span>
-                      <strong :class="{ 'text-danger': !lastPriceCompare.coop_mode_matches_profile }">
-                        {{ lastPriceCompare.coop_mode_matches_profile ? '与供应商主档一致' : '与主档结算方式不一致' }}
-                      </strong>
-                      <span v-if="lastPriceCompare.suggest_major_change_dual_sign" class="sub-line text-danger">
-                        建议同步发起供应商重大事项双签流 (REQ-017)
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="capacity-submit-bar">
-                <div class="capacity-check-col">
-                  <el-checkbox
-                    v-model="calcForm.capacity_verified_flag"
-                    data-testid="capacity-verified-checkbox"
-                    @change="calcDirty = true"
-                  >
-                    <strong>已完成供应商产能人工核实 (必填 · 未勾选将触发 42220 拦截)</strong>
-                  </el-checkbox>
-                  <el-input
-                    v-model="calcForm.capacity_verify_note"
-                    size="small"
-                    placeholder="产能核实备注（如已电话工厂确认下周可排产 500 件）"
-                    data-testid="capacity-verify-note-input"
-                    @input="calcDirty = true"
-                  />
-                </div>
-                <div class="btn-group">
-                  <el-button
-                    plain
-                    type="primary"
-                    :loading="calcSubmitting"
-                    data-testid="calc-preview-btn"
-                    @click="handleCalcOrSubmit('CALC_PREVIEW')"
-                  >
-                    三要素公式试算
-                  </el-button>
-                  <el-button
-                    type="primary"
-                    :loading="calcSubmitting"
-                    data-testid="create-submit-po-btn"
-                    @click="handleCalcOrSubmit('CREATE_SUBMIT_PO')"
-                  >
-                    提交采购单
-                  </el-button>
-                </div>
-              </div>
-            </section>
-
-            <!-- REQ-048 右侧供应商产能摘要与负荷侧边栏 -->
-            <aside class="capacity-sidebar-card" data-testid="capacity-sidebar-card">
-              <div class="sidebar-head">
-                <strong>REQ-048 · 供应商产能负荷摘要</strong>
+                  <el-option v-for="m in COOP_MODE_OPTIONS" :key="m" :label="m" :value="m" />
+                </el-select>
                 <el-button
                   size="small"
                   plain
-                  :loading="loadingCapacity"
-                  data-testid="fetch-capacity-btn"
-                  @click="handleFetchSupplierCapacity"
+                  :loading="loadingPriceCompare"
+                  data-testid="run-price-compare-btn"
+                  @click="handleFetchPriceCompare"
                 >
-                  拉取产能
+                  实时历史/P50 比价
                 </el-button>
               </div>
-              <el-alert v-if="capacityFetchError" :title="capacityFetchError" type="error" show-icon />
+            </div>
 
-              <div v-if="lastSupplierCapacity" class="sidebar-body">
-                <div class="sidebar-supplier-title">
-                  <strong>{{ lastSupplierCapacity.supplier_name }}</strong>
-                  <el-tag
-                    size="small"
-                    :type="lastSupplierCapacity.missing_capacity_warning ? 'warning' : 'info'"
-                    data-testid="capacity-source-tag"
-                  >
-                    {{ capacitySourceText(lastSupplierCapacity.capacity_source_label) }}
-                  </el-tag>
-                </div>
+            <el-alert v-if="priceCompareError" :title="priceCompareError" type="error" show-icon />
 
-                <div
-                  v-if="lastSupplierCapacity.missing_capacity_warning"
-                  class="warn-banner"
-                  data-testid="capacity-missing-warning"
-                >
-                  缺少产能记录，请核实后补录同步至供应商档案！
-                </div>
-                <div
-                  v-if="lastSupplierCapacity.capacity_overload_warning"
-                  class="error-banner-red"
-                  data-testid="capacity-overload-warning"
-                >
-                  疑似超周产能负荷（叠加负荷 {{ lastSupplierCapacity.projected_load_qty }} &gt; 周产能
-                  {{ lastSupplierCapacity.effective_weekly_capacity_qty ?? lastSupplierCapacity.weekly_capacity_qty }} 件）！
-                </div>
-
-                <div class="cap-kv-list">
-                  <div class="cap-kv">
-                    <span>有效周产能</span>
-                    <strong class="mono">
-                      {{ lastSupplierCapacity.effective_weekly_capacity_qty ?? lastSupplierCapacity.weekly_capacity_qty }} 件
-                    </strong>
-                  </div>
-                  <div class="cap-kv">
-                    <span>直播排期计划需求</span>
-                    <strong class="mono">{{ lastSupplierCapacity.active_live_planned_qty ?? 0 }} 件</strong>
-                  </div>
-                  <div class="cap-kv">
-                    <span>在途有效 PO 负荷 (剔除拦截单)</span>
-                    <strong class="mono">{{ lastSupplierCapacity.active_in_transit_qty }} 件</strong>
-                  </div>
-                  <div class="cap-kv">
-                    <span>本次叠加总负荷</span>
-                    <strong class="mono">{{ lastSupplierCapacity.projected_load_qty }} 件</strong>
-                  </div>
-                </div>
-
-                <div v-if="lastSupplierCapacity.utilization_rate_pct" class="cap-util-block">
-                  <div class="cap-kv">
-                    <span>周产能利用率</span>
-                    <strong class="mono" data-testid="capacity-utilization-pct">
-                      {{ lastSupplierCapacity.utilization_rate_pct }}%
-                    </strong>
-                  </div>
-                  <el-progress
-                    :percentage="clampUtilizationPct(lastSupplierCapacity.utilization_rate_pct)"
-                    :status="lastSupplierCapacity.capacity_overload_warning ? 'exception' : 'success'"
-                    :stroke-width="8"
-                    :show-text="false"
-                  />
-                </div>
-
-                <div class="cap-kv-list">
-                  <div class="cap-kv">
-                    <span>近 90 天准时交货率</span>
-                    <strong class="mono">{{ lastSupplierCapacity.recent_90d_on_time_rate_pct ?? '—' }}%</strong>
-                  </div>
-                  <div class="cap-kv">
-                    <span>近 90 天质量异常次数</span>
-                    <strong class="mono">{{ lastSupplierCapacity.recent_90d_quality_incident_cnt ?? 0 }} 次</strong>
-                  </div>
+            <div v-if="lastPriceCompare" class="price-compare-body">
+              <div
+                v-if="lastPriceCompare.triggers_chk044 || lastPriceCompare.is_price_high"
+                class="warn-banner"
+                data-testid="chk044-price-banner"
+              >
+                <strong>CHK-044 价格上浮议价复核预警：</strong>
+                {{ (lastPriceCompare.price_reasons ?? []).join('；') || '当前报价高于同款历史或品类 180 天 P50 基准，须经采购主管议价复核留痕！' }}
+                <div v-if="(lastPriceCompare.negotiation_hints ?? []).length > 0" class="sub-line">
+                  议价建议：{{ (lastPriceCompare.negotiation_hints ?? []).join(' · ') }}
                 </div>
               </div>
-              <p v-else class="sub-line">
-                输入供应商 ID 后点击“拉取产能”或执行“三要素公式试算”，实时聚合供应商档案周产能、直播排期需求与在途 PO 负荷（严格剔除虚高拦截单）。
-              </p>
-            </aside>
+
+              <div class="price-metrics-grid">
+                <div class="price-metric-item">
+                  <span class="sub-line">同款历史最近价 / 最低价</span>
+                  <strong class="aj-num" data-testid="price-hist-latest">
+                    {{ lastPriceCompare.hist_latest_unit_cost_price ? `¥${lastPriceCompare.hist_latest_unit_cost_price}` : '无历史记录' }}
+                    / {{ lastPriceCompare.hist_min_unit_cost_price ? `¥${lastPriceCompare.hist_min_unit_cost_price}` : '—' }}
+                  </strong>
+                  <span class="sub-line aj-num">
+                    历史价差：{{ lastPriceCompare.hist_price_diff_rate ? `${lastPriceCompare.hist_price_diff_rate}%` : '—' }}
+                  </span>
+                </div>
+                <div class="price-metric-item">
+                  <span class="sub-line">近180天同品类 P50 中位价 (样本 {{ lastPriceCompare.category_p50_sample_count }})</span>
+                  <strong class="aj-num" data-testid="price-cat-p50">
+                    {{ lastPriceCompare.category_p50_unit_cost_price ? `¥${lastPriceCompare.category_p50_unit_cost_price}` : '样本不足' }}
+                  </strong>
+                  <span class="sub-line aj-num">
+                    P50 偏差：{{ lastPriceCompare.category_p50_diff_rate ? `${lastPriceCompare.category_p50_diff_rate}%` : '—' }}
+                  </span>
+                </div>
+                <div class="price-metric-item">
+                  <span class="sub-line">合作结算方式一致性</span>
+                  <strong :class="{ 'text-danger': !lastPriceCompare.coop_mode_matches_profile }">
+                    {{ lastPriceCompare.coop_mode_matches_profile ? '与供应商主档一致' : '与主档结算方式不一致' }}
+                  </strong>
+                  <span v-if="lastPriceCompare.suggest_major_change_dual_sign" class="sub-line text-danger">
+                    建议同步发起供应商重大事项双签流 (REQ-017)
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <!-- 采购单台账列表 (SmartBizTable RULE-036 物理裁剪成本列) -->
-          <div class="toolbar-row">
-            <div class="filter-group">
+          <div class="capacity-submit-bar">
+            <div class="capacity-check-col">
+              <div class="capacity-check-box">
+                <el-checkbox
+                  v-model="calcForm.capacity_verified_flag"
+                  data-testid="capacity-verified-checkbox"
+                  @change="calcDirty = true"
+                >
+                  <strong>已完成供应商产能人工核实 (必填 · 未勾选将触发 42220 拦截)</strong>
+                </el-checkbox>
+              </div>
               <el-input
-                v-model="poFilters.keyword"
-                placeholder="按采购单号 / SPU / 供应商检索"
-                clearable
-                style="width: 240px"
-                @keyup.enter="handlePoSearch"
-              >
-                <template #prefix>
-                  <el-icon><Search /></el-icon>
-                </template>
-              </el-input>
-              <el-select
-                v-model="poFilters.po_status"
-                placeholder="全部采购单状态"
-                clearable
-                style="width: 185px"
-                @change="handlePoSearch"
-              >
-                <el-option label="虚高硬拦截 (RISK_INTERCEPTED)" value="RISK_INTERCEPTED" />
-                <el-option label="待主管审批 (PENDING_REVIEW)" value="PENDING_REVIEW" />
-                <el-option label="已审批待发单 (APPROVED)" value="APPROVED" />
-                <el-option label="已下发供应商 (ORDERED)" value="ORDERED" />
-                <el-option label="入库超差锁定 (DIFF_LOCKED)" value="DIFF_LOCKED" />
-              </el-select>
-              <el-checkbox v-model="poFilters.intercepted_only" @change="handlePoSearch">
-                仅看虚高拦截单
-              </el-checkbox>
-              <el-button plain :icon="Refresh" @click="fetchPurchaseOrders">刷新</el-button>
-            </div>
-          </div>
-
-          <el-alert v-if="ordersError" :title="ordersError" type="error" show-icon />
-
-          <SmartBizTable
-            :data="poTableRows"
-            :columns="poColumns"
-            :loading="loadingOrders"
-            :show-mask-notice="true"
-            row-key="po_id"
-            data-testid="po-list-table"
-          >
-            <template #poNoCol="{ row }">
-              <div class="cell-stack">
-                <strong>{{ asPoRow(row).po_no }}</strong>
-                <span class="sub-line">
-                  {{ asPoRow(row).spu_code }} · v{{ asPoRow(row).version }}
-                </span>
-              </div>
-            </template>
-
-            <template #supplierCol="{ row }">
-              <div class="cell-stack">
-                <span>{{ asPoRow(row).supplier_name }}</span>
-                <span class="sub-line">{{ asPoRow(row).supplier_code }}</span>
-              </div>
-            </template>
-
-            <template #qtyCol="{ row }">
-              <div class="cell-stack">
-                <span>AI {{ asPoRow(row).ai_total_suggest_qty }} / 报 {{ asPoRow(row).manual_total_order_qty }}</span>
-              </div>
-            </template>
-
-            <template #riskRateCol="{ row }">
-              <div class="cell-stack">
-                <el-tag :type="isPoInflatedRow(asPoRow(row)) ? 'danger' : 'success'" size="small">
-                  虚高 {{ asPoRow(row).over_order_rate }}%
-                </el-tag>
-                <span v-if="asPoRow(row).is_ratio_abnormal" class="sub-line text-danger">
-                  CHK-045 尺码比例异常
-                </span>
-              </div>
-            </template>
-
-            <template #unitCostCol="{ row }">
-              <span class="mono">
-                {{ asPoRow(row).unit_cost_price ? `¥${asPoRow(row).unit_cost_price}` : '—' }}
-              </span>
-            </template>
-
-            <template #totalAmtCol="{ row }">
-              <span class="mono">
-                {{ asPoRow(row).total_order_amount ? `¥${asPoRow(row).total_order_amount}` : '—' }}
-              </span>
-            </template>
-
-            <template #histPriceDiffCol="{ row }">
-              <span class="mono">
-                {{ asPoRow(row).hist_price_diff_rate ? `${asPoRow(row).hist_price_diff_rate}%` : '—' }}
-              </span>
-            </template>
-
-            <template #coopCol="{ row }">
-              <span>{{ asPoRow(row).coop_mode_snapshot || '—' }}</span>
-            </template>
-
-            <template #poStatusCol="{ row }">
-              <el-tag
-                :type="poStatusTagType(asPoRow(row).po_status)"
-                effect="dark"
+                v-model="calcForm.capacity_verify_note"
                 size="small"
-                :data-testid="`po-status-${asPoRow(row).po_no}`"
-              >
-                <el-icon v-if="asPoRow(row).po_status === 'RISK_INTERCEPTED'"><Lock /></el-icon>
-                {{ poStatusLabel(asPoRow(row).po_status) }}
-              </el-tag>
-            </template>
-
-            <template #rowActions="{ row }">
-              <div class="row-actions">
-                <el-button
-                  link
-                  size="small"
-                  :data-testid="`po-detail-btn-${asPoRow(row).po_no}`"
-                  @click="openPoDetailDrawer(asPoRow(row).po_no)"
-                >
-                  详情
-                </el-button>
-                <el-button
-                  v-if="asPoRow(row).po_status === 'RISK_INTERCEPTED'"
-                  v-perm="'proc:po:gm_approve'"
-                  link
-                  type="danger"
-                  size="small"
-                  :data-testid="`gm-approve-btn-${asPoRow(row).po_no}`"
-                  @click="openReviewDrawer(asPoRow(row))"
-                >
-                  总经理特批
-                </el-button>
-                <el-button
-                  v-if="asPoRow(row).po_status === 'PENDING_REVIEW'"
-                  v-perm="['proc:po:dept_approve', 'proc:po:gm_approve']"
-                  link
-                  type="primary"
-                  size="small"
-                  :data-testid="`dept-approve-btn-${asPoRow(row).po_no}`"
-                  @click="openReviewDrawer(asPoRow(row))"
-                >
-                  审批放行
-                </el-button>
-                <el-button
-                  v-if="asPoRow(row).po_status === 'APPROVED'"
-                  v-perm="['proc:po:write', 'proc:po:dept_approve', 'proc:po:gm_approve']"
-                  link
-                  type="success"
-                  size="small"
-                  :data-testid="`issue-order-btn-${asPoRow(row).po_no}`"
-                  @click="handleIssueApprovedOrder(asPoRow(row))"
-                >
-                  正式下发
-                </el-button>
-              </div>
-            </template>
-          </SmartBizTable>
-
-          <div v-if="poTotal > poFilters.page_size" class="pager-bar">
-            <el-pagination
-              v-model:current-page="poFilters.page"
-              v-model:page-size="poFilters.page_size"
-              :total="poTotal"
-              :page-sizes="[20, 50, 100]"
-              layout="total, sizes, prev, pager, next"
-              @change="fetchPurchaseOrders"
-            />
-          </div>
-        </div>
-      </el-tab-pane>
-
-      <!-- ==================== Tab 2: 在途交期跟进 (CHK-056 / CHK-046) ==================== -->
-      <el-tab-pane label="2. 在途交期催货与出货偏差跟进 (CHK-056/046)" name="delivery">
-        <div class="tab-content" data-testid="tab-po-delivery">
-          <div class="toolbar-row">
-            <div class="filter-group">
-              <span class="sub-line">
-                原约定交期 (promised_delivery_date) 永久锁死不可覆盖，延期仅更新 latest_eta_date 以便考核准时率 (TC-014)
-              </span>
-              <el-checkbox v-model="poFilters.overdue_only" @change="handlePoSearch">
-                仅看超期未到货单
-              </el-checkbox>
+                placeholder="产能核实备注（如已电话工厂确认下周可排产 500 件）"
+                data-testid="capacity-verify-note-input"
+                @input="calcDirty = true"
+              />
             </div>
-            <el-button
-              v-perm="['proc:po:write', 'proc:po:dept_approve', 'proc:po:gm_approve']"
-              type="warning"
-              :icon="WarningFilled"
-              :loading="deliveryPatrolling"
-              data-testid="daily-delivery-patrol-btn"
-              @click="handleDailyDeliveryPatrol"
-            >
-              运行每日交期超期巡检 (CHK-056)
-            </el-button>
-          </div>
-
-          <el-alert
-            v-if="lastFollowNotice"
-            :title="lastFollowNotice"
-            type="success"
-            show-icon
-            data-testid="follow-delivery-notice"
-          />
-
-          <SmartBizTable
-            :data="poTableRows"
-            :columns="deliveryColumns"
-            :loading="loadingOrders"
-            row-key="po_id"
-            data-testid="po-delivery-table"
-          >
-            <template #delivPoCol="{ row }">
-              <div class="cell-stack">
-                <strong>{{ asPoRow(row).po_no }}</strong>
-                <span class="sub-line">{{ asPoRow(row).spu_code }} · {{ asPoRow(row).supplier_name }}</span>
-              </div>
-            </template>
-
-            <template #promisedCol="{ row }">
-              <div class="cell-stack" :data-testid="`promised-date-${asPoRow(row).po_no}`">
-                <strong class="mono">{{ asPoRow(row).promised_delivery_date }}</strong>
-                <el-tag size="small" type="info" effect="plain">原交期不可覆盖</el-tag>
-              </div>
-            </template>
-
-            <template #etaCol="{ row }">
-              <span class="mono" :data-testid="`eta-date-${asPoRow(row).po_no}`">
-                {{ asPoRow(row).latest_eta_date || '—' }}
-              </span>
-            </template>
-
-            <template #delivQtyCol="{ row }">
-              <span class="mono">{{ asPoRow(row).manual_total_order_qty }} 件</span>
-            </template>
-
-            <template #overdueCol="{ row }">
-              <el-tag
-                v-if="asPoRow(row).is_delivery_overdue"
-                type="danger"
-                effect="dark"
-                size="small"
-                :data-testid="`chk056-badge-${asPoRow(row).po_no}`"
-              >
-                CHK-056 交期超期
-              </el-tag>
-              <el-tag v-else type="success" size="small" effect="plain">交期正常</el-tag>
-            </template>
-
-            <template #delivStatusCol="{ row }">
-              <el-tag :type="poStatusTagType(asPoRow(row).po_status)" size="small">
-                {{ poStatusLabel(asPoRow(row).po_status) }}
-              </el-tag>
-            </template>
-
-            <template #rowActions="{ row }">
-              <el-button
-                v-perm="['proc:po:write', 'proc:po:dept_approve', 'proc:po:gm_approve']"
-                link
-                type="primary"
-                size="small"
-                :icon="Edit"
-                :data-testid="`delay-disposal-btn-${asPoRow(row).po_no}`"
-                @click="openDelayDrawer(asPoRow(row))"
-              >
-                延期/出货回写
-              </el-button>
-            </template>
-          </SmartBizTable>
-
-          <div v-if="poTotal > poFilters.page_size" class="pager-bar">
-            <el-pagination
-              v-model:current-page="poFilters.page"
-              v-model:page-size="poFilters.page_size"
-              :total="poTotal"
-              :page-sizes="[20, 50, 100]"
-              layout="total, sizes, prev, pager, next"
-              @change="fetchPurchaseOrders"
-            />
-          </div>
-        </div>
-      </el-tab-pane>
-
-      <!-- ==================== Tab 3: 仓库净入库容差对账与 24h 超时入库清单 ==================== -->
-      <el-tab-pane label="3. 仓库净入库容差对账 & 24h 超时清单 (CHK-047)" name="reconcile">
-        <div class="tab-content" data-testid="tab-inbound-reconcile">
-          <div class="toolbar-row">
-            <div class="filter-group">
-              <el-input
-                v-model="diffFilters.keyword"
-                placeholder="按采购单号 / SKU / SPU 检索"
-                clearable
-                style="width: 220px"
-                @keyup.enter="handleDiffSearch"
-              >
-                <template #prefix>
-                  <el-icon><Search /></el-icon>
-                </template>
-              </el-input>
-              <el-checkbox
-                v-model="diffFilters.timeout_only"
-                data-testid="filter-timeout-24h"
-                @change="handleDiffSearch"
-              >
-                仅看 24h 签收未入库超时清单
-              </el-checkbox>
-              <el-checkbox
-                v-model="diffFilters.over_tolerance_only"
-                data-testid="filter-over-tolerance"
-                @change="handleDiffSearch"
-              >
-                仅看超 ±3% 净入库容差 (CHK-047)
-              </el-checkbox>
-              <el-button plain :icon="Refresh" @click="fetchInboundDiffs">刷新</el-button>
-            </div>
-
             <div class="btn-group">
               <el-button
-                v-perm="'proc:inbound:reconcile'"
-                type="primary"
                 plain
-                :icon="Upload"
-                data-testid="open-wms-import-btn"
-                @click="wmsImportVisible = true"
+                :loading="calcSubmitting"
+                data-testid="calc-preview-btn"
+                @click="handleCalcOrSubmit('CALC_PREVIEW')"
               >
-                导入 WMS 入库流水
+                三要素公式试算
               </el-button>
               <el-button
-                plain
-                type="success"
-                :icon="Download"
-                data-testid="export-discrepancy-csv-btn"
-                @click="exportDiscrepancyCsv"
+                type="primary"
+                :loading="calcSubmitting"
+                data-testid="create-submit-po-btn"
+                @click="handleCalcOrSubmit('CREATE_SUBMIT_PO')"
               >
-                导出超差与 24h 超时清单 (CSV)
+                提交采购单
               </el-button>
             </div>
           </div>
+        </section>
 
-          <el-alert v-if="diffsError" :title="diffsError" type="error" show-icon />
+        <!-- REQ-048 右侧供应商产能摘要与负荷侧边栏 -->
+        <aside class="aj-panel capacity-sidebar-card" data-testid="capacity-sidebar-card">
+          <div class="sidebar-head">
+            <h3 class="aj-section-title">供应商产能与负荷摘要</h3>
+            <el-button
+              size="small"
+              plain
+              :loading="loadingCapacity"
+              data-testid="fetch-capacity-btn"
+              @click="handleFetchSupplierCapacity"
+            >
+              拉取产能
+            </el-button>
+          </div>
+          <el-alert v-if="capacityFetchError" :title="capacityFetchError" type="error" show-icon />
 
-          <SmartBizTable
-            :data="diffTableRows"
-            :columns="diffColumns"
-            :loading="loadingDiffs"
-            :show-mask-notice="true"
-            row-key="diff_id"
-            data-testid="inbound-diffs-table"
-          >
-            <template #diffPoCol="{ row }">
-              <div class="cell-stack">
-                <strong>{{ asDiffRow(row).po_no }}</strong>
-                <span class="sub-line">
-                  {{ asDiffRow(row).sku_code }} · {{ asDiffRow(row).spu_code }}
-                </span>
+          <div v-if="lastSupplierCapacity" class="sidebar-body">
+            <div class="sidebar-supplier-title">
+              <strong>{{ lastSupplierCapacity.supplier_name }}</strong>
+              <StatusBadge
+                :status="lastSupplierCapacity.missing_capacity_warning ? 'warning' : 'info'"
+                :label="capacitySourceText(lastSupplierCapacity.capacity_source_label)"
+                data-testid="capacity-source-tag"
+              />
+            </div>
+
+            <div
+              v-if="lastSupplierCapacity.missing_capacity_warning"
+              class="warn-banner"
+              data-testid="capacity-missing-warning"
+            >
+              缺少产能记录，请核实后补录同步至供应商档案！
+            </div>
+            <div
+              v-if="lastSupplierCapacity.capacity_overload_warning"
+              class="error-banner-red"
+              data-testid="capacity-overload-warning"
+            >
+              疑似超周产能负荷（叠加负荷 {{ lastSupplierCapacity.projected_load_qty }} &gt; 周产能
+              {{ lastSupplierCapacity.effective_weekly_capacity_qty ?? lastSupplierCapacity.weekly_capacity_qty }} 件）！
+            </div>
+
+            <div v-if="lastSupplierCapacity.utilization_rate_pct" class="cap-util-block">
+              <div class="cap-kv">
+                <span>周产能利用率</span>
+                <strong class="aj-num" data-testid="capacity-utilization-pct">
+                  {{ lastSupplierCapacity.utilization_rate_pct }}%
+                </strong>
               </div>
-            </template>
+              <el-progress
+                :percentage="clampUtilizationPct(lastSupplierCapacity.utilization_rate_pct)"
+                :status="lastSupplierCapacity.capacity_overload_warning ? 'exception' : 'success'"
+                :stroke-width="8"
+                :show-text="false"
+              />
+            </div>
 
-            <template #ordShipCol="{ row }">
-              <div class="cell-stack">
-                <span>
-                  核准 {{ asDiffRow(row).ordered_qty }} / 发 {{ asDiffRow(row).supplier_shipped_qty }}
-                </span>
-                <el-tag
-                  v-if="isShipDiffAbnormal(asDiffRow(row))"
-                  type="warning"
-                  effect="dark"
-                  size="small"
-                  :data-testid="`chk046-badge-${asDiffRow(row).po_no}`"
-                >
-                  CHK-046 出货偏差 {{ asDiffRow(row).shipment_diff_rate }}%
-                </el-tag>
+            <div class="on-time-highlight">
+              <span class="sub-line">近 90 天准时交货率</span>
+              <div class="on-time-row">
+                <strong class="on-time-val aj-num">
+                  {{ lastSupplierCapacity.recent_90d_on_time_rate_pct ?? '—' }}%
+                </strong>
+                <StatusBadge status="success" label="履约监控" />
               </div>
-            </template>
+            </div>
 
-            <template #netInboundCol="{ row }">
-              <div class="cell-stack" :data-testid="`net-inbound-${asDiffRow(row).po_no}`">
-                <strong>净入库 {{ asDiffRow(row).net_inbound_qty }} 件</strong>
-                <span class="sub-line">
-                  良品 {{ asDiffRow(row).warehouse_inbound_good_qty }} - 采退 {{ asDiffRow(row).purchase_return_out_qty }}
-                </span>
+            <div class="cap-kv-list">
+              <div class="cap-kv">
+                <span>有效周产能</span>
+                <strong class="aj-num">
+                  {{ lastSupplierCapacity.effective_weekly_capacity_qty ?? lastSupplierCapacity.weekly_capacity_qty }} 件
+                </strong>
               </div>
-            </template>
-
-            <template #tolCol="{ row }">
-              <el-tag
-                :type="asDiffRow(row).is_over_tolerance ? 'danger' : 'success'"
-                size="small"
-                :data-testid="`tolerance-rate-${asDiffRow(row).po_no}`"
-              >
-                {{ asDiffRow(row).tolerance_diff_rate }}%
-              </el-tag>
-            </template>
-
-            <template #timeoutCol="{ row }">
-              <div class="cell-stack">
-                <el-tag
-                  v-if="asDiffRow(row).inbound_timeout_24h || asDiffRow(row).is_inbound_timeout"
-                  type="danger"
-                  effect="dark"
-                  size="small"
-                  :data-testid="`timeout-24h-${asDiffRow(row).po_no}`"
-                >
-                  签收超 24h 未入库 (CHK-047)
-                </el-tag>
-                <el-tag v-else type="success" size="small" effect="plain">24h 内及时入库</el-tag>
+              <div class="cap-kv">
+                <span>直播排期计划需求</span>
+                <strong class="aj-num">{{ lastSupplierCapacity.active_live_planned_qty ?? 0 }} 件</strong>
               </div>
-            </template>
+              <div class="cap-kv">
+                <span>在途有效 PO 负荷 (剔除拦截单)</span>
+                <strong class="aj-num">{{ lastSupplierCapacity.active_in_transit_qty }} 件</strong>
+              </div>
+              <div class="cap-kv">
+                <span>本次叠加总负荷</span>
+                <strong class="aj-num">{{ lastSupplierCapacity.projected_load_qty }} 件</strong>
+              </div>
+              <div class="cap-kv">
+                <span>近 90 天质量异常次数</span>
+                <strong class="aj-num">{{ lastSupplierCapacity.recent_90d_quality_incident_cnt ?? 0 }} 次</strong>
+              </div>
+            </div>
+          </div>
+          <p v-else class="sub-line">
+            输入供应商 ID 后点击「拉取产能」或执行「三要素公式试算」，实时聚合供应商档案周产能、直播排期需求与在途 PO 负荷（严格剔除虚高拦截单）。
+          </p>
+        </aside>
+      </div>
 
-            <template #deductCol="{ row }">
-              <span class="mono">
-                {{ asDiffRow(row).deduction_amount ? `¥${asDiffRow(row).deduction_amount}` : '—' }}
+      <!-- 采购单台账列表 (SmartBizTable RULE-036 物理裁剪成本列) -->
+      <div class="aj-panel tab-content">
+        <div class="toolbar-row">
+          <div class="filter-group">
+            <el-input
+              v-model="poFilters.keyword"
+              placeholder="按采购单号 / SPU / 供应商检索"
+              clearable
+              style="width: 240px"
+              @keyup.enter="handlePoSearch"
+            >
+              <template #prefix>
+                <el-icon><Search /></el-icon>
+              </template>
+            </el-input>
+            <el-select
+              v-model="poFilters.po_status"
+              placeholder="全部采购单状态"
+              clearable
+              style="width: 185px"
+              @change="handlePoSearch"
+            >
+              <el-option label="虚高硬拦截 (RISK_INTERCEPTED)" value="RISK_INTERCEPTED" />
+              <el-option label="待主管审批 (PENDING_REVIEW)" value="PENDING_REVIEW" />
+              <el-option label="已审批待发单 (APPROVED)" value="APPROVED" />
+              <el-option label="已下发供应商 (ORDERED)" value="ORDERED" />
+              <el-option label="入库超差锁定 (DIFF_LOCKED)" value="DIFF_LOCKED" />
+            </el-select>
+            <el-checkbox v-model="poFilters.intercepted_only" @change="handlePoSearch">
+              仅看虚高拦截单
+            </el-checkbox>
+            <el-button plain :icon="Refresh" @click="fetchPurchaseOrders">刷新</el-button>
+          </div>
+        </div>
+
+        <el-alert v-if="ordersError" :title="ordersError" type="error" show-icon />
+
+        <SmartBizTable
+          :data="poTableRows"
+          :columns="poColumns"
+          :loading="loadingOrders"
+          :show-mask-notice="true"
+          density="compact"
+          row-key="po_id"
+          data-testid="po-list-table"
+        >
+          <template #poNoCol="{ row }">
+            <div class="cell-stack">
+              <strong class="aj-num">{{ asPoRow(row).po_no }}</strong>
+              <span class="sub-line aj-num">
+                {{ asPoRow(row).spu_code }} · v{{ asPoRow(row).version }}
               </span>
-            </template>
+            </div>
+          </template>
 
-            <template #recStatusCol="{ row }">
-              <div class="cell-stack">
-                <el-tag
-                  :type="reconcileTagType(asDiffRow(row).reconcile_status)"
-                  effect="dark"
-                  size="small"
-                  :data-testid="`reconcile-status-${asDiffRow(row).po_no}`"
-                >
-                  {{ reconcileLabel(asDiffRow(row).reconcile_status) }}
-                </el-tag>
-                <span v-if="asDiffRow(row).follow_and_diff_remark" class="sub-line">
-                  {{ asDiffRow(row).follow_and_diff_remark }}
-                </span>
-              </div>
-            </template>
+          <template #supplierCol="{ row }">
+            <div class="cell-stack">
+              <span>{{ asPoRow(row).supplier_name }}</span>
+              <span class="sub-line aj-num">{{ asPoRow(row).supplier_code }}</span>
+            </div>
+          </template>
 
-            <template #rowActions="{ row }">
+          <template #qtyCol="{ row }">
+            <span class="aj-num">
+              AI {{ asPoRow(row).ai_total_suggest_qty }} / 报 {{ asPoRow(row).manual_total_order_qty }}
+            </span>
+          </template>
+
+          <template #riskRateCol="{ row }">
+            <div class="cell-stack">
+              <StatusBadge
+                :status="isPoInflatedRow(asPoRow(row)) ? 'danger' : 'success'"
+                :label="`虚高 ${asPoRow(row).over_order_rate}%`"
+              />
+              <span v-if="asPoRow(row).is_ratio_abnormal" class="sub-line text-danger">
+                CHK-045 尺码比例异常
+              </span>
+            </div>
+          </template>
+
+          <template #unitCostCol="{ row }">
+            <span class="aj-num">
+              {{ asPoRow(row).unit_cost_price ? `¥${asPoRow(row).unit_cost_price}` : '—' }}
+            </span>
+          </template>
+
+          <template #totalAmtCol="{ row }">
+            <span class="aj-num">
+              {{ asPoRow(row).total_order_amount ? `¥${asPoRow(row).total_order_amount}` : '—' }}
+            </span>
+          </template>
+
+          <template #histPriceDiffCol="{ row }">
+            <span class="aj-num">
+              {{ asPoRow(row).hist_price_diff_rate ? `${asPoRow(row).hist_price_diff_rate}%` : '—' }}
+            </span>
+          </template>
+
+          <template #coopCol="{ row }">
+            <span>{{ asPoRow(row).coop_mode_snapshot || '—' }}</span>
+          </template>
+
+          <template #poStatusCol="{ row }">
+            <span
+              class="aj-pill"
+              :class="asPoRow(row).po_status === 'RISK_INTERCEPTED' ? 'aj-pill--danger' : `aj-pill--${poBadgeStatus(asPoRow(row).po_status)}`"
+              :data-testid="`po-status-${asPoRow(row).po_no}`"
+            >
+              <span
+                class="aj-pill__dot"
+                :class="{ 'aj-breathe-dot': asPoRow(row).po_status === 'RISK_INTERCEPTED' }"
+              />
+              <el-icon v-if="asPoRow(row).po_status === 'RISK_INTERCEPTED'"><Lock /></el-icon>
+              <span>{{ poStatusLabel(asPoRow(row).po_status) }}</span>
+            </span>
+          </template>
+
+          <template #rowActions="{ row }">
+            <div class="row-actions">
               <el-button
-                v-perm="[
-                  'proc:inbound:reconcile',
-                  'proc:po:write',
-                  'proc:po:dept_approve',
-                  'proc:po:gm_approve',
-                ]"
+                link
+                size="small"
+                :data-testid="`po-detail-btn-${asPoRow(row).po_no}`"
+                @click="openPoDetailDrawer(asPoRow(row).po_no)"
+              >
+                详情
+              </el-button>
+              <el-button
+                v-if="asPoRow(row).po_status === 'RISK_INTERCEPTED'"
+                v-perm="'proc:po:gm_approve'"
+                link
+                type="danger"
+                size="small"
+                :data-testid="`gm-approve-btn-${asPoRow(row).po_no}`"
+                @click="openReviewDrawer(asPoRow(row))"
+              >
+                总经理特批
+              </el-button>
+              <el-button
+                v-if="asPoRow(row).po_status === 'PENDING_REVIEW'"
+                v-perm="['proc:po:dept_approve', 'proc:po:gm_approve']"
                 link
                 type="primary"
                 size="small"
-                :data-testid="`manual-reconcile-btn-${asDiffRow(row).po_no}`"
-                @click="openReconcileDrawer(asDiffRow(row))"
+                :data-testid="`dept-approve-btn-${asPoRow(row).po_no}`"
+                @click="openReviewDrawer(asPoRow(row))"
               >
-                采退重算
+                审批放行
               </el-button>
-            </template>
-          </SmartBizTable>
+              <el-button
+                v-if="asPoRow(row).po_status === 'APPROVED'"
+                v-perm="['proc:po:write', 'proc:po:dept_approve', 'proc:po:gm_approve']"
+                link
+                type="success"
+                size="small"
+                :data-testid="`issue-order-btn-${asPoRow(row).po_no}`"
+                @click="handleIssueApprovedOrder(asPoRow(row))"
+              >
+                正式下发
+              </el-button>
+            </div>
+          </template>
+        </SmartBizTable>
 
-          <div v-if="diffTotal > diffFilters.page_size" class="pager-bar">
-            <el-pagination
-              v-model:current-page="diffFilters.page"
-              v-model:page-size="diffFilters.page_size"
-              :total="diffTotal"
-              :page-sizes="[20, 50, 100]"
-              layout="total, sizes, prev, pager, next"
-              @change="fetchInboundDiffs"
+        <div v-if="poTotal > poFilters.page_size" class="pager-bar">
+          <el-pagination
+            v-model:current-page="poFilters.page"
+            v-model:page-size="poFilters.page_size"
+            :total="poTotal"
+            :page-sizes="[20, 50, 100]"
+            layout="total, sizes, prev, pager, next"
+            @change="fetchPurchaseOrders"
+          />
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== Tab 2: 在途交期跟进 (CHK-056 / CHK-046) ==================== -->
+    <section v-show="activeTab === 'delivery'" class="aj-panel tab-content" data-testid="tab-po-delivery">
+      <div class="toolbar-row">
+        <div class="filter-group">
+          <span class="sub-line">
+            原约定交期 (promised_delivery_date) 永久锁死不可覆盖，延期仅更新 latest_eta_date 以便考核准时率 (TC-014)
+          </span>
+          <el-checkbox v-model="poFilters.overdue_only" @change="handlePoSearch">
+            仅看超期未到货单
+          </el-checkbox>
+        </div>
+        <el-button
+          v-perm="['proc:po:write', 'proc:po:dept_approve', 'proc:po:gm_approve']"
+          type="primary"
+          :icon="WarningFilled"
+          :loading="deliveryPatrolling"
+          data-testid="daily-delivery-patrol-btn"
+          @click="handleDailyDeliveryPatrol"
+        >
+          运行每日交期超期巡检 (CHK-056)
+        </el-button>
+      </div>
+
+      <el-alert
+        v-if="lastFollowNotice"
+        :title="lastFollowNotice"
+        type="success"
+        show-icon
+        data-testid="follow-delivery-notice"
+      />
+
+      <SmartBizTable
+        :data="poTableRows"
+        :columns="deliveryColumns"
+        :loading="loadingOrders"
+        density="compact"
+        row-key="po_id"
+        data-testid="po-delivery-table"
+      >
+        <template #delivPoCol="{ row }">
+          <div class="cell-stack">
+            <strong class="aj-num">{{ asPoRow(row).po_no }}</strong>
+            <span class="sub-line">{{ asPoRow(row).spu_code }} · {{ asPoRow(row).supplier_name }}</span>
+          </div>
+        </template>
+
+        <template #promisedCol="{ row }">
+          <div class="cell-stack" :data-testid="`promised-date-${asPoRow(row).po_no}`">
+            <strong class="aj-num">{{ asPoRow(row).promised_delivery_date }}</strong>
+            <span class="aj-pill aj-pill--muted">原交期不可覆盖</span>
+          </div>
+        </template>
+
+        <template #etaCol="{ row }">
+          <span class="aj-num" :data-testid="`eta-date-${asPoRow(row).po_no}`">
+            {{ asPoRow(row).latest_eta_date || '—' }}
+          </span>
+        </template>
+
+        <template #delivQtyCol="{ row }">
+          <span class="aj-num">{{ asPoRow(row).manual_total_order_qty }} 件</span>
+        </template>
+
+        <template #overdueCol="{ row }">
+          <StatusBadge
+            v-if="asPoRow(row).is_delivery_overdue"
+            status="danger"
+            label="CHK-056 交期超期"
+            :pulse="true"
+            :data-testid="`chk056-badge-${asPoRow(row).po_no}`"
+          />
+          <StatusBadge v-else status="success" label="交期正常" />
+        </template>
+
+        <template #delivStatusCol="{ row }">
+          <StatusBadge
+            :status="poBadgeStatus(asPoRow(row).po_status)"
+            :label="poStatusLabel(asPoRow(row).po_status)"
+          />
+        </template>
+
+        <template #rowActions="{ row }">
+          <el-button
+            v-perm="['proc:po:write', 'proc:po:dept_approve', 'proc:po:gm_approve']"
+            link
+            type="primary"
+            size="small"
+            :icon="Edit"
+            :data-testid="`delay-disposal-btn-${asPoRow(row).po_no}`"
+            @click="openDelayDrawer(asPoRow(row))"
+          >
+            延期/出货回写
+          </el-button>
+        </template>
+      </SmartBizTable>
+
+      <div v-if="poTotal > poFilters.page_size" class="pager-bar">
+        <el-pagination
+          v-model:current-page="poFilters.page"
+          v-model:page-size="poFilters.page_size"
+          :total="poTotal"
+          :page-sizes="[20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          @change="fetchPurchaseOrders"
+        />
+      </div>
+    </section>
+
+    <!-- ==================== Tab 3: 仓库净入库容差对账与 24h 超时入库清单 ==================== -->
+    <section
+      v-show="activeTab === 'reconcile'"
+      class="aj-panel tab-content"
+      data-testid="tab-inbound-reconcile"
+    >
+      <div class="toolbar-row">
+        <div class="filter-group">
+          <el-input
+            v-model="diffFilters.keyword"
+            placeholder="按采购单号 / SKU / SPU 检索"
+            clearable
+            style="width: 220px"
+            @keyup.enter="handleDiffSearch"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+          <el-checkbox
+            v-model="diffFilters.timeout_only"
+            data-testid="filter-timeout-24h"
+            @change="handleDiffSearch"
+          >
+            仅看 24h 签收未入库超时清单
+          </el-checkbox>
+          <el-checkbox
+            v-model="diffFilters.over_tolerance_only"
+            data-testid="filter-over-tolerance"
+            @change="handleDiffSearch"
+          >
+            仅看超 ±3% 净入库容差 (CHK-047)
+          </el-checkbox>
+          <el-button plain :icon="Refresh" @click="fetchInboundDiffs">刷新</el-button>
+        </div>
+
+        <div class="btn-group">
+          <el-button
+            v-perm="'proc:inbound:reconcile'"
+            plain
+            :icon="Upload"
+            data-testid="open-wms-import-btn"
+            @click="wmsImportVisible = true"
+          >
+            导入 WMS 入库流水
+          </el-button>
+          <el-button
+            plain
+            :icon="Download"
+            data-testid="export-discrepancy-csv-btn"
+            @click="exportDiscrepancyCsv"
+          >
+            导出超差与 24h 超时清单 (CSV)
+          </el-button>
+        </div>
+      </div>
+
+      <el-alert v-if="diffsError" :title="diffsError" type="error" show-icon />
+
+      <SmartBizTable
+        :data="diffTableRows"
+        :columns="diffColumns"
+        :loading="loadingDiffs"
+        :show-mask-notice="true"
+        density="compact"
+        row-key="diff_id"
+        data-testid="inbound-diffs-table"
+      >
+        <template #diffPoCol="{ row }">
+          <div class="cell-stack">
+            <strong class="aj-num">{{ asDiffRow(row).po_no }}</strong>
+            <span class="sub-line aj-num">
+              {{ asDiffRow(row).sku_code }} · {{ asDiffRow(row).spu_code }}
+            </span>
+          </div>
+        </template>
+
+        <template #ordShipCol="{ row }">
+          <div class="cell-stack">
+            <span class="aj-num">
+              核准 {{ asDiffRow(row).ordered_qty }} / 发 {{ asDiffRow(row).supplier_shipped_qty }}
+            </span>
+            <StatusBadge
+              v-if="isShipDiffAbnormal(asDiffRow(row))"
+              status="warning"
+              :label="`CHK-046 出货偏差 ${asDiffRow(row).shipment_diff_rate}%`"
+              :data-testid="`chk046-badge-${asDiffRow(row).po_no}`"
             />
           </div>
-        </div>
-      </el-tab-pane>
-    </el-tabs>
+        </template>
+
+        <template #netInboundCol="{ row }">
+          <div class="cell-stack" :data-testid="`net-inbound-${asDiffRow(row).po_no}`">
+            <strong class="aj-num">净入库 {{ asDiffRow(row).net_inbound_qty }} 件</strong>
+            <span class="sub-line aj-num">
+              良品 {{ asDiffRow(row).warehouse_inbound_good_qty }} - 采退 {{ asDiffRow(row).purchase_return_out_qty }}
+            </span>
+          </div>
+        </template>
+
+        <template #tolCol="{ row }">
+          <StatusBadge
+            :status="asDiffRow(row).is_over_tolerance ? 'danger' : 'success'"
+            :label="`${asDiffRow(row).tolerance_diff_rate}%`"
+            :data-testid="`tolerance-rate-${asDiffRow(row).po_no}`"
+          />
+        </template>
+
+        <template #timeoutCol="{ row }">
+          <StatusBadge
+            v-if="asDiffRow(row).inbound_timeout_24h || asDiffRow(row).is_inbound_timeout"
+            status="danger"
+            label="签收超 24h 未入库 (CHK-047)"
+            :pulse="true"
+            :data-testid="`timeout-24h-${asDiffRow(row).po_no}`"
+          />
+          <StatusBadge v-else status="success" label="24h 内及时入库" />
+        </template>
+
+        <template #deductCol="{ row }">
+          <span class="aj-num">
+            {{ asDiffRow(row).deduction_amount ? `¥${asDiffRow(row).deduction_amount}` : '—' }}
+          </span>
+        </template>
+
+        <template #recStatusCol="{ row }">
+          <div class="cell-stack">
+            <StatusBadge
+              :status="reconcileBadgeStatus(asDiffRow(row).reconcile_status)"
+              :label="reconcileLabel(asDiffRow(row).reconcile_status)"
+              :data-testid="`reconcile-status-${asDiffRow(row).po_no}`"
+            />
+            <span v-if="asDiffRow(row).follow_and_diff_remark" class="sub-line">
+              {{ asDiffRow(row).follow_and_diff_remark }}
+            </span>
+          </div>
+        </template>
+
+        <template #rowActions="{ row }">
+          <el-button
+            v-perm="[
+              'proc:inbound:reconcile',
+              'proc:po:write',
+              'proc:po:dept_approve',
+              'proc:po:gm_approve',
+            ]"
+            link
+            type="primary"
+            size="small"
+            :data-testid="`manual-reconcile-btn-${asDiffRow(row).po_no}`"
+            @click="openReconcileDrawer(asDiffRow(row))"
+          >
+            采退重算
+          </el-button>
+        </template>
+      </SmartBizTable>
+
+      <div v-if="diffTotal > diffFilters.page_size" class="pager-bar">
+        <el-pagination
+          v-model:current-page="diffFilters.page"
+          v-model:page-size="diffFilters.page_size"
+          :total="diffTotal"
+          :page-sizes="[20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          @change="fetchInboundDiffs"
+        />
+      </div>
+    </section>
 
     <!-- 采购单详情抽屉（RULE-036 成本与结算条款物理屏蔽） -->
     <el-drawer
@@ -1972,7 +2138,7 @@ onMounted(() => {
           />
         </el-form-item>
         <div class="capacity-summary-strip">
-          <span>实时预览净入库：<strong>{{ previewNetInboundQty }} 件</strong>（核准量 {{ reconcileForm.ordered_qty }} 件）</span>
+          <span>实时预览净入库：<strong class="aj-num">{{ previewNetInboundQty }} 件</strong>（核准量 {{ reconcileForm.ordered_qty }} 件）</span>
         </div>
       </el-form>
       <template #footer>
@@ -2014,68 +2180,17 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.procurement-workbench-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.page-hero {
-  padding: 18px 22px;
-  background: linear-gradient(135deg, #ffffff 0%, #fffbeb 100%);
-  border: 1px solid #fde68a;
-  border-radius: 12px;
-}
-
-.hero-tags {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.page-id-badge {
-  font-size: 12px;
-  font-weight: 700;
-  color: #b45309;
-  background: #fef3c7;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
-.rule-badge {
-  font-size: 12px;
-  font-weight: 600;
-  color: #991b1b;
-  background: #fee2e2;
-  padding: 2px 10px;
-  border-radius: 999px;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.page-subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: #475569;
-}
-
 .tab-content {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--aj-gap);
+}
+
+.calc-workspace-grid {
+  align-items: start;
 }
 
 .calc-card {
-  padding: 16px 18px;
-  background: #f8fafc;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2084,15 +2199,22 @@ onMounted(() => {
 .calc-card-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 
 .live-kpis {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.chart-wrap {
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
 }
 
 .form-row-4 {
@@ -2105,10 +2227,10 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  padding: 12px 14px;
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
+  border-radius: var(--aj-r-md);
 }
 
 .sku-matrix-head,
@@ -2121,8 +2243,8 @@ onMounted(() => {
 
 .sku-matrix-head {
   font-size: 12px;
-  font-weight: 700;
-  color: #475569;
+  font-weight: 600;
+  color: var(--aj-ink-2);
 }
 
 .capacity-summary-strip {
@@ -2131,20 +2253,27 @@ onMounted(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 12px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-radius: 8px;
+  padding: 10px 12px;
+  background-color: var(--aj-cobalt-tint);
+  border: 1px solid rgba(45, 91, 255, 0.22);
+  border-radius: var(--aj-r-md);
   font-size: 13px;
-  color: #1e3a8a;
+  color: var(--aj-cobalt-ink);
 }
 
 .capacity-submit-bar {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-end;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
+}
+
+.capacity-check-box {
+  padding: 8px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-sun-tint);
+  border: 1px solid rgba(255, 184, 0, 0.4);
 }
 
 .toolbar-row {
@@ -2172,15 +2301,11 @@ onMounted(() => {
 
 .sub-line {
   font-size: 12px;
-  color: #64748b;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--aj-ink-3);
 }
 
 .text-danger {
-  color: #dc2626;
+  color: var(--aj-risk-high-ink);
   font-weight: 600;
 }
 
@@ -2196,19 +2321,19 @@ onMounted(() => {
 
 .error-banner-red {
   padding: 10px 14px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
-  border-radius: 8px;
-  color: #991b1b;
+  background-color: var(--aj-risk-high-tint);
+  border: 1px solid rgba(229, 72, 77, 0.32);
+  border-radius: var(--aj-r-md);
+  color: var(--aj-risk-high-ink);
   font-size: 13px;
 }
 
 .warn-banner {
   padding: 10px 14px;
-  background: #fffbeb;
-  border: 1px solid #f59e0b;
-  border-radius: 8px;
-  color: #92400e;
+  background-color: var(--aj-sun-tint);
+  border: 1px solid rgba(255, 184, 0, 0.4);
+  border-radius: var(--aj-r-md);
+  color: var(--aj-sun-ink);
   font-size: 13px;
 }
 
@@ -2218,21 +2343,10 @@ onMounted(() => {
   gap: 8px;
 }
 
-.calc-workspace-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
-  gap: 14px;
-  align-items: start;
-}
-
 .capacity-sidebar-card {
-  padding: 14px 16px;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .sidebar-head,
@@ -2250,7 +2364,7 @@ onMounted(() => {
 .capacity-check-col {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .capacity-check-col {
@@ -2258,15 +2372,38 @@ onMounted(() => {
   min-width: 260px;
 }
 
+.on-time-highlight {
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.on-time-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.on-time-val {
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--aj-ink);
+  line-height: 1.1;
+}
+
 .cap-kv-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  font-size: 12px;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
+  font-size: 12.5px;
 }
 
 .cap-kv {
@@ -2274,20 +2411,25 @@ onMounted(() => {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+  color: var(--aj-ink-2);
+}
+
+.cap-kv strong {
+  color: var(--aj-ink);
 }
 
 .cap-util-block {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
+  gap: 6px;
+  font-size: 12.5px;
 }
 
 .price-compare-card {
   padding: 12px 14px;
-  background: #ffffff;
-  border: 1px solid #fed7aa;
-  border-radius: 8px;
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
+  border-radius: var(--aj-r-md);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2296,31 +2438,25 @@ onMounted(() => {
 .price-metrics-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
 }
 
 .price-metric-item {
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
 
-@media (max-width: 1120px) {
-  .calc-workspace-grid {
-    grid-template-columns: 1fr;
-  }
-  .price-metrics-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
 @media (max-width: 960px) {
   .form-row-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .price-metrics-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -28,6 +28,7 @@ import {
   type SupplierProfileItem,
 } from '@/api/suppliers'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
@@ -83,11 +84,11 @@ const lastPatrolNotice = ref<string>('')
 const incidentColumns: SmartBizTableColumn[] = [
   { prop: 'incident_no', label: '异常单号 / 供应商', width: 225, fixed: 'left', slotName: 'incNoCol' },
   { prop: 'incident_type_label', label: '7类履约异常', width: 120, slotName: 'incTypeCol' },
-  { prop: 'major_change_label', label: '重大变更双签项', width: 165, slotName: 'majorCol' },
+  { prop: 'major_change_label', label: '五大重大事项', width: 162, slotName: 'majorCol' },
   {
     prop: 'deduction_amount',
     label: '违约扣款',
-    width: 105,
+    width: 108,
     align: 'right',
     sensitiveCost: true,
     slotName: 'deductionCol',
@@ -95,14 +96,14 @@ const incidentColumns: SmartBizTableColumn[] = [
   {
     prop: 'proposed_unit_cost_price',
     label: '拟调采购单价',
-    width: 115,
+    width: 118,
     align: 'right',
     sensitiveCost: true,
     slotName: 'proposedPriceCol',
   },
-  { prop: 'is_overdue_48h', label: '48h 闭环时效', width: 140, align: 'center', slotName: 'overdueCol' },
-  { prop: 'incident_status', label: '审批阶段与状态', width: 170, align: 'center', slotName: 'statusCol' },
-  { prop: 'actions', label: '操作', width: 145, fixed: 'right', slotName: 'rowActions' },
+  { prop: 'is_overdue_48h', label: '48h 闭环耗时', width: 132, align: 'center', slotName: 'overdueCol' },
+  { prop: 'incident_status', label: '双签状态', width: 175, align: 'center', slotName: 'statusCol' },
+  { prop: 'actions', label: '操作', width: 135, fixed: 'right', slotName: 'rowActions' },
 ]
 
 const incidentTableRows = computed<Record<string, unknown>[]>(
@@ -113,20 +114,27 @@ function asIncidentRow(row: Record<string, unknown>): SupplierIncidentItem {
   return row as unknown as SupplierIncidentItem
 }
 
-function statusTagType(status: string): 'danger' | 'warning' | 'success' | 'info' | 'primary' {
+function statusBadgeTone(status: string): BadgeStatus {
   if (status === 'CLOSED_EXECUTED') {
     return 'success'
   }
   if (status === 'PENDING_GM') {
-    return 'danger'
+    return 'violet'
   }
   if (status === 'PENDING_DEPT_HEAD' || status === 'RECTIFYING') {
     return 'warning'
   }
   if (status === 'OPEN') {
-    return 'primary'
+    return 'info'
   }
-  return 'info'
+  return 'muted'
+}
+
+function majorBadgeTone(code: string): BadgeStatus {
+  if (code === 'ELIMINATE') {
+    return 'danger'
+  }
+  return 'violet'
 }
 
 function statusLabel(status: string): string {
@@ -225,12 +233,15 @@ const createUnsavedGuard = useUnsavedGuard({
 
 const isCreatingMajor = computed<boolean>(() => createForm.major_change_type !== 'NONE')
 const showTargetStatusField = computed<boolean>(
-  () => createForm.major_change_type === 'COOP_STATUS' || createForm.major_change_type === 'ELIMINATE',
+  () =>
+    createForm.major_change_type === 'COOP_STATUS' ||
+    createForm.major_change_type === 'ELIMINATE',
 )
 const showDeductionField = computed<boolean>(
   () =>
     !maskCostPrice.value &&
-    (createForm.major_change_type === 'DEDUCTION' || createForm.major_change_type === 'PRICE_CHANGE'),
+    (createForm.major_change_type === 'DEDUCTION' ||
+      createForm.major_change_type === 'PRICE_CHANGE'),
 )
 const showProposedPriceField = computed<boolean>(
   () => !maskCostPrice.value && createForm.major_change_type === 'PRICE_CHANGE',
@@ -374,7 +385,9 @@ const isSelfReviewBlocked = computed<boolean>(
 const isOrdinaryActive = computed<boolean>(() => {
   const inc = activeIncident.value
   return Boolean(
-    inc && !inc.is_major_change && (inc.incident_status === 'OPEN' || inc.incident_status === 'RECTIFYING'),
+    inc &&
+      !inc.is_major_change &&
+      (inc.incident_status === 'OPEN' || inc.incident_status === 'RECTIFYING'),
   )
 })
 
@@ -544,7 +557,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="incident-panel" data-testid="supplier-incident-panel">
+  <div class="aj-panel incident-panel" data-testid="supplier-incident-panel">
     <div class="toolbar-row">
       <div class="filter-group">
         <el-input
@@ -552,7 +565,7 @@ defineExpose({
           size="small"
           clearable
           placeholder="按异常单号 / 供应商 / 款号检索"
-          style="width: 225px"
+          style="width: 220px"
           @keyup.enter="handleSearch"
         >
           <template #prefix>
@@ -565,7 +578,7 @@ defineExpose({
           size="small"
           clearable
           placeholder="全部 7 类履约异常"
-          style="width: 155px"
+          style="width: 150px"
           @change="handleSearch"
         >
           <el-option
@@ -581,7 +594,7 @@ defineExpose({
           size="small"
           clearable
           placeholder="重大变更项"
-          style="width: 165px"
+          style="width: 160px"
           @change="handleSearch"
         >
           <el-option
@@ -596,8 +609,8 @@ defineExpose({
           v-model="filters.incident_status"
           size="small"
           clearable
-          placeholder="审批与流转状态"
-          style="width: 160px"
+          placeholder="双签审批阶段"
+          style="width: 155px"
           @change="handleSearch"
         >
           <el-option label="待商品主管初审" value="PENDING_DEPT_HEAD" />
@@ -609,7 +622,7 @@ defineExpose({
         </el-select>
 
         <el-checkbox v-model="filters.overdue_only" size="small" @change="handleSearch">
-          仅看超 48h 未闭环 (CHK-NEW1)
+          仅看超 48h 未闭环
         </el-checkbox>
 
         <el-button size="small" plain :icon="Refresh" :loading="loadingList" @click="fetchIncidents">
@@ -620,14 +633,13 @@ defineExpose({
       <div class="btn-group">
         <el-button
           size="small"
-          type="warning"
           plain
           :icon="WarningFilled"
           :loading="patrolRunning"
           data-testid="run-overdue-patrol-btn"
           @click="handleRunOverduePatrol"
         >
-          触发 48h 超期巡检 (CHK-NEW1)
+          48h 超期巡检 (CHK-NEW1)
         </el-button>
         <el-button
           v-perm="'supplier:incident:create'"
@@ -637,7 +649,7 @@ defineExpose({
           data-testid="open-create-incident-btn"
           @click="openCreateDrawer(null)"
         >
-          提报履约异常 / 重大事项双签
+          提报履约异常
         </el-button>
       </div>
     </div>
@@ -661,79 +673,76 @@ defineExpose({
     >
       <template #incNoCol="{ row }">
         <div class="cell-stack">
-          <strong class="mono">{{ asIncidentRow(row).incident_no }}</strong>
+          <strong class="aj-num inc-no">{{ asIncidentRow(row).incident_no }}</strong>
           <span class="sub-line">
             {{ asIncidentRow(row).supplier_name }} ({{ asIncidentRow(row).supplier_code }})
           </span>
-          <span v-if="asIncidentRow(row).related_spu_code || asIncidentRow(row).related_po_no" class="sub-line">
-            {{ asIncidentRow(row).related_spu_code || '' }} {{ asIncidentRow(row).related_po_no || '' }}
+          <span
+            v-if="asIncidentRow(row).related_spu_code || asIncidentRow(row).related_po_no"
+            class="sub-line aj-num"
+          >
+            {{ asIncidentRow(row).related_spu_code || '' }}
+            {{ asIncidentRow(row).related_po_no || '' }}
           </span>
         </div>
       </template>
 
       <template #incTypeCol="{ row }">
-        <el-tag size="small" effect="plain">{{ asIncidentRow(row).incident_type_label }}</el-tag>
+        <span class="inc-type-text">{{ asIncidentRow(row).incident_type_label }}</span>
       </template>
 
       <template #majorCol="{ row }">
-        <el-tag
+        <StatusBadge
           v-if="asIncidentRow(row).is_major_change"
-          type="danger"
-          effect="dark"
-          size="small"
+          :status="majorBadgeTone(asIncidentRow(row).major_change_type)"
+          :label="asIncidentRow(row).major_change_label"
           :data-testid="`major-badge-${asIncidentRow(row).incident_no}`"
-        >
-          <el-icon><Lock /></el-icon>
-          {{ asIncidentRow(row).major_change_label }}
-        </el-tag>
-        <el-tag v-else size="small" type="info" effect="plain">普通履约异常</el-tag>
+        />
+        <StatusBadge v-else status="muted" label="普通履约异常" />
       </template>
 
       <template #deductionCol="{ row }">
-        <span class="mono">
-          {{ asIncidentRow(row).deduction_amount ? `¥${asIncidentRow(row).deduction_amount}` : '—' }}
+        <span class="aj-num">
+          {{
+            asIncidentRow(row).deduction_amount ? `¥ ${asIncidentRow(row).deduction_amount}` : '—'
+          }}
         </span>
       </template>
 
       <template #proposedPriceCol="{ row }">
-        <span class="mono">
+        <span class="aj-num">
           {{
             asIncidentRow(row).proposed_unit_cost_price
-              ? `¥${asIncidentRow(row).proposed_unit_cost_price}`
+              ? `¥ ${asIncidentRow(row).proposed_unit_cost_price}`
               : '—'
           }}
         </span>
       </template>
 
       <template #overdueCol="{ row }">
-        <el-tag
+        <StatusBadge
           v-if="asIncidentRow(row).is_overdue_48h"
-          type="danger"
-          effect="dark"
-          size="small"
+          status="danger"
+          pulse
+          :label="`超 48h (${asIncidentRow(row).elapsed_hours}h)`"
           :data-testid="`overdue-48h-${asIncidentRow(row).incident_no}`"
-        >
-          超 48h ({{ asIncidentRow(row).elapsed_hours }}h)
-        </el-tag>
-        <span v-else class="sub-line mono">{{ asIncidentRow(row).elapsed_hours }}h</span>
+        />
+        <span v-else class="sub-line aj-num">{{ asIncidentRow(row).elapsed_hours }}h</span>
       </template>
 
       <template #statusCol="{ row }">
-        <el-tag
-          :type="statusTagType(asIncidentRow(row).incident_status)"
-          effect="dark"
-          size="small"
+        <StatusBadge
+          :status="statusBadgeTone(asIncidentRow(row).incident_status)"
+          :label="statusLabel(asIncidentRow(row).incident_status)"
           :data-testid="`incident-status-${asIncidentRow(row).incident_no}`"
-        >
-          {{ statusLabel(asIncidentRow(row).incident_status) }}
-        </el-tag>
+        />
       </template>
 
       <template #rowActions="{ row }">
         <el-button
           link
-          type="primary"
           size="small"
+          class="action-link"
           :data-testid="`open-incident-workflow-${asIncidentRow(row).incident_no}`"
           @click="openWorkflowDrawer(asIncidentRow(row))"
         >
@@ -753,14 +762,20 @@ defineExpose({
       />
     </div>
 
-    <!-- ==================== 提报履约异常 / 重大事项变更抽屉 ==================== -->
+    <!-- ==================== 提报履约异常 / 五大重大事项变更抽屉 ==================== -->
     <el-drawer
       v-model="createDrawerVisible"
       title="提报供应商履约异常与五大重大事项双签 (API-014)"
-      size="540px"
+      size="560px"
       data-testid="create-incident-drawer"
     >
-      <el-alert v-if="createError" :title="createError" type="error" show-icon style="margin-bottom: 10px" />
+      <el-alert
+        v-if="createError"
+        :title="createError"
+        type="error"
+        show-icon
+        style="margin-bottom: 12px"
+      />
 
       <el-form label-position="top" size="small">
         <el-form-item label="目标供应商" required>
@@ -805,7 +820,7 @@ defineExpose({
             </el-select>
           </el-form-item>
 
-          <el-form-item label="五大重大事项变更（勾选触发串行双签）">
+          <el-form-item label="五大重大事项变更（触发串行双签）">
             <el-select
               v-model="createForm.major_change_type"
               style="width: 100%"
@@ -822,22 +837,37 @@ defineExpose({
           </el-form-item>
         </div>
 
-        <div v-if="isCreatingMajor" class="warn-banner" data-testid="major-lock-notice">
-          <strong>重大事项串行双签内控 (RULE-016 / TC-016)：</strong>
-          提交后将直接进入【第 1 棒：商品/采购主管初审 → 第 2 棒：总经理终审】串行双签流；在总经理完成终审前，供应商主档状态、采购单价与结算条款保持绝对锁定原值！
+        <div v-if="isCreatingMajor" class="amber-lock-callout" data-testid="major-lock-notice">
+          <el-icon><Lock /></el-icon>
+          <div>
+            <strong>主档锁定保护 (RULE-016 / TC-016)：</strong>
+            提交后将进入【商品主管初审 → 总经理终审签批】串行双签；终审前主档保持原值锁定！
+          </div>
         </div>
 
         <div class="two-col">
           <el-form-item label="关联商品 SPU 货号 (可选)">
-            <el-input v-model="createForm.related_spu_code" placeholder="如 SPU-2026AW-088" @input="createDirty = true" />
+            <el-input
+              v-model="createForm.related_spu_code"
+              placeholder="如 SPU-2026AW-088"
+              @input="createDirty = true"
+            />
           </el-form-item>
           <el-form-item label="关联采购单号 PO (可选)">
-            <el-input v-model="createForm.related_po_no" placeholder="如 PO-20261225-001" @input="createDirty = true" />
+            <el-input
+              v-model="createForm.related_po_no"
+              placeholder="如 PO-20261225-001"
+              @input="createDirty = true"
+            />
           </el-form-item>
         </div>
 
         <el-form-item v-if="showTargetStatusField" label="拟变更供应商合作状态">
-          <el-select v-model="createForm.target_profile_status" style="width: 100%" @change="createDirty = true">
+          <el-select
+            v-model="createForm.target_profile_status"
+            style="width: 100%"
+            @change="createDirty = true"
+          >
             <el-option label="ACTIVE (合作生效)" value="ACTIVE" />
             <el-option label="PAUSED (暂停合作)" value="PAUSED" />
             <el-option label="ELIMINATED (淘汰拉黑)" value="ELIMINATED" />
@@ -845,7 +875,7 @@ defineExpose({
         </el-form-item>
 
         <!-- RULE-036: 扣款金额、拟调采购单价与结算条款仅成本授权岗位可见可填 -->
-        <el-form-item v-if="showDeductionField" label="拟执行违约扣款金额 (元，仅授权岗可见)">
+        <el-form-item v-if="showDeductionField" label="拟执行违约扣款金额 (元，仅总经理与采购可见)">
           <el-input
             v-model="createForm.deduction_amount"
             placeholder="如 1500.00"
@@ -854,7 +884,10 @@ defineExpose({
           />
         </el-form-item>
 
-        <el-form-item v-if="showProposedPriceField" label="拟变更供货采购单价 (元，仅授权岗可见)">
+        <el-form-item
+          v-if="showProposedPriceField"
+          label="拟变更供货采购单价 (元，仅总经理与采购可见)"
+        >
           <el-input
             v-model="createForm.proposed_unit_cost_price"
             placeholder="如 305.00"
@@ -863,7 +896,10 @@ defineExpose({
           />
         </el-form-item>
 
-        <el-form-item v-if="showProposedTermsField" label="拟变更结算条款 JSON (仅授权岗可见)">
+        <el-form-item
+          v-if="showProposedTermsField"
+          label="拟变更结算条款 JSON (仅总经理与采购可见)"
+        >
           <el-input
             v-model="createForm.proposed_settlement_terms_text"
             type="textarea"
@@ -905,90 +941,159 @@ defineExpose({
     <!-- ==================== 串行双签审批与整改闭环抽屉 ==================== -->
     <el-drawer
       v-model="workflowDrawerVisible"
-      :title="`供应商履约闭环与串行双签：${activeIncident?.incident_no || ''}`"
-      size="560px"
+      :title="`${activeIncident?.incident_no || ''} 串行双签审核`"
+      size="580px"
       data-testid="incident-workflow-drawer"
     >
       <div v-if="workflowLoading && !activeIncident" class="sub-line">正在加载异常单详情...</div>
       <div v-if="activeIncident" class="workflow-body">
+        <!-- 串行双签 2 步深炭进度轴 (商品主管初审 → 总经理终审签批) -->
+        <section
+          v-if="activeIncident.is_major_change"
+          class="charcoal-stepper-card"
+          data-testid="dual-sign-stepper"
+        >
+          <div class="charcoal-stepper__head">
+            <span class="charcoal-stepper__title">串行双签进度（商品主管初审 → 总经理终审签批）</span>
+            <StatusBadge
+              :status="statusBadgeTone(activeIncident.incident_status)"
+              :label="statusLabel(activeIncident.incident_status)"
+            />
+          </div>
+
+          <div class="charcoal-steps">
+            <div
+              class="charcoal-step"
+              :class="{
+                'is-done': Boolean(activeIncident.dept_head_approver_id),
+                'is-current': isPendingDeptHead,
+              }"
+              data-testid="step-dept-head"
+            >
+              <span class="charcoal-step__marker" aria-hidden="true">
+                <el-icon v-if="activeIncident.dept_head_approver_id"><Check /></el-icon>
+                <span v-else class="charcoal-step__dot" />
+              </span>
+              <div class="charcoal-step__content">
+                <strong class="charcoal-step__label">第一签：商品主管初审</strong>
+                <span class="charcoal-step__meta aj-num">
+                  {{
+                    activeIncident.dept_head_approver_id
+                      ? `${activeIncident.dept_head_approver_name || `UID#${activeIncident.dept_head_approver_id}`} · 已同意${activeIncident.dept_head_approved_at ? ` (${activeIncident.dept_head_approved_at.slice(0, 16).replace('T', ' ')})` : ''}`
+                      : '当前待商品/采购主管初审'
+                  }}
+                </span>
+              </div>
+            </div>
+
+            <div
+              class="charcoal-step__line"
+              :class="{ 'is-filled': Boolean(activeIncident.dept_head_approver_id) }"
+              aria-hidden="true"
+            />
+
+            <div
+              class="charcoal-step"
+              :class="{
+                'is-done': Boolean(activeIncident.gm_approver_id),
+                'is-current': isPendingGm,
+              }"
+              data-testid="step-gm-final"
+            >
+              <span class="charcoal-step__marker" aria-hidden="true">
+                <el-icon v-if="activeIncident.gm_approver_id"><Check /></el-icon>
+                <span v-else class="charcoal-step__dot" />
+              </span>
+              <div class="charcoal-step__content">
+                <strong class="charcoal-step__label">第二签：总经理终审签批</strong>
+                <span class="charcoal-step__meta aj-num">
+                  {{
+                    activeIncident.gm_approver_id
+                      ? `${activeIncident.gm_approver_name || `UID#${activeIncident.gm_approver_id}`} · 已终审生效${activeIncident.gm_approved_at ? ` (${activeIncident.gm_approved_at.slice(0, 16).replace('T', ' ')})` : ''}`
+                      : isPendingGm
+                        ? '当前待签 · 仅总经理有权终审生效'
+                        : '待第一签通过后流转'
+                  }}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="isPendingGm" class="amber-lock-callout" data-testid="master-locked-callout">
+            <el-icon><Lock /></el-icon>
+            <div>
+              <strong>主档锁定保护：终审前主档保持原值锁定！</strong>
+              仅总经理终审签批通过后原子生效（部门主管初审绝不改写合作状态、单价或条款 — TC-016）。
+            </div>
+          </div>
+        </section>
+
+        <!-- 异常摘要卡片（严格受 RULE-036 保护） -->
         <div class="inc-summary-card">
           <div class="inc-head-row">
-            <strong class="mono">{{ activeIncident.incident_no }}</strong>
-            <el-tag :type="statusTagType(activeIncident.incident_status)" effect="dark" size="small">
-              {{ statusLabel(activeIncident.incident_status) }}
-            </el-tag>
+            <strong class="aj-num">{{ activeIncident.incident_no }}</strong>
+            <StatusBadge
+              :status="statusBadgeTone(activeIncident.incident_status)"
+              :label="statusLabel(activeIncident.incident_status)"
+            />
           </div>
           <div class="sub-line">
-            供应商：<strong>{{ activeIncident.supplier_name }}</strong> ({{ activeIncident.supplier_code }}) · 主档现状：<code>{{ activeIncident.supplier_profile_status }}</code> · v{{ activeIncident.version }}
+            合作方：<strong>{{ activeIncident.supplier_name }}</strong>
+            ({{ activeIncident.supplier_code }}) · 主档现状：
+            <code class="aj-mono">{{ activeIncident.supplier_profile_status }}</code> · v{{
+              activeIncident.version
+            }}
           </div>
           <div class="sub-line">
-            异常类型：{{ activeIncident.incident_type_label }} · 重大事项：{{ activeIncident.major_change_label }} · 发起人：{{ activeIncident.created_by_name }}
+            异常类型：{{ activeIncident.incident_type_label }} · 重大事项：{{
+              activeIncident.major_change_label
+            }}
+            · 发起人：{{ activeIncident.created_by_name }}
           </div>
           <p class="inc-desc">{{ activeIncident.incident_desc }}</p>
 
-          <!-- 变更明细摘要（成本字段严格受 RULE-036 保护） -->
           <div v-if="activeIncident.is_major_change" class="change-summary-box">
             <div v-if="activeIncident.target_profile_status">
               拟变更合作状态：<strong>{{ activeIncident.target_profile_status }}</strong>
             </div>
             <div v-if="!maskCostPrice && activeIncident.proposed_unit_cost_price">
               拟调整单价：
-              <strong class="mono">
-                {{ activeIncident.current_unit_cost_price ? `¥${activeIncident.current_unit_cost_price} → ` : '' }}
-                ¥{{ activeIncident.proposed_unit_cost_price }}
+              <strong class="aj-num">
+                {{
+                  activeIncident.current_unit_cost_price
+                    ? `¥ ${activeIncident.current_unit_cost_price} → `
+                    : ''
+                }}
+                ¥ {{ activeIncident.proposed_unit_cost_price }}
               </strong>
             </div>
-            <div v-if="!maskCostPrice && activeIncident.deduction_amount && Number(activeIncident.deduction_amount) > 0">
-              拟执行违约扣款：<strong class="mono">¥{{ activeIncident.deduction_amount }}</strong>
+            <div
+              v-if="
+                !maskCostPrice &&
+                  activeIncident.deduction_amount &&
+                  Number(activeIncident.deduction_amount) > 0
+              "
+            >
+              拟执行违约扣款：
+              <strong class="aj-num">¥ {{ activeIncident.deduction_amount }}</strong>
             </div>
             <div v-if="!maskCostPrice && activeIncident.proposed_settlement_terms">
-              拟变更结算条款：<code class="mono">{{ JSON.stringify(activeIncident.proposed_settlement_terms) }}</code>
+              拟变更结算条款：
+              <code class="aj-mono">{{ JSON.stringify(activeIncident.proposed_settlement_terms) }}</code>
+            </div>
+            <div
+              v-if="
+                !maskCostPrice &&
+                  (activeIncident.proposed_unit_cost_price ||
+                    activeIncident.deduction_amount ||
+                    activeIncident.proposed_settlement_terms)
+              "
+              class="cost-audience-note"
+            >
+              仅总经理与采购负责人可见
             </div>
           </div>
         </div>
-
-        <!-- 串行双签两步进度轴 (PENDING_DEPT_HEAD -> PENDING_GM -> CLOSED_EXECUTED) -->
-        <section v-if="activeIncident.is_major_change" class="stepper-card" data-testid="dual-sign-stepper">
-          <div class="stepper-title">重大事项串行双签审批轴 (商品主管初审 → 总经理终审)</div>
-          <div class="stepper-row">
-            <div
-              class="step-box"
-              :class="{ 'is-done': Boolean(activeIncident.dept_head_approver_id) }"
-              data-testid="step-dept-head"
-            >
-              <span class="step-idx">第 1 棒</span>
-              <strong>商品 / 采购主管初审</strong>
-              <span class="sub-line">
-                {{
-                  activeIncident.dept_head_approver_id
-                    ? `已通过 (${activeIncident.dept_head_approver_name || `UID#${activeIncident.dept_head_approver_id}`})`
-                    : '待初审签批'
-                }}
-              </span>
-            </div>
-            <span class="step-arrow">→</span>
-            <div
-              class="step-box"
-              :class="{ 'is-done': Boolean(activeIncident.gm_approver_id) }"
-              data-testid="step-gm-final"
-            >
-              <span class="step-idx">第 2 棒</span>
-              <strong>总经理终审生效</strong>
-              <span class="sub-line">
-                {{
-                  activeIncident.gm_approver_id
-                    ? `已终审生效 (${activeIncident.gm_approver_name || `UID#${activeIncident.gm_approver_id}`})`
-                    : '待总经理终审'
-                }}
-              </span>
-            </div>
-          </div>
-
-          <div v-if="isPendingGm" class="warn-banner" data-testid="master-locked-callout">
-            <strong>主档当前锁定原值，待总经理终审后生效！</strong>
-            （部门主管初审通过绝不改写供应商合作状态、结算单价或条款 — TC-016）
-          </div>
-        </section>
 
         <!-- 错误与反馈横幅 -->
         <div
@@ -1019,7 +1124,6 @@ defineExpose({
           </el-form-item>
           <div class="btn-group">
             <el-button
-              type="primary"
               plain
               :loading="workflowSubmitting"
               data-testid="ordinary-rectify-btn"
@@ -1028,7 +1132,7 @@ defineExpose({
               回写整改记录
             </el-button>
             <el-button
-              type="success"
+              type="primary"
               :loading="workflowSubmitting"
               data-testid="ordinary-close-btn"
               @click="handleOrdinaryAction('CLOSE_NORMAL')"
@@ -1053,6 +1157,16 @@ defineExpose({
           <div v-if="isPendingDeptHead" class="btn-group">
             <el-button
               v-perm="'supplier:incident:dept_approve'"
+              plain
+              :icon="Close"
+              :loading="workflowSubmitting"
+              data-testid="dept-head-reject-btn"
+              @click="handleApprovalAction('REJECT')"
+            >
+              初审驳回
+            </el-button>
+            <el-button
+              v-perm="'supplier:incident:dept_approve'"
               type="primary"
               :icon="Check"
               :disabled="isSelfSubmitter"
@@ -1062,26 +1176,23 @@ defineExpose({
             >
               商品主管初审通过
             </el-button>
-            <el-button
-              v-perm="'supplier:incident:dept_approve'"
-              type="warning"
-              plain
-              :icon="Close"
-              :loading="workflowSubmitting"
-              data-testid="dept-head-reject-btn"
-              @click="handleApprovalAction('REJECT')"
-            >
-              初审驳回
-            </el-button>
-            <el-tag v-if="!canDeptApprove" type="info" effect="plain" size="small">
-              待商品/采购主管初审
-            </el-tag>
+            <StatusBadge v-if="!canDeptApprove" status="muted" label="待商品/采购主管初审" />
           </div>
 
           <div v-if="isPendingGm" class="btn-group">
             <el-button
               v-perm="'supplier:incident:gm_approve'"
-              type="danger"
+              plain
+              :icon="Close"
+              :loading="workflowSubmitting"
+              data-testid="gm-final-reject-btn"
+              @click="handleApprovalAction('REJECT')"
+            >
+              驳回
+            </el-button>
+            <el-button
+              v-perm="'supplier:incident:gm_approve'"
+              type="primary"
               :icon="Lock"
               :disabled="isSelfReviewBlocked"
               :loading="workflowSubmitting"
@@ -1090,20 +1201,12 @@ defineExpose({
             >
               总经理终审签批生效
             </el-button>
-            <el-button
-              v-perm="'supplier:incident:gm_approve'"
-              type="warning"
-              plain
-              :icon="Close"
-              :loading="workflowSubmitting"
-              data-testid="gm-final-reject-btn"
-              @click="handleApprovalAction('REJECT')"
-            >
-              总经理驳回
-            </el-button>
-            <el-tag v-if="!canGmApprove" type="warning" effect="plain" size="small" data-testid="gm-only-final-hint">
-              仅总经理(ROLE_GM)有权终审签批生效
-            </el-tag>
+            <StatusBadge
+              v-if="!canGmApprove"
+              status="warning"
+              label="仅总经理(ROLE_GM)有权终审签批生效"
+              data-testid="gm-only-final-hint"
+            />
           </div>
         </el-form>
       </div>
@@ -1115,7 +1218,7 @@ defineExpose({
 .incident-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .toolbar-row {
@@ -1138,20 +1241,31 @@ defineExpose({
 .workflow-body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .workflow-body {
-  gap: 12px;
+  gap: 14px;
+}
+
+.inc-no {
+  font-size: 13px;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.inc-type-text {
+  font-size: 13px;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .sub-line {
   font-size: 12px;
-  color: #64748b;
+  color: var(--aj-ink-3, #78736b);
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+.action-link {
+  color: var(--aj-ink, #1f1f1f);
+  font-weight: 500;
 }
 
 .pager-bar {
@@ -1165,12 +1279,125 @@ defineExpose({
   gap: 10px;
 }
 
-.inc-summary-card,
-.stepper-card {
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+/* 2 步深炭串行双签进度轴 */
+.charcoal-stepper-card {
+  padding: 16px;
+  border-radius: 14px;
+  background-color: var(--aj-surface, #ffffff);
+  border: 1px solid var(--aj-line, #e6e3de);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.charcoal-stepper__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.charcoal-stepper__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.charcoal-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.charcoal-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.charcoal-step__marker {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid var(--aj-line-strong, #d6d2cb);
+  background-color: var(--aj-surface, #ffffff);
+  color: var(--aj-ink-3, #78736b);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+.charcoal-step.is-done .charcoal-step__marker {
+  background-color: var(--aj-ink, #1f1f1f);
+  border-color: var(--aj-ink, #1f1f1f);
+  color: #ffffff;
+}
+
+.charcoal-step.is-current .charcoal-step__marker {
+  border-color: var(--aj-ink, #1f1f1f);
+  box-shadow: 0 0 0 3px rgba(31, 31, 31, 0.12);
+}
+
+.charcoal-step__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--aj-line-strong, #d6d2cb);
+}
+
+.charcoal-step.is-current .charcoal-step__dot {
+  background-color: var(--aj-ink, #1f1f1f);
+}
+
+.charcoal-step__line {
+  width: 1.5px;
+  height: 20px;
+  margin-left: 11px;
+  background-color: var(--aj-line, #e6e3de);
+}
+
+.charcoal-step__line.is-filled {
+  background-color: var(--aj-ink, #1f1f1f);
+}
+
+.charcoal-step__content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.charcoal-step__label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.charcoal-step__meta {
+  font-size: 12px;
+  color: var(--aj-ink-3, #78736b);
+}
+
+.amber-lock-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background-color: var(--aj-sun-tint, #fff6db);
+  border: 1px solid rgba(255, 184, 0, 0.36);
+  color: var(--aj-sun-ink, #8a6100);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.inc-summary-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1185,89 +1412,44 @@ defineExpose({
 .inc-desc {
   margin: 4px 0 0;
   font-size: 13px;
-  color: #0f172a;
+  color: var(--aj-ink, #1f1f1f);
+  line-height: 1.55;
 }
 
 .change-summary-box {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: var(--aj-surface, #ffffff);
+  border: 1px solid var(--aj-line, #e6e3de);
+  font-size: 12.5px;
+  color: var(--aj-ink, #1f1f1f);
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.stepper-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.stepper-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.step-box {
-  flex: 1;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px dashed #cbd5e1;
-  background: #ffffff;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 12px;
-}
-
-.step-box.is-done {
-  border-style: solid;
-  border-color: #4ade80;
-  background: #f0fdf4;
-}
-
-.step-idx {
-  font-weight: 700;
-  color: #2563eb;
-}
-
-.step-box.is-done .step-idx {
-  color: #15803d;
-}
-
-.step-arrow {
-  font-weight: 700;
-  color: #94a3b8;
-}
-
-.warn-banner {
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: #fffbeb;
-  border: 1px solid #f59e0b;
-  color: #92400e;
-  font-size: 12px;
+.cost-audience-note {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--aj-ink-3, #78736b);
 }
 
 .error-banner-red {
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
-  color: #991b1b;
-  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  border: 1px solid rgba(229, 72, 77, 0.3);
+  color: var(--aj-risk-high-ink, #b42318);
+  font-size: 12.5px;
 }
 
 .success-banner {
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: #f0fdf4;
-  border: 1px solid #4ade80;
-  color: #166534;
-  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: var(--aj-emerald-tint, #e0f5ef);
+  border: 1px solid rgba(0, 166, 126, 0.28);
+  color: var(--aj-emerald-ink, #00785b);
+  font-size: 12.5px;
 }
 
 .drawer-footer {

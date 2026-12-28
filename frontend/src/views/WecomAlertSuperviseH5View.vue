@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Check, Close, Plus, Promotion, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import {
-  alertStatusTagType,
   extractDualLoopCloseError,
   extractDualSignRequiredError,
   extractMissingEvidenceError,
@@ -18,7 +17,10 @@ import {
   type AlertSeverity,
   type AlertTicketItem,
 } from '@/api/alerts'
+import AjChannelChip from '@/components/AjChannelChip.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import SlaCountdownBadge from '@/components/SlaCountdownBadge.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useAuthStore } from '@/stores/authStore'
 
 const route = useRoute()
@@ -44,6 +46,17 @@ const rectifyForm = reactive({
   attachment_urls: ['', ''] as string[],
 })
 const reviewComment = ref<string>('')
+
+const sevOptions: AjSegmentedOption[] = [
+  { value: '', label: '全部' },
+  { value: 'HIGH', label: '红灯' },
+  { value: 'MEDIUM', label: '黄灯' },
+  { value: 'LOW', label: '蓝灯' },
+]
+
+const activeRedCount = computed<number>(
+  () => queueRows.value.filter((item) => (item.severity_level || '').toUpperCase() === 'HIGH').length,
+)
 
 const isTerminal = computed<boolean>(() => {
   const st = activeTicket.value?.ticket_status ?? ''
@@ -76,6 +89,35 @@ const isDualSignRule = computed<boolean>(() => {
   )
 })
 
+function extractChannel(item: AlertTicketItem): string {
+  const snap = item.ai_evidence_snapshot_json
+  if (snap && typeof snap === 'object') {
+    const raw =
+      (snap as Record<string, unknown>).channel ??
+      (snap as Record<string, unknown>).channel_code ??
+      (snap as Record<string, unknown>).platform
+    if (typeof raw === 'string' && raw.trim()) {
+      return raw.trim()
+    }
+  }
+  return ''
+}
+
+function statusToBadge(status: string): BadgeStatus {
+  switch (status) {
+    case 'CLOSED':
+      return 'success'
+    case 'PENDING_REVIEW':
+      return 'warning'
+    case 'REJECTED_REOPEN':
+      return 'danger'
+    case 'FALSE_POSITIVE_ARCHIVED':
+      return 'muted'
+    default:
+      return 'info'
+  }
+}
+
 async function loadQueue(): Promise<void> {
   loadingQueue.value = true
   queueError.value = ''
@@ -92,6 +134,11 @@ async function loadQueue(): Promise<void> {
   } finally {
     loadingQueue.value = false
   }
+}
+
+function handleSeverityChange(val: string | number): void {
+  severityTab.value = (val as '' | AlertSeverity) ?? ''
+  void loadQueue()
 }
 
 async function selectTicket(ticketNo: string, preserveNotice = false): Promise<void> {
@@ -231,32 +278,42 @@ onMounted(() => {
     <header class="h5-header">
       <button type="button" class="h5-back-btn" @click="goDesktop">
         <el-icon><ArrowLeft /></el-icon>
-        <span>返回桌面端</span>
+        <span>桌面端</span>
       </button>
       <div class="h5-title-block">
-        <strong>企微红黄蓝督办 H5</strong>
-        <span class="h5-sub">{{ authStore.user?.name }} · {{ authStore.user?.dept_name }}</span>
+        <strong>红黄蓝督办</strong>
+        <span class="h5-sub">{{ authStore.user?.name || '管理层' }} · {{ authStore.user?.dept_name || '' }}</span>
       </div>
       <el-button circle size="small" :icon="Refresh" :loading="loadingQueue" @click="loadQueue" />
     </header>
 
     <main class="h5-main">
+      <!-- 顶部炭黑红灯计数条 -->
+      <div class="h5-hero-pill aj-num">
+        <span class="h5-hero-dot" :class="{ 'aj-breathe-dot': activeRedCount > 0 }" />
+        <span>活跃红灯 {{ activeRedCount }} 单 · 队列共 {{ queueRows.length }} 单</span>
+      </div>
+
       <!-- 企微卡片直达工单详情与一键操作 -->
-      <section v-if="activeTicket" class="h5-detail-card" data-testid="h5-active-ticket-card">
+      <section v-if="activeTicket" class="aj-card h5-detail-card" data-testid="h5-active-ticket-card">
         <div class="h5-row-between">
-          <strong class="mono" data-testid="h5-ticket-no">{{ activeTicket.ticket_no }}</strong>
-          <el-tag :type="alertStatusTagType(activeTicket.ticket_status)" effect="dark" size="small">
-            {{ formatAlertStatusLabel(activeTicket.ticket_status) }}
-          </el-tag>
+          <strong class="aj-mono" data-testid="h5-ticket-no">{{ activeTicket.ticket_no }}</strong>
+          <StatusBadge
+            :status="statusToBadge(activeTicket.ticket_status)"
+            :label="formatAlertStatusLabel(activeTicket.ticket_status)"
+          />
         </div>
 
-        <SlaCountdownBadge
-          :severity-level="activeTicket.severity_level"
-          :sla-deadline="activeTicket.sla_deadline"
-          :is-overdue="activeTicket.is_overdue"
-          :ticket-status="activeTicket.ticket_status"
-          compact
-        />
+        <div class="h5-badges-line">
+          <SlaCountdownBadge
+            :severity-level="activeTicket.severity_level"
+            :sla-deadline="activeTicket.sla_deadline"
+            :is-overdue="activeTicket.is_overdue"
+            :ticket-status="activeTicket.ticket_status"
+            compact
+          />
+          <AjChannelChip v-if="extractChannel(activeTicket)" :channel="extractChannel(activeTicket)" size="sm" />
+        </div>
 
         <p class="h5-summary">{{ activeTicket.error_summary }}</p>
         <div class="h5-meta">
@@ -264,8 +321,8 @@ onMounted(() => {
         </div>
 
         <div v-if="isDualSignRule" class="h5-dual-strip" data-testid="h5-dual-sign-strip">
-          <span>第1棒主管：{{ activeTicket.reviewer_user_id ? '已签' : '待签' }}</span>
-          <span>第2棒合规：{{ activeTicket.compliance_reviewer_id ? '已签' : '待签' }}</span>
+          <span>第 1 棒主管：{{ activeTicket.reviewer_user_id ? '已签' : '待签' }}</span>
+          <span>第 2 棒合规：{{ activeTicket.compliance_reviewer_id ? '已签' : '待签' }}</span>
         </div>
 
         <div v-if="actionError" class="h5-error-box" data-testid="h5-action-error">
@@ -291,14 +348,14 @@ onMounted(() => {
             data-testid="h5-supervise-input"
           />
           <el-button
-            type="danger"
+            type="primary"
             :icon="Promotion"
             :loading="submitting"
             style="width: 100%"
             data-testid="h5-supervise-submit-btn"
             @click="handleH5Supervise"
           >
-            立即下发督办
+            一键督办
           </el-button>
         </div>
 
@@ -347,7 +404,7 @@ onMounted(() => {
           <el-input v-model="reviewComment" size="small" placeholder="复核或驳回说明" />
           <div class="h5-btn-row">
             <el-button
-              type="success"
+              type="primary"
               size="small"
               :icon="Check"
               :disabled="isSelfAssignee"
@@ -358,7 +415,6 @@ onMounted(() => {
               通过 / 双签
             </el-button>
             <el-button
-              type="warning"
               size="small"
               plain
               :icon="Close"
@@ -378,39 +434,15 @@ onMounted(() => {
 
       <!-- 移动端红黄蓝筛选与活跃工单列表 -->
       <section class="h5-queue-section">
-        <div class="h5-sev-tabs">
-          <button
-            type="button"
-            class="h5-tab"
-            :class="{ 'is-active': severityTab === '' }"
-            @click="severityTab = ''; loadQueue()"
-          >
-            全部活跃
-          </button>
-          <button
-            type="button"
-            class="h5-tab is-red"
-            :class="{ 'is-active': severityTab === 'HIGH' }"
-            @click="severityTab = 'HIGH'; loadQueue()"
-          >
-            红灯
-          </button>
-          <button
-            type="button"
-            class="h5-tab is-yellow"
-            :class="{ 'is-active': severityTab === 'MEDIUM' }"
-            @click="severityTab = 'MEDIUM'; loadQueue()"
-          >
-            黄灯
-          </button>
-          <button
-            type="button"
-            class="h5-tab is-blue"
-            :class="{ 'is-active': severityTab === 'LOW' }"
-            @click="severityTab = 'LOW'; loadQueue()"
-          >
-            蓝灯
-          </button>
+        <div class="h5-seg-wrap">
+          <AjSegmented
+            :model-value="severityTab"
+            :options="sevOptions"
+            tone="dark"
+            size="sm"
+            aria-label="移动端预警筛选"
+            @change="handleSeverityChange"
+          />
         </div>
 
         <el-alert v-if="queueError" :title="queueError" type="error" show-icon />
@@ -418,13 +450,13 @@ onMounted(() => {
         <div
           v-for="item in queueRows"
           :key="item.ticket_no"
-          class="h5-queue-card"
+          class="aj-card h5-queue-card"
           :class="{ 'is-selected': activeTicket?.ticket_no === item.ticket_no }"
           :data-testid="`h5-queue-card-${item.ticket_no}`"
           @click="selectTicket(item.ticket_no)"
         >
           <div class="h5-row-between">
-            <strong class="mono">{{ item.ticket_no }}</strong>
+            <strong class="aj-mono">{{ item.ticket_no }}</strong>
             <SlaCountdownBadge
               :severity-level="item.severity_level"
               :sla-deadline="item.sla_deadline"
@@ -434,8 +466,11 @@ onMounted(() => {
             />
           </div>
           <div class="h5-summary">{{ item.error_summary }}</div>
-          <div class="h5-meta">
-            {{ item.rule_code }} · {{ item.dept_name }} · {{ formatAlertStatusLabel(item.ticket_status) }}
+          <div class="h5-row-between">
+            <span class="h5-meta">
+              {{ item.rule_code }} · {{ item.dept_name }} · {{ formatAlertStatusLabel(item.ticket_status) }}
+            </span>
+            <AjChannelChip v-if="extractChannel(item)" :channel="extractChannel(item)" size="sm" />
           </div>
         </div>
       </section>
@@ -448,7 +483,7 @@ onMounted(() => {
   max-width: 520px;
   min-height: 100vh;
   margin: 0 auto;
-  background: #f1f5f9;
+  background-color: var(--aj-canvas, #eceae6);
   display: flex;
   flex-direction: column;
 }
@@ -461,20 +496,20 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 14px;
-  background: #ffffff;
-  border-bottom: 1px solid #e2e8f0;
+  padding: 12px 16px;
+  background-color: var(--aj-surface, #ffffff);
+  border-bottom: 1px solid var(--aj-line, #e6e3de);
 }
 
 .h5-back-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border: none;
+  border: 0;
   background: transparent;
-  color: #1d4ed8;
+  color: var(--aj-ink-2, #5f5a53);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -482,42 +517,64 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  font-size: 14px;
+  font-size: 15px;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .h5-sub {
   font-size: 11px;
-  color: #64748b;
+  color: var(--aj-ink-3, #78736b);
 }
 
 .h5-main {
-  padding: 12px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
+.h5-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: var(--aj-r-full, 9999px);
+  background-color: var(--aj-hero, #1c1d1f);
+  color: var(--aj-on-hero, #ffffff);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.h5-hero-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--aj-risk-high, #e5484d);
+}
+
 .h5-detail-card,
 .h5-queue-card {
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  padding: 16px;
+  border: 1px solid var(--aj-line, #e6e3de);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .h5-queue-card {
   cursor: pointer;
+  transition: border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard);
 }
 
 .h5-queue-card.is-selected {
-  border-color: #2563eb;
-  background: #eff6ff;
+  border-color: var(--aj-ink, #1f1f1f);
+  box-shadow: var(--aj-e2);
 }
 
-.h5-row-between {
+.h5-row-between,
+.h5-badges-line {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -527,39 +584,40 @@ onMounted(() => {
 
 .h5-summary {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: #0f172a;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--aj-ink, #1f1f1f);
+  line-height: 1.5;
 }
 
 .h5-meta {
   font-size: 12px;
-  color: #64748b;
+  color: var(--aj-ink-3, #78736b);
 }
 
 .h5-dual-strip {
   display: flex;
   justify-content: space-between;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: #eff6ff;
+  padding: 8px 12px;
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-cobalt-tint, #e8eeff);
   font-size: 12px;
-  color: #1e3a8a;
+  color: var(--aj-cobalt-ink, #1f45d6);
   font-weight: 600;
 }
 
 .h5-action-block {
-  padding-top: 8px;
-  border-top: 1px dashed #cbd5e1;
+  padding-top: 10px;
+  border-top: 1px solid var(--aj-grid, #efede9);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
 .h5-block-title {
-  font-size: 12px;
-  font-weight: 700;
-  color: #334155;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .h5-btn-row {
@@ -568,53 +626,29 @@ onMounted(() => {
 }
 
 .h5-error-box {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
-  color: #991b1b;
-  font-size: 12px;
+  padding: 9px 12px;
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  color: var(--aj-risk-high-ink, #b42318);
+  font-size: 12.5px;
 }
 
 .h5-success-box {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f0fdf4;
-  border: 1px solid #4ade80;
-  color: #166534;
-  font-size: 12px;
+  padding: 9px 12px;
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-emerald-tint, #e0f5ef);
+  color: var(--aj-emerald-ink, #00785b);
+  font-size: 12.5px;
 }
 
 .h5-queue-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
-.h5-sev-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.h5-tab {
-  padding: 7px 6px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
-  color: #334155;
-  cursor: pointer;
-}
-
-.h5-tab.is-active {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
-  color: #ffffff;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+.h5-seg-wrap {
+  display: flex;
+  justify-content: center;
 }
 </style>

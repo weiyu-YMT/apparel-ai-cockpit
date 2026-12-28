@@ -23,7 +23,11 @@ import {
   type WorkProgressStatus,
   type WorkProgressTaskInput,
 } from '@/api/opsInsightProgress'
+import AjChannelChip from '@/components/AjChannelChip.vue'
+import AjKpiCard from '@/components/AjKpiCard.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import SmartBizTable from '@/components/SmartBizTable.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
 
@@ -33,6 +37,12 @@ const CHANNELS: { code: ProgressChannelCode; label: string }[] = [
   { code: 'TMALL', label: '天猫渠道' },
   { code: 'WECHAT_VIDEO', label: '视频号渠道' },
   { code: 'XIAOHONGSHU', label: '小红书渠道' },
+]
+
+const PERIOD_SEG_OPTIONS: AjSegmentedOption[] = [
+  { value: 'WEEKLY', label: '周报 (WEEKLY)' },
+  { value: 'MONTHLY', label: '月报 (MONTHLY)' },
+  { value: '', label: '全部' },
 ]
 
 const loadingList = ref<boolean>(false)
@@ -115,12 +125,12 @@ const progressUnsavedGuard = useUnsavedGuard({
 
 // 0 成本字段台账列
 const tableColumns: SmartBizTableColumn[] = [
-  { prop: 'period_code', label: '周期 / 渠道', width: 170, fixed: 'left', slotName: 'periodCol' },
-  { prop: 'title', label: '汇报标题与责任人', minWidth: 220, slotName: 'titleCol' },
-  { prop: 'completion_rate', label: '完成率', width: 120, align: 'center', slotName: 'rateCol' },
-  { prop: 'status', label: '汇报状态 / CHK-013', width: 205, align: 'center', slotName: 'statusCol' },
+  { prop: 'period_code', label: '周期 / 渠道', width: 175, fixed: 'left', slotName: 'periodCol' },
+  { prop: 'title', label: '汇报标题与责任人', minWidth: 225, slotName: 'titleCol' },
+  { prop: 'completion_rate', label: '完成率', width: 120, align: 'right', slotName: 'rateCol' },
+  { prop: 'status', label: '汇报状态 / CHK-013', width: 220, align: 'center', slotName: 'statusCol' },
   { prop: 'updated_at', label: '更新时间', width: 165 },
-  { prop: 'actions', label: '操作', width: 105, fixed: 'right', slotName: 'rowActions' },
+  { prop: 'actions', label: '操作', width: 115, fixed: 'right', slotName: 'rowActions' },
 ]
 
 const tableRows = computed<Record<string, unknown>[]>(
@@ -147,18 +157,14 @@ const hasShortUnfinishedReason = computed<boolean>(() =>
   editorForm.tasks.some((t) => isTaskReasonInvalid(t)),
 )
 
-function channelLabel(code: ProgressChannelCode): string {
-  return CHANNELS.find((c) => c.code === code)?.label ?? code
-}
-
-function statusTagType(s: WorkProgressStatus): 'success' | 'danger' | 'warning' | 'info' {
+function statusBadgeType(s: WorkProgressStatus): BadgeStatus {
   if (s === 'ABNORMAL_UNEXPLAINED') {
     return 'danger'
   }
   if (s === 'SUBMITTED' || s === 'PUBLISHED') {
     return 'success'
   }
-  return 'info'
+  return 'muted'
 }
 
 function statusLabel(s: WorkProgressStatus): string {
@@ -400,192 +406,204 @@ defineExpose({
 
 <template>
   <div class="work-progress-panel" data-testid="ops-work-progress-panel">
-    <!-- 顶部周期筛选与巡检操作 -->
-    <div class="toolbar-row">
-      <div class="filter-group">
-        <el-radio-group
-          v-model="filters.period_type"
-          size="small"
-          data-testid="progress-period-switcher"
-          @change="fetchProgressList"
-        >
-          <el-radio-button value="WEEKLY">周报 (WEEKLY)</el-radio-button>
-          <el-radio-button value="MONTHLY">月报 (MONTHLY)</el-radio-button>
-          <el-radio-button value="">全部</el-radio-button>
-        </el-radio-group>
-
-        <el-select
-          v-model="filters.channel_code"
-          size="small"
-          clearable
-          placeholder="全部渠道"
-          style="width: 135px"
-          @change="fetchProgressList"
-        >
-          <el-option v-for="ch in CHANNELS" :key="ch.code" :label="ch.label" :value="ch.code" />
-        </el-select>
-
-        <el-input
-          v-model="filters.keyword"
-          size="small"
-          clearable
-          placeholder="搜索标题或周期编号"
-          style="width: 185px"
-          @keyup.enter="fetchProgressList"
-        >
-          <template #prefix>
-            <el-icon><Search /></el-icon>
-          </template>
-        </el-input>
-
-        <el-button size="small" plain :icon="Refresh" :loading="loadingList" @click="fetchProgressList">
-          刷新
-        </el-button>
-      </div>
-
-      <div class="btn-group">
-        <el-button
-          v-perm="'ops:knowledge:write'"
-          size="small"
-          type="warning"
-          plain
-          :icon="WarningFilled"
-          :loading="patrolling"
-          data-testid="run-chk013-patrol-btn"
-          @click="handleRunChk013Patrol"
-        >
-          执行截止点未说明巡检 (CHK-013)
-        </el-button>
-        <el-button
-          v-perm="'ops:knowledge:write'"
-          size="small"
-          type="primary"
-          :icon="Plus"
-          data-testid="open-progress-create-btn"
-          @click="openCreateDrawer"
-        >
-          填报周/月工作进度
-        </el-button>
-      </div>
-    </div>
-
-    <!-- 统计摘要胶囊 -->
-    <div class="summary-pills">
-      <el-tag size="small" effect="plain">累计汇报：{{ summary.total_reports }}</el-tag>
-      <el-tag size="small" type="success" effect="plain">合规提交：{{ summary.submitted_cnt }}</el-tag>
-      <el-tag
-        size="small"
-        :type="summary.abnormal_unexplained_cnt > 0 ? 'danger' : 'info'"
-        effect="dark"
-      >
-        未说明异常 (CHK-013)：{{ summary.abnormal_unexplained_cnt }}
-      </el-tag>
-      <el-tag size="small" type="primary" effect="plain">
-        平均完成率：{{ summary.avg_completion_rate }}%
-      </el-tag>
-      <el-tag size="small" type="warning" effect="plain" data-testid="min-reason-len-tag">
-        未完成原因门槛：≥ {{ minReasonLen }} 字
-      </el-tag>
-    </div>
-
-    <div v-if="lastPatrolMsg" class="patrol-banner" data-testid="chk013-patrol-banner">
-      <strong>{{ lastPatrolMsg }}</strong>
-      <el-tag
-        v-for="tno in lastChk013Tickets"
-        :key="tno"
-        type="warning"
-        effect="dark"
-        size="small"
-        data-testid="chk013-ticket-badge"
-      >
-        CHK-013 · {{ tno }}
-      </el-tag>
-    </div>
-
-    <el-alert v-if="listError" :title="listError" type="error" show-icon />
-
-    <!-- 工作进度汇报台账表 -->
-    <SmartBizTable
-      :data="tableRows"
-      :columns="tableColumns"
-      :loading="loadingList"
-      row-key="record_id"
-      data-testid="work-progress-table"
-    >
-      <template #periodCol="{ row }">
-        <div class="cell-stack">
-          <strong class="mono">{{ asRecordRow(row).period_code }}</strong>
-          <span class="sub-line">
-            {{ asRecordRow(row).period_type }} · {{ channelLabel(asRecordRow(row).channel_code) }}
-          </span>
-        </div>
-      </template>
-
-      <template #titleCol="{ row }">
-        <div class="cell-stack">
-          <strong>{{ asRecordRow(row).title }}</strong>
-          <span class="sub-line">
-            填报人：{{ asRecordRow(row).owner_name }} · {{ asRecordRow(row).record_code }} · v{{ asRecordRow(row).version }}
-          </span>
-        </div>
-      </template>
-
-      <template #rateCol="{ row }">
-        <div class="cell-stack">
-          <strong class="mono">{{ asRecordRow(row).completion_rate }}%</strong>
-          <span class="sub-line">
-            {{ asRecordRow(row).completed_tasks_cnt }} / {{ asRecordRow(row).total_tasks_cnt }} 项
-          </span>
-        </div>
-      </template>
-
-      <template #statusCol="{ row }">
-        <div class="status-cell">
-          <el-tag
-            :type="statusTagType(asRecordRow(row).status)"
-            effect="dark"
-            size="small"
-            :data-testid="`progress-status-${asRecordRow(row).record_id}`"
-          >
-            {{ statusLabel(asRecordRow(row).status) }}
-          </el-tag>
-          <el-tag
-            v-if="asRecordRow(row).chk013_ticket_no"
-            type="warning"
-            effect="dark"
-            size="small"
-            :data-testid="`row-chk013-ticket-${asRecordRow(row).record_id}`"
-          >
-            {{ asRecordRow(row).chk013_ticket_no }}
-          </el-tag>
-        </div>
-      </template>
-
-      <template #rowActions="{ row }">
-        <el-button
-          v-perm="'ops:knowledge:write'"
-          link
-          type="primary"
-          size="small"
-          :icon="Edit"
-          :data-testid="`edit-progress-btn-${asRecordRow(row).record_id}`"
-          @click="openEditDrawer(asRecordRow(row))"
-        >
-          编辑 / 补说明
-        </el-button>
-      </template>
-    </SmartBizTable>
-
-    <div v-if="total > filters.page_size" class="pager-bar">
-      <el-pagination
-        v-model:current-page="filters.page"
-        v-model:page-size="filters.page_size"
-        :total="total"
-        :page-sizes="[20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
-        @change="fetchProgressList"
+    <!-- 4-Card KPI 概览 -->
+    <section class="aj-kpi-grid" aria-label="周月工作进度汇报指标">
+      <AjKpiCard
+        variant="hero"
+        label="累计进度汇报"
+        :value="summary.total_reports"
+        unit="份"
+        :delta="`草稿 ${summary.draft_cnt} 份 · CHK-013 自动督办`"
+        delta-tone="champagne"
+        :spark-data="[4, 6, 5, 8, 7, Math.max(1, summary.total_reports)]"
       />
-    </div>
+      <AjKpiCard
+        label="平均任务完成率"
+        :value="`${summary.avg_completion_rate}%`"
+        :ring-percent="Number(summary.avg_completion_rate) || 0"
+        ring-color="#00A67E"
+        :delta="`合规提交 ${summary.submitted_cnt} 份`"
+        delta-tone="up"
+      />
+      <AjKpiCard
+        label="未说明异常 (CHK-013)"
+        :value="summary.abnormal_unexplained_cnt"
+        unit="份"
+        dot-tone="danger"
+        :pulse="summary.abnormal_unexplained_cnt > 0"
+        delta="推送运营主管 + 总经理"
+        :delta-tone="summary.abnormal_unexplained_cnt > 0 ? 'down' : 'up'"
+      />
+      <AjKpiCard
+        label="未完成原因门槛"
+        :value="`≥ ${minReasonLen}`"
+        unit="字"
+        dot-tone="warning"
+        delta="少于门槛自动标红警告"
+        delta-tone="neutral"
+        test-id="min-reason-len-tag"
+      />
+    </section>
+
+    <section class="aj-panel table-wrap-stack">
+      <div class="toolbar-row">
+        <div class="filter-group">
+          <AjSegmented
+            v-model="filters.period_type"
+            :options="PERIOD_SEG_OPTIONS"
+            size="sm"
+            aria-label="汇报周期切换"
+            data-testid="progress-period-switcher"
+            @change="fetchProgressList"
+          />
+
+          <el-select
+            v-model="filters.channel_code"
+            size="small"
+            clearable
+            placeholder="全部渠道"
+            style="width: 135px"
+            @change="fetchProgressList"
+          >
+            <el-option v-for="ch in CHANNELS" :key="ch.code" :label="ch.label" :value="ch.code" />
+          </el-select>
+
+          <el-input
+            v-model="filters.keyword"
+            size="small"
+            clearable
+            placeholder="搜索标题或周期编号"
+            style="width: 185px"
+            @keyup.enter="fetchProgressList"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+
+          <el-button size="small" plain :icon="Refresh" :loading="loadingList" @click="fetchProgressList">
+            刷新
+          </el-button>
+        </div>
+
+        <div class="btn-group">
+          <el-button
+            v-perm="'ops:knowledge:write'"
+            size="small"
+            plain
+            :icon="WarningFilled"
+            :loading="patrolling"
+            data-testid="run-chk013-patrol-btn"
+            @click="handleRunChk013Patrol"
+          >
+            执行截止点未说明巡检 (CHK-013)
+          </el-button>
+          <el-button
+            v-perm="'ops:knowledge:write'"
+            size="small"
+            type="primary"
+            :icon="Plus"
+            data-testid="open-progress-create-btn"
+            @click="openCreateDrawer"
+          >
+            填报周/月工作进度
+          </el-button>
+        </div>
+      </div>
+
+      <div v-if="lastPatrolMsg" class="patrol-banner" data-testid="chk013-patrol-banner">
+        <strong>{{ lastPatrolMsg }}</strong>
+        <StatusBadge
+          v-for="tno in lastChk013Tickets"
+          :key="tno"
+          status="warning"
+          :label="`CHK-013 · ${tno}`"
+          data-testid="chk013-ticket-badge"
+        />
+      </div>
+
+      <el-alert v-if="listError" :title="listError" type="error" show-icon />
+
+      <!-- 工作进度汇报台账表 -->
+      <SmartBizTable
+        :data="tableRows"
+        :columns="tableColumns"
+        :loading="loadingList"
+        density="compact"
+        row-key="record_id"
+        data-testid="work-progress-table"
+      >
+        <template #periodCol="{ row }">
+          <div class="cell-stack">
+            <strong class="aj-num">{{ asRecordRow(row).period_code }}</strong>
+            <div class="period-meta">
+              <AjChannelChip :channel="asRecordRow(row).channel_code" size="sm" />
+              <span class="sub-line">{{ asRecordRow(row).period_type }}</span>
+            </div>
+          </div>
+        </template>
+
+        <template #titleCol="{ row }">
+          <div class="cell-stack">
+            <strong>{{ asRecordRow(row).title }}</strong>
+            <span class="sub-line">
+              填报人：{{ asRecordRow(row).owner_name }} · {{ asRecordRow(row).record_code }} · v{{ asRecordRow(row).version }}
+            </span>
+          </div>
+        </template>
+
+        <template #rateCol="{ row }">
+          <div class="cell-stack align-right">
+            <strong class="aj-num">{{ asRecordRow(row).completion_rate }}%</strong>
+            <span class="sub-line aj-num">
+              {{ asRecordRow(row).completed_tasks_cnt }} / {{ asRecordRow(row).total_tasks_cnt }} 项
+            </span>
+          </div>
+        </template>
+
+        <template #statusCol="{ row }">
+          <div class="status-cell">
+            <StatusBadge
+              :status="statusBadgeType(asRecordRow(row).status)"
+              :label="statusLabel(asRecordRow(row).status)"
+              :pulse="asRecordRow(row).status === 'ABNORMAL_UNEXPLAINED'"
+              :data-testid="`progress-status-${asRecordRow(row).record_id}`"
+            />
+            <StatusBadge
+              v-if="asRecordRow(row).chk013_ticket_no"
+              status="warning"
+              :label="asRecordRow(row).chk013_ticket_no || ''"
+              :data-testid="`row-chk013-ticket-${asRecordRow(row).record_id}`"
+            />
+          </div>
+        </template>
+
+        <template #rowActions="{ row }">
+          <el-button
+            v-perm="'ops:knowledge:write'"
+            link
+            type="primary"
+            size="small"
+            :icon="Edit"
+            :data-testid="`edit-progress-btn-${asRecordRow(row).record_id}`"
+            @click="openEditDrawer(asRecordRow(row))"
+          >
+            编辑 / 补说明
+          </el-button>
+        </template>
+      </SmartBizTable>
+
+      <div v-if="total > filters.page_size" class="pager-bar">
+        <el-pagination
+          v-model:current-page="filters.page"
+          v-model:page-size="filters.page_size"
+          :total="total"
+          :page-sizes="[20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          @change="fetchProgressList"
+        />
+      </div>
+    </section>
 
     <!-- 周/月工作进度填报抽屉 -->
     <el-drawer
@@ -682,7 +700,7 @@ defineExpose({
             <div class="reason-head">
               <span>未完成 / 延期原因说明（须 ≥ {{ minReasonLen }} 个有效字）</span>
               <span
-                class="char-counter mono"
+                class="char-counter aj-num"
                 :class="isTaskReasonInvalid(task) ? 'is-short' : 'is-valid'"
                 :data-testid="`task-reason-counter-${idx}`"
               >
@@ -746,10 +764,11 @@ defineExpose({
 </template>
 
 <style scoped>
-.work-progress-panel {
+.work-progress-panel,
+.table-wrap-stack {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--aj-gap);
 }
 
 .toolbar-row,
@@ -764,7 +783,7 @@ defineExpose({
 
 .filter-group,
 .btn-group,
-.summary-pills {
+.period-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -773,12 +792,12 @@ defineExpose({
 
 .patrol-banner,
 .warn-banner {
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: #fffbeb;
-  border: 1px solid #f59e0b;
-  color: #92400e;
-  font-size: 12px;
+  padding: 10px 14px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-sun-tint);
+  border: 1px solid rgba(255, 184, 0, 0.4);
+  color: var(--aj-sun-ink);
+  font-size: 12.5px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -786,13 +805,13 @@ defineExpose({
 }
 
 .error-banner-red {
-  padding: 9px 12px;
+  padding: 10px 14px;
   margin-bottom: 10px;
-  border-radius: 8px;
-  background: #fef2f2;
-  border: 1px solid #f87171;
-  color: #991b1b;
-  font-size: 12px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-risk-high-tint);
+  border: 1px solid rgba(229, 72, 77, 0.3);
+  color: var(--aj-risk-high-ink);
+  font-size: 12.5px;
 }
 
 .cell-stack,
@@ -803,12 +822,20 @@ defineExpose({
   gap: 4px;
 }
 
+.status-cell {
+  align-items: center;
+}
+
+.align-right {
+  align-items: flex-end;
+}
+
 .task-card {
-  padding: 10px 12px;
+  padding: 12px 14px;
   margin-bottom: 10px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -816,16 +843,16 @@ defineExpose({
 
 .reason-head {
   font-size: 12px;
-  color: #475569;
+  color: var(--aj-ink-2);
 }
 
 .char-counter.is-short {
-  color: #dc2626;
+  color: var(--aj-risk-high-ink);
   font-weight: 700;
 }
 
 .char-counter.is-valid {
-  color: #15803d;
+  color: var(--aj-emerald-ink);
   font-weight: 700;
 }
 
@@ -843,11 +870,7 @@ defineExpose({
 
 .sub-line {
   font-size: 12px;
-  color: #64748b;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--aj-ink-3);
 }
 
 .pager-bar {

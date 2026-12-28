@@ -35,21 +35,21 @@ function goPrev(): void {
 
 <template>
   <section class="forbidden-page" data-testid="forbidden-view">
-    <div class="forbidden-card">
-      <div class="forbidden-card__badge">
-        <el-icon class="forbidden-card__icon"><Lock /></el-icon>
+    <div class="aj-card forbidden-card">
+      <span class="aj-pill aj-pill--danger forbidden-badge">
+        <el-icon><Lock /></el-icon>
         <span>HTTP 403 · 访问已拦截</span>
-      </div>
+      </span>
 
       <h1 class="forbidden-card__title">无权访问当前视图</h1>
       <p class="forbidden-card__desc">
-        您当前岗位角色无权访问该视图（如需跨组协办请联系管理员分配角色）。
+        您当前岗位角色无权访问该视图（如需跨组协办请联系系统管理员分配角色权限）。
       </p>
 
       <dl class="forbidden-meta">
         <div v-if="attemptedPath" class="forbidden-meta__row">
           <dt>尝试访问路径</dt>
-          <dd class="mono">{{ attemptedPath }}</dd>
+          <dd class="aj-mono">{{ attemptedPath }}</dd>
         </div>
         <div v-if="authStore.user" class="forbidden-meta__row">
           <dt>当前账号与部门</dt>
@@ -57,11 +57,11 @@ function goPrev(): void {
         </div>
         <div v-if="authStore.user" class="forbidden-meta__row">
           <dt>已绑岗位角色</dt>
-          <dd class="mono">{{ authStore.user.roles.join(', ') || '-' }}</dd>
+          <dd class="aj-mono">{{ authStore.user.roles.join(', ') || '-' }}</dd>
         </div>
         <div v-if="denyReason || requiredHint" class="forbidden-meta__row">
           <dt>拦截校验依据</dt>
-          <dd class="mono">
+          <dd class="aj-mono">
             {{ denyReason === 'tier' ? '工作台层级不匹配' : '缺少功能权限码' }}
             <template v-if="requiredHint">（需要：{{ requiredHint }}）</template>
           </dd>
@@ -90,53 +90,40 @@ function goPrev(): void {
 .forbidden-card {
   width: 100%;
   max-width: 560px;
-  background-color: #ffffff;
-  border: 1px solid #fecaca;
-  border-radius: 12px;
-  padding: 32px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+  padding: 36px;
+  border-radius: var(--aj-r-xl);
+  border: 1px solid var(--aj-line);
+  box-shadow: var(--aj-e2);
 }
 
-.forbidden-card__badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background-color: #fef2f2;
-  color: #b91c1c;
-  font-size: 12px;
-  font-weight: 700;
-  margin-bottom: 14px;
-}
-
-.forbidden-card__icon {
-  font-size: 14px;
+.forbidden-badge {
+  margin-bottom: 16px;
 }
 
 .forbidden-card__title {
   margin: 0;
   font-size: 22px;
-  font-weight: 700;
-  color: #0f172a;
+  font-weight: 600;
+  color: var(--aj-ink);
+  letter-spacing: -0.01em;
 }
 
 .forbidden-card__desc {
-  margin: 8px 0 20px;
+  margin: 8px 0 22px;
   font-size: 14px;
-  color: #475569;
-  line-height: 1.6;
+  color: var(--aj-ink-2);
+  line-height: 1.65;
 }
 
 .forbidden-meta {
   margin: 0 0 24px;
-  padding: 14px 16px;
-  border-radius: 8px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  padding: 16px 18px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .forbidden-meta__row {
@@ -147,24 +134,20 @@ function goPrev(): void {
 }
 
 .forbidden-meta__row dt {
-  color: #64748b;
+  color: var(--aj-ink-3);
   flex-shrink: 0;
 }
 
 .forbidden-meta__row dd {
   margin: 0;
-  color: #0f172a;
+  color: var(--aj-ink);
   font-weight: 500;
   text-align: right;
   word-break: break-all;
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-
 .forbidden-actions {
   display: flex;
-  gap: 12px;
+  gap: 10px;
 }
 </style>

@@ -12,6 +12,8 @@ import {
   type CsImageSearchStatsResponse,
   type CsStockStatus,
 } from '@/api/cs'
+import AjGarmentCell from '@/components/AjGarmentCell.vue'
+import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useAuthStore } from '@/stores/authStore'
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -46,7 +48,6 @@ const queryFileSizeKb = ref<number>(0)
 const lastResult = ref<CsImageSearchResponse | null>(null)
 const stats = ref<CsImageSearchStatsResponse | null>(null)
 const matchThumbUrls = ref<Record<string, string>>({})
-const brokenDirectThumbs = ref<Record<string, boolean>>({})
 
 const isUnmounted = ref<boolean>(false)
 let activeAbortController: AbortController | null = null
@@ -66,7 +67,6 @@ function revokeAllMatchThumbs(): void {
     revokeUrl(url)
   }
   matchThumbUrls.value = {}
-  brokenDirectThumbs.value = {}
 }
 
 function revokeQueryPreview(): void {
@@ -100,7 +100,7 @@ function clampStock(qty: unknown): number {
   return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0
 }
 
-function stockTagType(status: CsStockStatus | string): 'success' | 'warning' | 'danger' {
+function stockBadgeStatus(status: CsStockStatus | string): BadgeStatus {
   if (status === 'IN_STOCK') {
     return 'success'
   }
@@ -143,17 +143,10 @@ function resolvedThumbSrc(item: CsImageSearchMatchItem): string {
   if (blobUrl) {
     return blobUrl
   }
-  if (isDirectRenderableUrl(item.main_image_url) && !brokenDirectThumbs.value[item.spu_code]) {
+  if (isDirectRenderableUrl(item.main_image_url)) {
     return item.main_image_url as string
   }
   return ''
-}
-
-function markDirectThumbBroken(spuCode: string): void {
-  brokenDirectThumbs.value = {
-    ...brokenDirectThumbs.value,
-    [spuCode]: true,
-  }
 }
 
 async function hydrateMatchThumbnails(matches: CsImageSearchMatchItem[]): Promise<void> {
@@ -185,7 +178,7 @@ async function hydrateMatchThumbnails(matches: CsImageSearchMatchItem[]): Promis
         [item.spu_code]: blobUrl,
       }
     } catch {
-      // 无权限或暂不可读时降级为 SPU 视觉占位标识，不干扰接待流程
+      // 无权限或暂不可读时降级为默认剪影占位
     }
   }
 }
@@ -197,7 +190,6 @@ async function handleImageFile(file: File): Promise<void> {
     return
   }
 
-  // 新图自动取消上一次尚未返回的检索请求，避免竞态覆写
   if (activeAbortController) {
     activeAbortController.abort()
     activeAbortController = null
@@ -277,7 +269,6 @@ function extractClipboardImageFile(ev: ClipboardEvent): File | null {
 function handleWindowPaste(ev: ClipboardEvent): void {
   const imgFile = extractClipboardImageFile(ev)
   if (!imgFile) {
-    // 纯文本粘贴（如款号粘贴至搜索框）原样放行，不拦截
     return
   }
   ev.preventDefault()
@@ -366,20 +357,21 @@ defineExpose({
 </script>
 
 <template>
-  <el-card shadow="never" class="cs-img-card" data-testid="cs-image-search-panel">
+  <section class="aj-panel cs-img-panel" data-testid="cs-image-search-panel">
     <div class="img-panel-head">
       <div class="img-panel-title-row">
         <el-icon class="img-panel-icon"><Picture /></el-icon>
-        <span class="img-panel-title">局部细节 Ctrl+V 以图搜款</span>
-        <el-tag size="small" type="primary" effect="plain">REQ-054 · pgvector</el-tag>
+        <h3 class="aj-section-title">Ctrl+V 局部细节图以图搜款</h3>
       </div>
       <span
         v-if="stats && stats.indexed_spu_count > 0"
-        class="img-stats-pill"
+        class="aj-pill aj-pill--success aj-num"
         data-testid="cs-image-stats-pill"
       >
-        已索引 {{ stats.indexed_spu_count }} 款 · {{ stats.embedding_dim }}维 HNSW
+        <span class="aj-pill__dot" />
+        <span>pgvector · 已索引 {{ stats.indexed_spu_count }} 款 · {{ stats.embedding_dim }}维 HNSW</span>
       </span>
+      <span v-else class="aj-pill aj-pill--info">pgvector 512维 · ≤3s SLA</span>
     </div>
 
     <!-- 粘贴 / 拖拽 / 点击选图区 -->
@@ -410,14 +402,13 @@ defineExpose({
         />
         <div class="query-meta">
           <div class="query-filename">{{ queryFileName }}</div>
-          <div class="query-sub">
+          <div class="query-sub aj-num">
             {{ queryFileSizeKb }} KB · {{ searching ? '特征匹配检索中 (≤3s)...' : '可随时 Ctrl+V 粘贴新图覆盖' }}
           </div>
           <div class="query-actions">
             <el-button
               size="small"
               plain
-              type="primary"
               :disabled="searching"
               @click="triggerFilePicker"
             >
@@ -439,7 +430,7 @@ defineExpose({
       <div v-else class="dropzone-idle">
         <el-icon class="dropzone-icon"><UploadFilled /></el-icon>
         <div class="dropzone-main">直接按 <strong>Ctrl+V</strong> 粘贴领口/袖口/面料截图，或拖拽/点击选图</div>
-        <div class="dropzone-sub">支持 JPG / PNG / WebP（≤5MB），秒级返回 TOP5 相似款与实时库存</div>
+        <div class="dropzone-sub">支持 JPG / PNG / WebP（≤5MB），秒级召回 TOP5 相似款与实时库存</div>
       </div>
     </div>
 
@@ -451,15 +442,14 @@ defineExpose({
 
     <!-- 检索耗时与 SLA 指标条 -->
     <div v-if="lastResult" class="img-result-meta" data-testid="cs-image-latency-badge">
-      <el-tag
-        size="small"
-        :type="lastResult.within_sla ? 'success' : 'warning'"
-        effect="light"
+      <span
+        class="aj-pill aj-num"
+        :class="lastResult.within_sla ? 'aj-pill--success' : 'aj-pill--warning'"
       >
         <el-icon><Timer /></el-icon>
-        <span> 检索耗时 {{ lastResult.elapsed_ms }} ms · ≤{{ Math.round(lastResult.sla_ms / 1000) }}s SLA</span>
-      </el-tag>
-      <span class="img-meta-count">
+        <span>检索耗时 {{ lastResult.elapsed_ms }} ms · ≤{{ Math.round(lastResult.sla_ms / 1000) }}s SLA</span>
+      </span>
+      <span class="img-meta-count aj-num">
         命中 {{ topMatches.length }} 款 / 库内 {{ lastResult.indexed_spu_count }} 款
       </span>
     </div>
@@ -501,79 +491,54 @@ defineExpose({
       </div>
     </div>
 
-    <!-- TOP 5 相似款候选卡片列表（点击直连右侧 GET_SPU_CARD 参数卡） -->
+    <!-- TOP 5 相似款召回卡片列表（AjGarmentCell + 相似度/切片/实时库存胶囊） -->
     <div
       v-if="topMatches.length > 0"
-      class="img-match-list"
+      class="img-match-section"
       data-testid="cs-image-results-list"
     >
-      <button
-        v-for="item in topMatches"
-        :key="`${item.rank}-${item.spu_code}`"
-        type="button"
-        class="img-match-card"
-        :class="{ 'is-active': activeSpuCode === item.spu_code }"
-        :data-testid="`cs-image-match-${item.spu_code}`"
-        @click="handleSelectMatch(item.spu_code)"
-      >
-        <div class="match-thumb-box">
-          <img
-            v-if="resolvedThumbSrc(item)"
-            :src="resolvedThumbSrc(item)"
-            :alt="item.spu_name"
-            class="match-thumb-img"
-            @error="markDirectThumbBroken(item.spu_code)"
+      <div class="match-list-head">TOP {{ topMatches.length }} 相似款召回</div>
+      <div class="img-match-list">
+        <button
+          v-for="item in topMatches"
+          :key="`${item.rank}-${item.spu_code}`"
+          type="button"
+          class="img-match-card"
+          :class="{ 'is-active': activeSpuCode === item.spu_code }"
+          :data-testid="`cs-image-match-${item.spu_code}`"
+          @click="handleSelectMatch(item.spu_code)"
+        >
+          <AjGarmentCell
+            :title="item.spu_name"
+            :code="`TOP ${item.rank} · ${item.spu_code}`"
+            :subtitle="`${salesStatusLabel(item.sales_status)}${item.default_ship_window ? ` · ${item.default_ship_window}` : ''}`"
+            :image-url="resolvedThumbSrc(item)"
+            compact
           />
-          <div v-else class="match-thumb-placeholder">
-            <span class="rank-pill">TOP {{ item.rank }}</span>
-            <small>{{ item.spu_code.slice(-6) }}</small>
-          </div>
-        </div>
-
-        <div class="match-body">
-          <div class="match-top-row">
-            <span class="rank-inline">TOP {{ item.rank }}</span>
-            <span class="mono fw-bold">{{ item.spu_code }}</span>
-            <el-tag
-              size="small"
-              :type="item.is_low_confidence ? 'warning' : 'success'"
-              effect="dark"
-              :data-testid="`cs-image-sim-${item.spu_code}`"
-            >
-              相似度 {{ item.similarity_pct }}%
-            </el-tag>
-          </div>
-
-          <div class="match-name">{{ item.spu_name }}</div>
 
           <div class="match-tags-row">
-            <el-tag
-              size="small"
-              type="info"
-              effect="plain"
+            <span
+              class="aj-pill aj-num"
+              :class="item.is_low_confidence ? 'aj-pill--warning' : 'aj-pill--info'"
+              :data-testid="`cs-image-sim-${item.spu_code}`"
+            >
+              <span class="aj-pill__dot" />
+              <span>相似度 {{ item.similarity_pct }}%</span>
+            </span>
+            <span
+              class="aj-pill aj-pill--muted"
               :data-testid="`cs-image-slice-${item.spu_code}`"
             >
               {{ item.matched_slice_label || item.matched_slice_type }}
-            </el-tag>
-            <el-tag
-              size="small"
-              :type="stockTagType(item.stock_status)"
-              effect="light"
-              :data-testid="`cs-image-stock-${item.spu_code}`"
-            >
-              {{
-                clampStock(item.total_available_stock) > 0
-                  ? `现货 ${clampStock(item.total_available_stock)} 件`
-                  : '无现货 (0)'
-              }}
-            </el-tag>
-            <span class="match-meta-chip">{{ salesStatusLabel(item.sales_status) }}</span>
-            <span v-if="item.default_ship_window" class="match-meta-chip">
-              {{ item.default_ship_window }}
             </span>
+            <StatusBadge
+              :status="stockBadgeStatus(item.stock_status)"
+              :label="clampStock(item.total_available_stock) > 0 ? `现货 ${clampStock(item.total_available_stock)} 件` : '无现货 (0)'"
+              :data-testid="`cs-image-stock-${item.spu_code}`"
+            />
           </div>
-        </div>
-      </button>
+        </button>
+      </div>
     </div>
 
     <div
@@ -585,14 +550,16 @@ defineExpose({
     </div>
 
     <div class="img-advisory-foot">
-      AI 视觉检索建议，回复客户前请人工核对实物细节与右侧参数卡一致。
+      AI 预检视觉检索建议，回复客户前请人工核对实物细节与右侧参数卡一致。
     </div>
-  </el-card>
+  </section>
 </template>
 
 <style scoped>
-.cs-img-card {
-  border-radius: 10px;
+.cs-img-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .img-panel-head {
@@ -600,8 +567,7 @@ defineExpose({
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 10px;
+  gap: 8px;
 }
 
 .img-panel-title-row {
@@ -612,41 +578,25 @@ defineExpose({
 
 .img-panel-icon {
   font-size: 16px;
-  color: #1d4ed8;
-}
-
-.img-panel-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.img-stats-pill {
-  font-size: 11px;
-  color: #475569;
-  background: #f1f5f9;
-  padding: 2px 7px;
-  border-radius: 999px;
+  color: var(--aj-cobalt);
 }
 
 .img-dropzone {
-  border: 1.5px dashed #93c5fd;
-  border-radius: 10px;
-  padding: 12px;
-  background: #f8fbff;
+  border: 1.5px dashed var(--aj-line-strong);
+  border-radius: var(--aj-r-md);
+  padding: 14px;
+  background-color: var(--aj-surface-sunken);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    border-color var(--aj-dur-hover) var(--aj-ease-standard),
+    background-color var(--aj-dur-hover) var(--aj-ease-standard);
 }
 
 .img-dropzone:hover,
-.img-dropzone.is-dragging {
-  border-color: #2563eb;
-  background: #eff6ff;
-}
-
+.img-dropzone.is-dragging,
 .img-dropzone.is-searching {
-  border-color: #3b82f6;
-  background: #eff6ff;
+  border-color: var(--aj-cobalt);
+  background-color: var(--aj-cobalt-tint);
 }
 
 .hidden-file-input {
@@ -663,55 +613,55 @@ defineExpose({
 
 .dropzone-icon {
   font-size: 24px;
-  color: #2563eb;
+  color: var(--aj-cobalt);
 }
 
 .dropzone-main {
-  font-size: 12px;
-  color: #1e293b;
+  font-size: 12.5px;
+  color: var(--aj-ink);
 }
 
 .dropzone-sub {
-  font-size: 11px;
-  color: #64748b;
+  font-size: 11.5px;
+  color: var(--aj-ink-3);
 }
 
 .query-preview-row {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
 }
 
 .query-thumb {
-  width: 64px;
-  height: 64px;
-  border-radius: 8px;
-  border: 1px solid #cbd5e1;
+  width: 68px;
+  height: 68px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
   object-fit: cover;
-  background: #ffffff;
+  background-color: var(--aj-surface);
   flex-shrink: 0;
 }
 
 .query-meta {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   flex: 1;
   min-width: 0;
 }
 
 .query-filename {
-  font-size: 12px;
-  font-weight: 700;
-  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aj-ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .query-sub {
-  font-size: 11px;
-  color: #475569;
+  font-size: 11.5px;
+  color: var(--aj-ink-2);
 }
 
 .query-actions {
@@ -720,54 +670,63 @@ defineExpose({
 }
 
 .img-banner {
-  margin-top: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 12px;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  font-size: 12.5px;
   display: flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: 8px;
 }
 
 .img-banner--error {
-  background: #fef2f2;
-  border: 1px solid #fca5a5;
-  color: #991b1b;
+  background-color: var(--aj-risk-high-tint);
+  border: 1px solid rgba(229, 72, 77, 0.28);
+  color: var(--aj-risk-high-ink);
 }
 
 .img-banner--warn {
-  background: #fffbeb;
-  border: 1px solid #fcd34d;
-  color: #92400e;
+  background-color: var(--aj-sun-tint);
+  border: 1px solid rgba(255, 184, 0, 0.38);
+  color: var(--aj-sun-ink);
 }
 
 .img-banner--degraded {
-  background: #fff7ed;
-  border: 1px solid #fdba74;
-  color: #9a3412;
+  background-color: var(--aj-tangerine-tint);
+  border: 1px solid rgba(255, 107, 44, 0.35);
+  color: var(--aj-tangerine-ink);
 }
 
 .banner-detail {
   margin: 3px 0 0;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .img-result-meta {
-  margin-top: 10px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .img-meta-count {
-  font-size: 11px;
-  color: #64748b;
+  font-size: 12px;
+  color: var(--aj-ink-3);
+}
+
+.img-match-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.match-list-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--aj-ink-2);
 }
 
 .img-match-list {
-  margin-top: 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -776,129 +735,51 @@ defineExpose({
 .img-match-card {
   width: 100%;
   display: flex;
-  gap: 10px;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 8px;
   text-align: left;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
+  padding: 10px 12px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    border-color var(--aj-dur-hover) var(--aj-ease-standard),
+    background-color var(--aj-dur-hover) var(--aj-ease-standard),
+    box-shadow var(--aj-dur-hover) var(--aj-ease-standard);
 }
 
 .img-match-card:hover {
-  border-color: #60a5fa;
-  background: #f8fbff;
+  border-color: var(--aj-cobalt);
+  background-color: var(--aj-surface-hover);
 }
 
 .img-match-card.is-active {
-  border-color: #2563eb;
-  background: #eff6ff;
-  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25);
-}
-
-.match-thumb-box {
-  width: 54px;
-  height: 54px;
-  border-radius: 6px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  overflow: hidden;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.match-thumb-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.match-thumb-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  font-size: 10px;
-  color: #64748b;
-}
-
-.rank-pill {
-  font-weight: 700;
-  color: #1d4ed8;
-}
-
-.match-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.match-top-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 12px;
-}
-
-.rank-inline {
-  font-size: 11px;
-  font-weight: 700;
-  color: #1d4ed8;
-  background: #dbeafe;
-  padding: 1px 5px;
-  border-radius: 4px;
-}
-
-.match-name {
-  font-size: 12px;
-  color: #1e293b;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  border-color: var(--aj-cobalt);
+  background-color: var(--aj-cobalt-tint);
+  box-shadow: 0 0 0 1px rgba(45, 91, 255, 0.25);
 }
 
 .match-tags-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
-}
-
-.match-meta-chip {
-  font-size: 11px;
-  color: #64748b;
+  gap: 6px;
 }
 
 .img-empty-hint {
-  margin-top: 10px;
-  font-size: 12px;
-  color: #64748b;
+  font-size: 12.5px;
+  color: var(--aj-ink-3);
   text-align: center;
-  padding: 10px;
-  background: #f8fafc;
-  border-radius: 8px;
+  padding: 14px;
+  background-color: var(--aj-surface-sunken);
+  border-radius: var(--aj-r-md);
 }
 
 .img-advisory-foot {
-  margin-top: 10px;
-  font-size: 11px;
-  color: #64748b;
-  border-top: 1px dashed #e2e8f0;
+  font-size: 11.5px;
+  color: var(--aj-ink-3);
+  border-top: 1px solid var(--aj-line);
   padding-top: 8px;
-}
-
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.fw-bold {
-  font-weight: 700;
 }
 </style>
