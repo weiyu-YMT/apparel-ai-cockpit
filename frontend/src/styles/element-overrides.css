@@ -1,0 +1,294 @@
+/* ==========================================================================
+ * Atelier Jewel v2 — Element Plus Theme & Component Overrides
+ * Imported strictly after element-plus/dist/index.css and atelier-jewel.css
+ * ========================================================================== */
+
+:root {
+  --el-color-primary: #1f1f1f;
+  --el-color-primary-light-3: #3d3b38;
+  --el-color-primary-light-5: #5f5a53;
+  --el-color-primary-light-7: #a8a39b;
+  --el-color-primary-light-8: #d6d2cb;
+  --el-color-primary-light-9: #f6f5f2;
+  --el-color-primary-dark-2: #111111;
+
+  --el-color-success: #00a67e;
+  --el-color-success-light-9: #e0f5ef;
+  --el-color-warning: #ffb800;
+  --el-color-warning-light-9: #fff6db;
+  --el-color-danger: #e5484d;
+  --el-color-danger-light-9: #fdecec;
+  --el-color-info: #7b5cff;
+  --el-color-info-light-9: #efebff;
+
+  --el-border-radius-base: 10px;
+  --el-border-radius-small: 6px;
+  --el-border-radius-round: 9999px;
+  --el-border-color: #e6e3de;
+  --el-border-color-light: #e6e3de;
+  --el-border-color-lighter: #efede9;
+  --el-border-color-hover: #d6d2cb;
+
+  --el-text-color-primary: #1f1f1f;
+  --el-text-color-regular: #5f5a53;
+  --el-text-color-secondary: #78736b;
+  --el-text-color-placeholder: #78736b;
+
+  --el-fill-color-light: #f6f5f2;
+  --el-fill-color-lighter: #faf9f7;
+  --el-fill-color-blank: #ffffff;
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #eceae6;
+  --el-bg-color-overlay: #ffffff;
+  --el-mask-color: rgba(28, 29, 31, 0.28);
+  --el-font-family: var(--aj-font-sans);
+}
+
+/* Cards */
+.el-card {
+  border: 1px solid rgba(230, 227, 222, 0.72);
+  border-radius: var(--aj-r-lg);
+  background-color: var(--aj-surface);
+  box-shadow: var(--aj-e1);
+  color: var(--aj-ink);
+}
+
+.el-card.is-never-shadow {
+  box-shadow: var(--aj-e1);
+}
+
+.el-card__header {
+  border-bottom-color: var(--aj-line);
+  padding: 16px 20px;
+}
+
+.el-card__body {
+  padding: var(--aj-card-pad);
+}
+
+/* Buttons */
+.el-button {
+  border-radius: var(--aj-r-md);
+  font-weight: 500;
+  transition:
+    background-color var(--aj-dur-hover) var(--aj-ease-standard),
+    border-color var(--aj-dur-hover) var(--aj-ease-standard),
+    color var(--aj-dur-hover) var(--aj-ease-standard),
+    box-shadow var(--aj-dur-hover) var(--aj-ease-standard),
+    transform var(--aj-dur-press) var(--aj-ease-standard);
+}
+
+.el-button:active:not(.is-disabled) {
+  transform: scale(0.97);
+}
+
+.el-button--default {
+  background-color: var(--aj-surface);
+  border-color: var(--aj-line-strong);
+  color: var(--aj-ink);
+}
+
+.el-button--default:hover:not(.is-disabled) {
+  background-color: var(--aj-surface-hover);
+  border-color: var(--aj-ink-3);
+  color: var(--aj-ink);
+}
+
+/* Inputs & Selects */
+.el-input__wrapper,
+.el-select__wrapper,
+.el-textarea__inner {
+  border-radius: var(--aj-r-md);
+  box-shadow: 0 0 0 1px var(--aj-line-strong) inset;
+  background-color: var(--aj-surface);
+  transition:
+    box-shadow var(--aj-dur-hover) var(--aj-ease-standard),
+    background-color var(--aj-dur-hover) var(--aj-ease-standard);
+}
+
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused,
+.el-textarea__inner:focus {
+  box-shadow: 0 0 0 1.5px var(--aj-focus) inset;
+}
+
+/* Tables — Atelier Jewel #F6F5F2 header, 52px no-zebra rows, clean hairlines */
+.el-table {
+  --el-table-border-color: var(--aj-line);
+  --el-table-header-bg-color: var(--aj-surface-sunken);
+  --el-table-header-text-color: var(--aj-ink-2);
+  --el-table-row-hover-bg-color: var(--aj-surface-hover);
+  --el-table-current-row-bg-color: rgba(232, 238, 255, 0.5);
+  --el-table-bg-color: var(--aj-surface);
+  --el-table-tr-bg-color: var(--aj-surface);
+  color: var(--aj-ink);
+  font-size: var(--aj-fs-body);
+  border-radius: var(--aj-r-md);
+}
+
+.el-table th.el-table__cell {
+  background-color: var(--aj-surface-sunken);
+  color: var(--aj-ink-2);
+  font-size: var(--aj-fs-label);
+  font-weight: 500;
+  height: 40px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--aj-line);
+}
+
+.el-table td.el-table__cell {
+  height: var(--aj-row);
+  padding: 10px 0;
+  border-bottom: 1px solid var(--aj-line);
+  transition: background-color var(--aj-dur-hover) var(--aj-ease-standard);
+}
+
+.aj-table--compact .el-table td.el-table__cell {
+  height: var(--aj-row-compact);
+  padding: 6px 0;
+}
+
+.el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
+  background-color: var(--aj-surface);
+}
+
+.el-table--border .el-table__inner-wrapper::after,
+.el-table--border::after,
+.el-table--border::before,
+.el-table__border-left-patch {
+  background-color: var(--aj-line);
+}
+
+.el-table .is-right .cell {
+  font-family: var(--aj-font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tabs */
+.el-tabs--border-card {
+  border: 1px solid var(--aj-line);
+  border-radius: var(--aj-r-lg);
+  box-shadow: var(--aj-e1);
+  overflow: hidden;
+  background-color: var(--aj-surface);
+}
+
+.el-tabs--border-card > .el-tabs__header {
+  background-color: var(--aj-surface-sunken);
+  border-bottom: 1px solid var(--aj-line);
+}
+
+.el-tabs--border-card > .el-tabs__header .el-tabs__item {
+  color: var(--aj-ink-2);
+  font-weight: 500;
+  transition:
+    color var(--aj-dur-state) var(--aj-ease-standard),
+    background-color var(--aj-dur-state) var(--aj-ease-standard);
+}
+
+.el-tabs--border-card > .el-tabs__header .el-tabs__item.is-active {
+  color: var(--aj-ink);
+  font-weight: 600;
+  background-color: var(--aj-surface);
+  border-right-color: var(--aj-line);
+  border-left-color: var(--aj-line);
+}
+
+/* Overlay & Floating Drawers (No backdrop blur per DESIGN.md) */
+.el-overlay {
+  background-color: var(--aj-scrim);
+  backdrop-filter: none;
+}
+
+.el-drawer.rtl {
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  height: calc(100% - 24px) !important;
+  border-radius: var(--aj-r-xl);
+  box-shadow: var(--aj-e4);
+  overflow: hidden;
+}
+
+.el-drawer__header {
+  margin-bottom: 0;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--aj-line);
+  color: var(--aj-ink);
+  font-weight: 600;
+}
+
+.el-drawer__body {
+  padding: 20px 24px;
+}
+
+.el-drawer__footer {
+  padding: 14px 24px;
+  border-top: 1px solid var(--aj-line);
+}
+
+/* Dialogs */
+.el-dialog {
+  border-radius: var(--aj-r-xl);
+  box-shadow: var(--aj-e4);
+  padding: 20px 24px;
+}
+
+.el-dialog__header {
+  border-bottom: 1px solid var(--aj-line);
+  padding-bottom: 14px;
+  margin-right: 0;
+}
+
+/* Dark Charcoal Toast (ElMessage) */
+.el-message {
+  background-color: var(--aj-hero);
+  border: none;
+  border-radius: 12px;
+  box-shadow: var(--aj-e3);
+  padding: 12px 16px;
+}
+
+.el-message .el-message__content {
+  color: var(--aj-on-hero);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.el-message--success .el-message__icon {
+  color: var(--aj-emerald);
+}
+
+.el-message--warning .el-message__icon {
+  color: var(--aj-sun);
+}
+
+.el-message--error .el-message__icon {
+  color: var(--aj-risk-high);
+}
+
+.el-message--info .el-message__icon {
+  color: var(--aj-cobalt);
+}
+
+/* Dropdowns & Popovers */
+.el-dropdown__popper.el-popper,
+.el-select__popper.el-popper,
+.el-popover.el-popper {
+  border-radius: var(--aj-r-md);
+  border-color: var(--aj-line);
+  box-shadow: var(--aj-e3);
+}
+
+/* Radio buttons pill polish */
+.el-radio-button__inner {
+  border-color: var(--aj-line-strong);
+  color: var(--aj-ink-2);
+}
+
+.el-radio-button__original-radio:checked + .el-radio-button__inner {
+  background-color: var(--aj-ink);
+  border-color: var(--aj-ink);
+  color: var(--aj-on-hero);
+  box-shadow: -1px 0 0 0 var(--aj-ink);
+}

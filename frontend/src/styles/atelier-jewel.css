@@ -1,0 +1,524 @@
+/* ==========================================================================
+ * Atelier Jewel v2 — Design System Tokens & Core Primitives
+ * Authoritative source: docs/design-system/DESIGN.md & tokens.css
+ * Strict motion policy: NEVER use `transition: all`; honor prefers-reduced-motion.
+ * ========================================================================== */
+
+:root {
+  /* 1. 中性骨架 (Neutral Skeleton) */
+  --aj-canvas: #eceae6;
+  --aj-surface: #ffffff;
+  --aj-surface-sunken: #f6f5f2;
+  --aj-surface-hover: #faf9f7;
+  --aj-ink: #1f1f1f;
+  --aj-ink-2: #5f5a53;
+  --aj-ink-3: #78736b;
+  --aj-line: #e6e3de;
+  --aj-line-strong: #d6d2cb;
+  --aj-grid: #efede9;
+  --aj-hero: #1c1d1f;
+  --aj-on-hero: #ffffff;
+  --aj-on-hero-2: #a8a39b;
+  --aj-sidebar: #1c1d1f;
+  --aj-champagne: #c9a86a;
+  --aj-focus: #2d5bff;
+
+  /* 2. 宝石数据色 (Jewel Data Palette: Solid / 12% Tint / AA Deep Ink) */
+  --aj-cobalt: #2d5bff;
+  --aj-cobalt-tint: #e8eeff;
+  --aj-cobalt-ink: #1f45d6;
+
+  --aj-emerald: #00a67e;
+  --aj-emerald-tint: #e0f5ef;
+  --aj-emerald-ink: #00785b;
+
+  --aj-tangerine: #ff6b2c;
+  --aj-tangerine-tint: #ffede5;
+  --aj-tangerine-ink: #c2410c;
+
+  --aj-violet: #7b5cff;
+  --aj-violet-tint: #efebff;
+  --aj-violet-ink: #5b3fe0;
+
+  --aj-fuchsia: #e8458b;
+  --aj-fuchsia-tint: #fce8f1;
+  --aj-fuchsia-ink: #c02668;
+
+  --aj-sun: #ffb800;
+  --aj-sun-tint: #fff6db;
+  --aj-sun-ink: #8a6100;
+
+  --aj-risk-high: #e5484d;
+  --aj-risk-high-tint: #fdecec;
+  --aj-risk-high-ink: #b42318;
+
+  /* 3. 四渠道固定业务映射（全站锁定：天猫 / 抖音 / 视频号 / 小红书） */
+  --aj-ch-tmall: var(--aj-tangerine);
+  --aj-ch-douyin: var(--aj-fuchsia);
+  --aj-ch-wechat: var(--aj-cobalt);
+  --aj-ch-xhs: var(--aj-violet);
+
+  --aj-ch-tmall-chip: var(--aj-tangerine-ink);
+  --aj-ch-douyin-chip: var(--aj-fuchsia-ink);
+  --aj-ch-wechat-chip: var(--aj-cobalt);
+  --aj-ch-xhs-chip: var(--aj-violet-ink);
+
+  /* 4. 字体层级 */
+  --aj-font-sans:
+    'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', -apple-system, 'Segoe UI', sans-serif;
+  --aj-font-num:
+    'SF Pro Display', 'Segoe UI Variable Display', -apple-system, 'PingFang SC', sans-serif;
+  --aj-font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --aj-fs-kpi-hero: 34px;
+  --aj-fs-kpi: 30px;
+  --aj-fs-page: 24px;
+  --aj-fs-card: 16px;
+  --aj-fs-body: 14px;
+  --aj-fs-label: 13px;
+  --aj-fs-caption: 12px;
+
+  /* 5. 间距与尺寸 */
+  --aj-sp-1: 4px;
+  --aj-sp-2: 8px;
+  --aj-sp-3: 12px;
+  --aj-sp-4: 16px;
+  --aj-sp-5: 20px;
+  --aj-sp-6: 24px;
+  --aj-sp-8: 32px;
+  --aj-sp-10: 40px;
+
+  --aj-sidebar-w: 68px;
+  --aj-page-pad: 32px;
+  --aj-gap: 16px;
+  --aj-card-pad: 20px;
+  --aj-row: 52px;
+  --aj-row-compact: 44px;
+  --aj-control-h: 36px;
+  --aj-control-h-sm: 30px;
+
+  /* 6. 圆角 */
+  --aj-r-xs: 4px;
+  --aj-r-sm: 6px;
+  --aj-r-md: 10px;
+  --aj-r-lg: 16px;
+  --aj-r-xl: 20px;
+  --aj-r-full: 9999px;
+
+  /* 7. 阴影与遮罩（无毛玻璃） */
+  --aj-e1: 0 1px 2px rgba(31, 31, 31, 0.04), 0 4px 16px rgba(31, 31, 31, 0.04);
+  --aj-e2: 0 8px 24px rgba(31, 31, 31, 0.08);
+  --aj-e3: 0 12px 32px rgba(31, 31, 31, 0.14);
+  --aj-e4: 0 24px 64px rgba(31, 31, 31, 0.18);
+  --aj-scrim: rgba(28, 29, 31, 0.28);
+
+  /* 8. 动效令牌 */
+  --aj-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --aj-ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+  --aj-ease-accelerate: cubic-bezier(0.4, 0, 1, 1);
+  --aj-ease-data: cubic-bezier(0.33, 1, 0.68, 1);
+
+  --aj-dur-press: 100ms;
+  --aj-dur-hover: 160ms;
+  --aj-dur-state: 240ms;
+  --aj-dur-enter: 320ms;
+  --aj-dur-exit: 200ms;
+  --aj-dur-page: 480ms;
+  --aj-stagger: 40ms;
+  --aj-dur-data: 700ms;
+  --aj-dur-data-update: 450ms;
+  --aj-dur-count: 900ms;
+}
+
+/* ==========================================================================
+ * Base Typography & Focus Accessibility
+ * ========================================================================== */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--aj-canvas);
+  color: var(--aj-ink);
+  font-family: var(--aj-font-sans);
+  font-size: var(--aj-fs-body);
+  line-height: 1.57;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:focus-visible {
+  outline: 2px solid var(--aj-focus);
+  outline-offset: 2px;
+  border-radius: var(--aj-r-sm);
+}
+
+/* ==========================================================================
+ * Reusable Layout & Surface Utilities
+ * ========================================================================== */
+
+.aj-page {
+  width: 100%;
+  max-width: 1680px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--aj-gap);
+}
+
+.aj-card,
+.aj-panel {
+  background-color: var(--aj-surface);
+  color: var(--aj-ink);
+  border-radius: var(--aj-r-lg);
+  box-shadow: var(--aj-e1);
+}
+
+.aj-panel {
+  padding: var(--aj-card-pad);
+}
+
+.aj-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--aj-gap);
+}
+
+.aj-kpi-grid--5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--aj-gap);
+}
+
+.aj-grid-main-aside {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  gap: var(--aj-gap);
+}
+
+.aj-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--aj-gap);
+}
+
+.aj-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--aj-sp-3);
+  margin-bottom: var(--aj-sp-3);
+  flex-wrap: wrap;
+}
+
+.aj-section-title {
+  margin: 0;
+  font-size: var(--aj-fs-card);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--aj-ink);
+}
+
+.aj-section-sub {
+  font-size: var(--aj-fs-caption);
+  color: var(--aj-ink-3);
+}
+
+/* 等宽数字（指标/金额/百分比）—— 禁用代码等宽字体展示金额 */
+.aj-num {
+  font-family: var(--aj-font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 技术哈希/Trace ID 专用等宽字体 */
+.aj-mono {
+  font-family: var(--aj-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+ * Tinted Dot-Pill Utility (Status / Risk — NEVER solid colored)
+ * ========================================================================== */
+
+.aj-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--aj-r-full);
+  font-size: var(--aj-fs-label);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.aj-pill__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--aj-r-full);
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+
+.aj-pill--danger {
+  background-color: var(--aj-risk-high-tint);
+  color: var(--aj-risk-high-ink);
+}
+
+.aj-pill--danger .aj-pill__dot {
+  background-color: var(--aj-risk-high);
+}
+
+.aj-pill--warning {
+  background-color: var(--aj-sun-tint);
+  color: var(--aj-sun-ink);
+}
+
+.aj-pill--warning .aj-pill__dot {
+  background-color: var(--aj-sun);
+}
+
+.aj-pill--info {
+  background-color: var(--aj-cobalt-tint);
+  color: var(--aj-cobalt-ink);
+}
+
+.aj-pill--info .aj-pill__dot {
+  background-color: var(--aj-cobalt);
+}
+
+.aj-pill--success {
+  background-color: var(--aj-emerald-tint);
+  color: var(--aj-emerald-ink);
+}
+
+.aj-pill--success .aj-pill__dot {
+  background-color: var(--aj-emerald);
+}
+
+.aj-pill--violet {
+  background-color: var(--aj-violet-tint);
+  color: var(--aj-violet-ink);
+}
+
+.aj-pill--violet .aj-pill__dot {
+  background-color: var(--aj-violet);
+}
+
+.aj-pill--fuchsia {
+  background-color: var(--aj-fuchsia-tint);
+  color: var(--aj-fuchsia-ink);
+}
+
+.aj-pill--fuchsia .aj-pill__dot {
+  background-color: var(--aj-fuchsia);
+}
+
+.aj-pill--tangerine {
+  background-color: var(--aj-tangerine-tint);
+  color: var(--aj-tangerine-ink);
+}
+
+.aj-pill--tangerine .aj-pill__dot {
+  background-color: var(--aj-tangerine);
+}
+
+.aj-pill--muted {
+  background-color: var(--aj-surface-sunken);
+  color: var(--aj-ink-2);
+}
+
+.aj-pill--muted .aj-pill__dot {
+  background-color: var(--aj-ink-3);
+}
+
+/* ==========================================================================
+ * Native Button Primitives
+ * ========================================================================== */
+
+.aj-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--aj-control-h);
+  padding: 0 16px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid transparent;
+  font-family: var(--aj-font-sans);
+  font-size: var(--aj-fs-body);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--aj-dur-hover) var(--aj-ease-standard),
+    border-color var(--aj-dur-hover) var(--aj-ease-standard),
+    color var(--aj-dur-hover) var(--aj-ease-standard),
+    box-shadow var(--aj-dur-hover) var(--aj-ease-standard),
+    transform var(--aj-dur-press) var(--aj-ease-standard);
+}
+
+.aj-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.aj-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.aj-btn--sm {
+  height: var(--aj-control-h-sm);
+  padding: 0 12px;
+  font-size: var(--aj-fs-label);
+}
+
+.aj-btn--primary {
+  background-color: var(--aj-ink);
+  color: var(--aj-on-hero);
+}
+
+.aj-btn--primary:hover:not(:disabled) {
+  background-color: #333230;
+}
+
+.aj-btn--secondary {
+  background-color: var(--aj-surface);
+  color: var(--aj-ink);
+  border-color: var(--aj-line-strong);
+}
+
+.aj-btn--secondary:hover:not(:disabled) {
+  border-color: var(--aj-ink-3);
+  background-color: var(--aj-surface-hover);
+}
+
+.aj-btn--ghost {
+  background-color: transparent;
+  color: var(--aj-ink-2);
+}
+
+.aj-btn--ghost:hover:not(:disabled) {
+  background-color: var(--aj-surface-sunken);
+  color: var(--aj-ink);
+}
+
+.aj-btn--danger {
+  background-color: var(--aj-surface);
+  color: var(--aj-risk-high-ink);
+  border-color: var(--aj-line-strong);
+}
+
+.aj-btn--danger:hover:not(:disabled) {
+  background-color: var(--aj-risk-high-tint);
+  border-color: var(--aj-risk-high);
+}
+
+/* ==========================================================================
+ * Motion Keyframes (Transform / Opacity Only + Active Red Breathe)
+ * ========================================================================== */
+
+.aj-enter {
+  opacity: 0;
+  transform: translateY(8px);
+  animation: aj-enter var(--aj-dur-page) var(--aj-ease-emphasized) forwards;
+  animation-delay: calc(var(--aj-i, 0) * var(--aj-stagger));
+}
+
+@keyframes aj-enter {
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.aj-breathe-dot {
+  animation: aj-alert-breathe 2400ms ease-out infinite;
+}
+
+@keyframes aj-alert-breathe {
+  0% {
+    box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(229, 72, 77, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(229, 72, 77, 0);
+  }
+}
+
+.aj-skeleton {
+  height: 12px;
+  border-radius: var(--aj-r-sm);
+  background: linear-gradient(
+    90deg,
+    var(--aj-surface-sunken) 0%,
+    #ffffff 50%,
+    var(--aj-surface-sunken) 100%
+  );
+  background-size: 200% 100%;
+  animation: aj-shimmer 1400ms linear infinite;
+}
+
+@keyframes aj-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* Responsive grid breakpoints */
+@media (max-width: 1280px) {
+  .aj-kpi-grid--5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .aj-grid-main-aside {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 960px) {
+  .aj-kpi-grid,
+  .aj-kpi-grid--5,
+  .aj-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .aj-kpi-grid,
+  .aj-kpi-grid--5,
+  .aj-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Accessibility: complete motion reduction */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --aj-dur-press: 0ms;
+    --aj-dur-hover: 0ms;
+    --aj-dur-state: 0ms;
+    --aj-dur-enter: 0ms;
+    --aj-dur-exit: 0ms;
+    --aj-dur-page: 0ms;
+    --aj-stagger: 0ms;
+    --aj-dur-data: 0ms;
+    --aj-dur-data-update: 0ms;
+    --aj-dur-count: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0ms !important;
+  }
+
+  .aj-enter {
+    opacity: 1;
+    transform: none;
+  }
+}

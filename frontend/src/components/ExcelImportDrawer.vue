@@ -21,11 +21,17 @@ const props = withDefaults(
     accept?: string
     templateColumns?: string[]
     uploadHandler: (file: File) => Promise<ExcelImportOutcome>
+    /** P2-03: 可选后端标准模板下载函数（未传入时自动基于 templateColumns 生成 UTF-8 BOM CSV 标准模板） */
+    downloadTemplateHandler?: () => Promise<Blob>
+    /** P2-03: 标准模板下载文件名 */
+    templateFilename?: string
   }>(),
   {
     title: 'Excel 批量导入与行级错误定位',
     description: '支持标准 .xlsx 模板批量导入；若存在格式或业务规则错误，将精确高亮行号、列名与错误原因。',
     accept: '.xlsx',
+    downloadTemplateHandler: undefined,
+    templateFilename: '',
     templateColumns: () => [
       'spu_code(货号)',
       'spu_name(款名)',
@@ -49,6 +55,7 @@ const emit = defineEmits<{
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const selectedFile = ref<File | null>(null)
 const uploading = ref<boolean>(false)
+const downloadingTemplate = ref<boolean>(false)
 const successMessage = ref<string>('')
 const generalError = ref<string>('')
 const rowErrors = ref<ExcelRowError[]>([])
@@ -156,6 +163,45 @@ function buildErrorCsvContent(errors: ExcelRowError[]): string {
   return `\uFEFF${lines.join('\r\n')}`
 }
 
+function buildTemplateCsvContent(columns: string[]): string {
+  const header = columns.map(escapeCsvCell).join(',')
+  return `\uFEFF${header}\r\n`
+}
+
+const canDownloadTemplate = computed<boolean>(
+  () => Boolean(props.downloadTemplateHandler) || props.templateColumns.length > 0,
+)
+
+async function handleDownloadTemplate(): Promise<void> {
+  if (!canDownloadTemplate.value || downloadingTemplate.value) {
+    return
+  }
+  downloadingTemplate.value = true
+  generalError.value = ''
+  try {
+    if (props.downloadTemplateHandler) {
+      const blob = await props.downloadTemplateHandler()
+      const filename = props.templateFilename || 'standard-import-template.xlsx'
+      triggerBrowserBlobDownload(blob, filename)
+    } else {
+      const csv = buildTemplateCsvContent(props.templateColumns)
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+      const filename = props.templateFilename || 'standard-import-template.csv'
+      triggerBrowserBlobDownload(blob, filename)
+    }
+  } catch (err: unknown) {
+    if (err instanceof ApiBizError) {
+      generalError.value = err.message || '标准模板下载失败'
+    } else if (err instanceof Error) {
+      generalError.value = err.message
+    } else {
+      generalError.value = '标准模板下载失败，请稍后重试'
+    }
+  } finally {
+    downloadingTemplate.value = false
+  }
+}
+
 function handleExportErrorReport(): void {
   if (filteredErrors.value.length === 0) {
     return
@@ -176,6 +222,7 @@ defineExpose({
   },
   filteredErrors,
   buildErrorCsvContent,
+  buildTemplateCsvContent,
 })
 </script>
 
@@ -196,17 +243,32 @@ defineExpose({
         :title="description"
       />
 
-      <div v-if="templateColumns.length > 0" class="excel-drawer__cols">
-        <span class="excel-drawer__cols-title">标准模板必填列：</span>
-        <el-tag
-          v-for="col in templateColumns"
-          :key="col"
-          size="small"
-          type="info"
-          effect="plain"
-        >
-          {{ col }}
-        </el-tag>
+      <div v-if="templateColumns.length > 0 || canDownloadTemplate" class="excel-drawer__cols-block">
+        <div class="excel-drawer__cols-head">
+          <span class="excel-drawer__cols-title">标准模板必填列：</span>
+          <el-button
+            v-if="canDownloadTemplate"
+            size="small"
+            plain
+            :icon="Download"
+            :loading="downloadingTemplate"
+            data-testid="excel-download-template-btn"
+            @click="handleDownloadTemplate"
+          >
+            下载标准模板
+          </el-button>
+        </div>
+        <div v-if="templateColumns.length > 0" class="excel-drawer__cols">
+          <el-tag
+            v-for="col in templateColumns"
+            :key="col"
+            size="small"
+            type="info"
+            effect="plain"
+          >
+            {{ col }}
+          </el-tag>
+        </div>
       </div>
 
       <div class="excel-upload-box">
@@ -352,7 +414,24 @@ defineExpose({
 .excel-drawer {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+}
+
+.excel-drawer__cols-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md, 10px);
+  background: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
+}
+
+.excel-drawer__cols-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .excel-drawer__cols {
@@ -364,21 +443,29 @@ defineExpose({
 
 .excel-drawer__cols-title {
   font-size: 12px;
-  color: #64748b;
+  color: var(--aj-ink-2, #5f5a53);
   font-weight: 600;
 }
 
 .excel-upload-box {
   position: relative;
-  border: 1.5px dashed #cbd5e1;
-  border-radius: 10px;
-  background-color: #f8fafc;
-  padding: 20px 16px;
+  border: 1.5px dashed var(--aj-line, #e6e3de);
+  border-radius: var(--aj-r-lg, 16px);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  padding: 24px 18px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
   text-align: center;
+  transition:
+    border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1)),
+    background-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.excel-upload-box:hover {
+  border-color: var(--aj-champagne, #c9a86a);
+  background-color: var(--aj-surface, #ffffff);
 }
 
 .excel-upload-box__input {
@@ -387,17 +474,27 @@ defineExpose({
 
 .excel-upload-box__icon {
   font-size: 32px;
-  color: #2563eb;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .excel-upload-box__text {
   font-size: 13px;
-  color: #334155;
+  color: var(--aj-ink-2, #5f5a53);
+}
+
+.excel-upload-box__text code {
+  padding: 1px 6px;
+  border-radius: var(--aj-r-sm, 6px);
+  background: var(--aj-surface, #ffffff);
+  border: 1px solid var(--aj-line, #e6e3de);
+  font-family: var(--aj-font-mono);
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .excel-upload-box__actions {
   display: flex;
   gap: 10px;
+  margin-top: 2px;
 }
 
 .error-panel {
@@ -424,8 +521,9 @@ defineExpose({
 .error-table-wrap {
   max-height: 360px;
   overflow: auto;
-  border: 1px solid #fecaca;
-  border-radius: 8px;
+  border: 1px solid rgba(229, 72, 77, 0.28);
+  border-radius: var(--aj-r-md, 10px);
+  background: var(--aj-surface, #ffffff);
 }
 
 .error-table {
@@ -437,43 +535,44 @@ defineExpose({
 .error-table th {
   position: sticky;
   top: 0;
-  background-color: #fef2f2;
-  color: #991b1b;
-  font-weight: 700;
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  color: var(--aj-risk-high-ink, #b42318);
+  font-weight: 600;
   text-align: left;
-  padding: 8px 10px;
-  border-bottom: 1px solid #fecaca;
+  padding: 9px 12px;
+  border-bottom: 1px solid rgba(229, 72, 77, 0.24);
 }
 
 .error-table td {
-  padding: 8px 10px;
-  border-bottom: 1px solid #fee2e2;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--aj-grid, #efede9);
   vertical-align: top;
 }
 
 .col-name {
   font-weight: 600;
-  color: #0f172a;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .raw-val {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  color: #475569;
+  font-family: var(--aj-font-mono);
+  color: var(--aj-ink-2, #5f5a53);
   word-break: break-all;
 }
 
 .err-msg {
-  color: #b91c1c;
+  color: var(--aj-risk-high-ink, #b42318);
   line-height: 1.5;
 }
 
 .empty-row {
   text-align: center;
-  color: #64748b;
+  color: var(--aj-ink-3, #78736b);
   padding: 20px;
 }
 
 .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--aj-font-mono);
+  font-variant-numeric: tabular-nums;
 }
 </style>

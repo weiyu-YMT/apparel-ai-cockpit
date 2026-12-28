@@ -36,11 +36,16 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background-color: #f8fafc;
-  color: #0f172a;
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
-    'Helvetica Neue', Arial, sans-serif;
+  background-color: var(--aj-canvas, #eceae6);
+  color: var(--aj-ink, #1f1f1f);
+  font-family: var(
+    --aj-font-sans,
+    'PingFang SC',
+    'HarmonyOS Sans SC',
+    'Microsoft YaHei',
+    -apple-system,
+    sans-serif
+  );
   -webkit-font-smoothing: antialiased;
 }
 </style>

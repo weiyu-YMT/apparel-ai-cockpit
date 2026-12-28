@@ -15,6 +15,7 @@ const props = withDefaults(
     loading?: boolean
     stripe?: boolean
     border?: boolean
+    density?: 'comfortable' | 'compact'
     selectable?: boolean
     emptyText?: string
     showMaskNotice?: boolean
@@ -23,8 +24,9 @@ const props = withDefaults(
   {
     rowKey: 'id',
     loading: false,
-    stripe: true,
-    border: true,
+    stripe: false,
+    border: false,
+    density: 'comfortable',
     selectable: false,
     emptyText: '暂无业务数据',
     showMaskNotice: false,
@@ -102,7 +104,11 @@ defineExpose({
 </script>
 
 <template>
-  <div class="smart-biz-table">
+  <div
+    class="smart-biz-table aj-table"
+    :class="{ 'aj-table--compact': density === 'compact' }"
+    :data-density="density"
+  >
     <div
       v-if="showMaskNotice && strippedCostColumnCount > 0"
       class="smart-biz-table__mask-notice"
@@ -162,7 +168,9 @@ defineExpose({
               :index="$index"
               :value="readCellValue(row, col.prop)"
             />
-            <span v-else>{{ formatCellDisplay(row, col) }}</span>
+            <span v-else :class="{ 'aj-num': col.align === 'right' }">
+              {{ formatCellDisplay(row, col) }}
+            </span>
           </template>
         </el-table-column>
 
@@ -201,16 +209,16 @@ defineExpose({
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border-radius: 6px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
-  color: #475569;
+  border-radius: var(--aj-r-full, 9999px);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
+  color: var(--aj-ink-2, #5f5a53);
   font-size: 12px;
   align-self: flex-start;
 }
 
 .smart-biz-table__empty {
-  padding: 28px 16px;
+  padding: 32px 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -220,6 +228,6 @@ defineExpose({
 .smart-biz-table__empty-text {
   margin: 0;
   font-size: 13px;
-  color: #64748b;
+  color: var(--aj-ink-3, #78736b);
 }
 </style>

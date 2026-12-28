@@ -1,7 +1,20 @@
+<script lang="ts">
+export {
+  AJ_CHANNEL_CHART_COLORS,
+  AJ_JEWEL_PALETTE,
+  applyAjChartDefaults,
+  buildAjBarGradient,
+  buildAjSmoothLineSeries,
+  buildAjTooltip,
+  hexToRgba,
+  type AjSmoothLineSeriesInput,
+} from '@/utils/ajCharts'
+</script>
+
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts/core'
-import { BarChart, FunnelChart, LineChart } from 'echarts/charts'
+import { BarChart, FunnelChart, LineChart, PieChart } from 'echarts/charts'
 import {
   GridComponent,
   LegendComponent,
@@ -11,10 +24,12 @@ import {
 } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
 import type { ECBasicOption } from 'echarts/types/dist/shared'
+import { applyAjChartDefaults } from '@/utils/ajCharts'
 
 echarts.use([
   BarChart,
   LineChart,
+  PieChart,
   FunnelChart,
   GridComponent,
   LegendComponent,
@@ -59,7 +74,7 @@ function renderChart(): void {
         height: containerRef.value.clientHeight || Number.parseInt(props.height, 10) || 300,
       })
     }
-    chartInstance.setOption(props.option, { notMerge: true })
+    chartInstance.setOption(applyAjChartDefaults(props.option), { notMerge: true })
     chartReady.value = true
   } catch {
     // 兜底保护：无图形上下文环境下保持安全退化不抛未捕获异常
@@ -128,7 +143,7 @@ onBeforeUnmount(() => {
 .echart-panel {
   position: relative;
   width: 100%;
-  min-height: 220px;
+  min-height: 200px;
 }
 
 .echart-canvas {
@@ -142,10 +157,10 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #64748b;
+  color: var(--aj-ink-3, #78736b);
   font-size: 13px;
-  background: rgba(248, 250, 252, 0.72);
+  background: rgba(246, 245, 242, 0.78);
   z-index: 2;
-  border-radius: 8px;
+  border-radius: var(--aj-r-md, 10px);
 }
 </style>

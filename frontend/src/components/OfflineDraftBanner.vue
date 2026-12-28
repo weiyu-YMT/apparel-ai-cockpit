@@ -102,22 +102,22 @@ function handleClearProtectedDrafts(): void {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 20px;
+  padding: 10px 24px;
   font-size: 13px;
   border-bottom: 1px solid transparent;
   flex-wrap: wrap;
 }
 
 .offline-draft-banner.is-offline {
-  background-color: #fef2f2;
-  border-bottom-color: #fecaca;
-  color: #991b1b;
+  background-color: var(--aj-risk-high-tint, #fdecec);
+  border-bottom-color: rgba(229, 72, 77, 0.22);
+  color: var(--aj-risk-high-ink, #b42318);
 }
 
 .offline-draft-banner.is-recoverable {
-  background-color: #eff6ff;
-  border-bottom-color: #bfdbfe;
-  color: #1e3a8a;
+  background-color: var(--aj-cobalt-tint, #e8eeff);
+  border-bottom-color: rgba(45, 91, 255, 0.22);
+  color: var(--aj-cobalt-ink, #1f45d6);
 }
 
 .offline-draft-banner__content {
@@ -129,12 +129,13 @@ function handleClearProtectedDrafts(): void {
 }
 
 .offline-draft-banner__icon {
-  font-size: 18px;
+  font-size: 17px;
   flex-shrink: 0;
 }
 
 .offline-draft-banner__text {
   line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .offline-draft-banner__actions {
