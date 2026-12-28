@@ -1,0 +1,64 @@
+/* Atelier Jewel — design tokens (source of truth: DESIGN.md) */
+:root{
+  /* 中性骨架 */
+  --aj-canvas:#ECEAE6; --aj-surface:#FFFFFF; --aj-surface-sunken:#F6F5F2; --aj-surface-hover:#FAF9F7;
+  --aj-ink:#1F1F1F; --aj-ink-2:#5F5A53; --aj-ink-3:#78736B;
+  --aj-line:#E6E3DE; --aj-line-strong:#D6D2CB; --aj-grid:#EFEDE9;
+  --aj-hero:#1C1D1F; --aj-on-hero:#FFFFFF; --aj-on-hero-2:#A8A39B; --aj-sidebar:#1C1D1F;
+  --aj-champagne:#C9A86A; --aj-focus:#2D5BFF;
+
+  /* 宝石色：实色 / 浅底 / 深字 */
+  --aj-cobalt:#2D5BFF;    --aj-cobalt-tint:#E8EEFF;    --aj-cobalt-ink:#1F45D6;
+  --aj-emerald:#00A67E;   --aj-emerald-tint:#E0F5EF;   --aj-emerald-ink:#00785B;
+  --aj-tangerine:#FF6B2C; --aj-tangerine-tint:#FFEDE5; --aj-tangerine-ink:#C2410C;
+  --aj-violet:#7B5CFF;    --aj-violet-tint:#EFEBFF;    --aj-violet-ink:#5B3FE0;
+  --aj-fuchsia:#E8458B;   --aj-fuchsia-tint:#FCE8F1;   --aj-fuchsia-ink:#C02668;
+  --aj-sun:#FFB800;       --aj-sun-tint:#FFF6DB;       --aj-sun-ink:#8A6100;
+  --aj-risk-high:#E5484D; --aj-risk-high-tint:#FDECEC; --aj-risk-high-ink:#B42318;
+
+  /* 业务映射 */
+  --aj-ch-tmall:var(--aj-tangerine); --aj-ch-douyin:var(--aj-fuchsia); --aj-ch-jd:var(--aj-cobalt); --aj-ch-xhs:var(--aj-violet);
+  --aj-ch-tmall-chip:var(--aj-tangerine-ink); --aj-ch-douyin-chip:var(--aj-fuchsia-ink); --aj-ch-jd-chip:var(--aj-cobalt); --aj-ch-xhs-chip:var(--aj-violet-ink);
+
+  /* 字体 */
+  --aj-font-sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",-apple-system,"Segoe UI",sans-serif;
+  --aj-font-num:"SF Pro Display","Segoe UI Variable Display",-apple-system,"PingFang SC",sans-serif;
+  --aj-font-mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --aj-fs-kpi-hero:34px; --aj-fs-kpi:30px; --aj-fs-page:24px; --aj-fs-card:16px; --aj-fs-body:14px; --aj-fs-label:13px; --aj-fs-caption:12px;
+
+  /* 间距 / 尺寸 */
+  --aj-sp-1:4px; --aj-sp-2:8px; --aj-sp-3:12px; --aj-sp-4:16px; --aj-sp-5:20px; --aj-sp-6:24px; --aj-sp-8:32px; --aj-sp-10:40px;
+  --aj-sidebar-w:68px; --aj-page-pad:32px; --aj-gap:16px; --aj-card-pad:20px;
+  --aj-row:52px; --aj-row-compact:44px; --aj-control-h:36px; --aj-control-h-sm:30px;
+
+  /* 圆角 */
+  --aj-r-xs:4px; --aj-r-sm:6px; --aj-r-md:10px; --aj-r-lg:16px; --aj-r-xl:20px; --aj-r-full:9999px;
+
+  /* 阴影 */
+  --aj-e1:0 1px 2px rgba(31,31,31,.04),0 4px 16px rgba(31,31,31,.04);
+  --aj-e2:0 8px 24px rgba(31,31,31,.08);
+  --aj-e3:0 12px 32px rgba(31,31,31,.14);
+  --aj-e4:0 24px 64px rgba(31,31,31,.18);
+  --aj-scrim:rgba(28,29,31,.28);
+
+  /* 动效 */
+  --aj-ease-standard:cubic-bezier(.2,0,0,1);
+  --aj-ease-emphasized:cubic-bezier(.16,1,.3,1);
+  --aj-ease-accelerate:cubic-bezier(.4,0,1,1);
+  --aj-ease-data:cubic-bezier(.33,1,.68,1);
+  --aj-dur-press:100ms; --aj-dur-hover:160ms; --aj-dur-state:240ms; --aj-dur-enter:320ms; --aj-dur-exit:200ms;
+  --aj-dur-page:480ms; --aj-stagger:40ms; --aj-dur-data:700ms; --aj-dur-data-update:450ms; --aj-dur-count:900ms;
+}
+
+/* Element Plus 映射 */
+:root{
+  --el-color-primary:#1F1F1F; --el-color-success:#00A67E; --el-color-warning:#FFB800; --el-color-danger:#E5484D; --el-color-info:#7B5CFF;
+  --el-border-radius-base:10px; --el-border-color:#E6E3DE; --el-border-color-light:#E6E3DE;
+  --el-text-color-primary:#1F1F1F; --el-text-color-regular:#5F5A53; --el-text-color-secondary:#78736B;
+  --el-fill-color-light:#F6F5F2; --el-bg-color-page:#ECEAE6;
+}
+
+@media (prefers-reduced-motion:reduce){
+  :root{ --aj-dur-press:0ms; --aj-dur-hover:0ms; --aj-dur-state:0ms; --aj-dur-enter:0ms; --aj-dur-exit:0ms; --aj-dur-page:0ms; --aj-stagger:0ms; --aj-dur-data:0ms; --aj-dur-data-update:0ms; --aj-dur-count:0ms; }
+  *,*::before,*::after{ animation-duration:0ms!important; animation-iteration-count:1!important; transition-duration:0ms!important; }
+}

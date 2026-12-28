@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atelier Jewel · 设计规范样张</title>
+<link rel="stylesheet" href="tokens.css">
+<script src="../../frontend/node_modules/echarts/dist/echarts.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--aj-canvas);color:var(--aj-ink);font:400 14px/1.57 var(--aj-font-sans);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.num{font-family:var(--aj-font-num);font-variant-numeric:tabular-nums}
+svg.i{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+:focus-visible{outline:2px solid var(--aj-focus);outline-offset:2px;border-radius:6px}
+
+.app{display:grid;grid-template-columns:var(--aj-sidebar-w) 1fr;min-height:100vh}
+.side{background:var(--aj-sidebar);display:flex;flex-direction:column;align-items:center;padding:18px 0;gap:6px;position:sticky;top:0;height:100vh}
+.side .logo{width:30px;height:30px;border-radius:8px;background:#fff;color:var(--aj-hero);display:grid;place-items:center;font-weight:700;margin-bottom:18px}
+.side a{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;color:rgba(255,255,255,.55);transition:background-color var(--aj-dur-hover) var(--aj-ease-standard),color var(--aj-dur-hover)}
+.side a:hover{color:#fff;background:rgba(255,255,255,.06)}
+.side a.on{color:#fff;background:rgba(255,255,255,.12)}
+.side .me{margin-top:auto;width:32px;height:32px;border-radius:50%;background:#3a3b3e;color:#fff;display:grid;place-items:center;font-size:13px}
+
+.main{padding:24px var(--aj-page-pad) 120px;min-width:0;max-width:1680px}
+.head{display:flex;align-items:center;gap:14px;padding-bottom:18px;margin-bottom:22px;border-bottom:1px solid var(--aj-line)}
+.head h1{font-size:var(--aj-fs-page);font-weight:600}
+.head .sub{color:var(--aj-ink-2);font-size:13px}
+.head .r{margin-left:auto;display:flex;gap:10px;align-items:center}
+.search{display:flex;align-items:center;gap:8px;height:36px;width:260px;padding:0 12px;border-radius:10px;background:#fff;box-shadow:inset 0 0 0 1px var(--aj-line);color:var(--aj-ink-3);font-size:13px}
+
+/* 分段控件：滑块平移 */
+.seg{position:relative;display:inline-flex;background:var(--aj-surface-sunken);border-radius:999px;padding:3px;box-shadow:inset 0 0 0 1px var(--aj-line)}
+.seg button{position:relative;z-index:1;height:28px;padding:0 14px;border-radius:999px;font-size:13px;color:var(--aj-ink-2);transition:color var(--aj-dur-state) var(--aj-ease-standard)}
+.seg button.on{color:var(--aj-ink);font-weight:500}
+.seg .thumb{position:absolute;top:3px;height:28px;border-radius:999px;background:#fff;box-shadow:0 1px 3px rgba(31,31,31,.12);transition:transform var(--aj-dur-state) var(--aj-ease-standard),width var(--aj-dur-state) var(--aj-ease-standard)}
+
+.btn{height:var(--aj-control-h);padding:0 16px;border-radius:var(--aj-r-md);display:inline-flex;align-items:center;gap:8px;font-weight:500;white-space:nowrap;transition:background-color var(--aj-dur-hover),box-shadow var(--aj-dur-hover),transform var(--aj-dur-press) var(--aj-ease-standard)}
+.btn:active{transform:scale(.97)}
+.btn-primary{background:var(--aj-ink);color:#fff}.btn-primary:hover{background:#333}
+.btn-secondary{background:#fff;box-shadow:inset 0 0 0 1px var(--aj-line-strong)}.btn-secondary:hover{box-shadow:inset 0 0 0 1px var(--aj-ink-3)}
+.btn-sm{height:30px;padding:0 12px;font-size:13px}
+.btn .spin{width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.card{background:#fff;border-radius:var(--aj-r-lg);box-shadow:var(--aj-e1)}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--aj-gap);margin-bottom:var(--aj-gap)}
+.kpi{padding:var(--aj-card-pad);position:relative;min-height:124px;transition:transform var(--aj-dur-hover) var(--aj-ease-standard),box-shadow var(--aj-dur-hover)}
+.kpi.click{cursor:pointer}.kpi.click:hover{transform:translateY(-2px);box-shadow:var(--aj-e2)}
+.kpi .lab{font-size:13px;color:var(--aj-ink-2);display:flex;align-items:center;gap:6px}
+.kpi .val{font-family:var(--aj-font-num);font-variant-numeric:tabular-nums;font-size:var(--aj-fs-kpi);font-weight:600;letter-spacing:-.02em;line-height:1.1;margin-top:10px}
+.kpi .val small{font-size:15px;font-weight:500;margin-right:5px}
+.chip{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;font-size:12px;font-weight:500;margin-top:12px}
+.chip.up{background:var(--aj-emerald-tint);color:var(--aj-emerald-ink)}.chip.down{background:var(--aj-risk-high-tint);color:var(--aj-risk-high-ink)}
+.kpi .mini{position:absolute;right:18px;bottom:16px;width:96px;height:40px}
+.kpi.hero{background:var(--aj-hero);color:#fff}
+.kpi.hero .lab{color:var(--aj-on-hero-2)}.kpi.hero .val{font-size:var(--aj-fs-kpi-hero)}
+.kpi.hero .acc{color:var(--aj-champagne);font-size:12.5px;margin-top:12px}
+
+/* 页面进场编排 */
+.enter{opacity:0;transform:translateY(8px);animation:enter var(--aj-dur-page) var(--aj-ease-emphasized) forwards;animation-delay:calc(var(--i,0) * var(--aj-stagger))}
+@keyframes enter{to{opacity:1;transform:none}}
+
+.row2{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);gap:var(--aj-gap);margin-bottom:var(--aj-gap)}
+.panel{padding:20px 22px}
+.ph{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.ph h3{font-size:16px;font-weight:600}
+.ph .muted{color:var(--aj-ink-3);font-size:12.5px}
+.legend{margin-left:auto;display:flex;gap:14px;font-size:13px;color:var(--aj-ink-2)}
+.legend span{display:flex;align-items:center;gap:6px}.legend i{width:8px;height:8px;border-radius:50%}
+#chart{height:300px}
+
+.plan{display:grid;grid-template-columns:40px 1fr auto 150px;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--aj-line)}
+.plan:first-of-type{border-top:0}
+.thumb{width:40px;height:52px;border-radius:8px;background:#F4F3F1 center/cover;box-shadow:inset 0 0 0 1px var(--aj-line)}
+.plan .budget b{font-family:var(--aj-font-num);font-size:14px}.plan .budget span{color:var(--aj-ink-3);font-size:12px}
+.bar{height:6px;border-radius:999px;background:var(--aj-surface-sunken);overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;border-radius:999px;transform-origin:left;animation:grow var(--aj-dur-data) var(--aj-ease-data) both;animation-delay:.25s}
+@keyframes grow{from{transform:scaleX(0)}}
+.ch{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;font-size:12px;font-weight:600;color:#fff}
+.ch.tm{background:var(--aj-ch-tmall-chip)}.ch.dy{background:var(--aj-ch-douyin-chip)}.ch.jd{background:var(--aj-ch-jd-chip)}.ch.xhs{background:var(--aj-ch-xhs-chip)}
+
+/* 表格 */
+.tbl{padding:18px 0 6px}
+.tbl .ph{padding:0 22px 12px}
+table{width:100%;border-collapse:collapse}
+th{background:var(--aj-surface-sunken);font-weight:400;font-size:13px;color:var(--aj-ink-2);text-align:left;height:40px;padding:0 14px;white-space:nowrap}
+th.n,td.n{text-align:right}
+td{height:var(--aj-row);padding:0 14px;border-top:1px solid var(--aj-line);transition:background-color var(--aj-dur-hover)}
+tr.r{cursor:pointer}
+tr.r:hover td{background:var(--aj-surface-hover)}
+tr.r.sel td{background:#F3F6FF}
+tr.r.flash td:first-child{box-shadow:inset 3px 0 0 var(--aj-emerald)}
+td .prod{display:flex;align-items:center;gap:12px}td .prod .thumb{width:32px;height:42px}
+td .prod small{display:block;color:var(--aj-ink-3);font-size:12px;font-family:var(--aj-font-num)}
+td.n{font-family:var(--aj-font-num);font-variant-numeric:tabular-nums;font-weight:500}
+.roi-ok{color:var(--aj-emerald-ink)}.roi-bad{color:var(--aj-fuchsia-ink)}
+.ctr{display:flex;align-items:center;gap:10px}.ctr .bar{width:80px;margin:0}
+.pill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;font-size:13px}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.ok{background:var(--aj-emerald-tint);color:var(--aj-emerald-ink)}.pill.warn{background:var(--aj-sun-tint);color:var(--aj-sun-ink)}.pill.vio{background:var(--aj-violet-tint);color:var(--aj-violet-ink)}.pill.red{background:var(--aj-risk-high-tint);color:var(--aj-risk-high-ink)}
+.av{display:inline-flex;align-items:center;gap:8px}.av i{width:24px;height:24px;border-radius:50%;background:#E9E5DE;color:var(--aj-ink-2);font-style:normal;font-size:12px;display:grid;place-items:center}
+.ops{opacity:0;transition:opacity var(--aj-dur-hover);display:flex;gap:4px;justify-content:flex-end}
+tr.r:hover .ops,tr.r:focus-within .ops{opacity:1}
+.ops button{height:28px;padding:0 10px;border-radius:8px;font-size:13px;color:var(--aj-ink-2)}.ops button:hover{background:var(--aj-surface-sunken);color:var(--aj-ink)}
+.cb{width:16px;height:16px;border-radius:4px;box-shadow:inset 0 0 0 1.5px var(--aj-line-strong);display:grid;place-items:center;transition:background-color var(--aj-dur-hover),box-shadow var(--aj-dur-hover)}
+.cb.on{background:var(--aj-ink);box-shadow:none}
+.cb.on::after{content:"";width:8px;height:4px;border:2px solid #fff;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+.tfoot{display:flex;justify-content:space-between;padding:12px 22px 6px;color:var(--aj-ink-3);font-size:12px}
+kbd{font-family:var(--aj-font-sans);font-size:11.5px;padding:1px 6px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--aj-line-strong);margin-right:4px}
+
+/* 批量操作条 */
+.bulk{position:fixed;left:calc(50% + 34px);bottom:28px;transform:translate(-50%,16px);opacity:0;pointer-events:none;display:flex;align-items:center;gap:4px;height:44px;padding:0 6px 0 18px;border-radius:999px;background:var(--aj-hero);color:#fff;box-shadow:var(--aj-e3);font-size:13.5px;transition:transform var(--aj-dur-exit) var(--aj-ease-accelerate),opacity var(--aj-dur-exit) var(--aj-ease-accelerate);z-index:20}
+.bulk.show{transform:translate(-50%,0);opacity:1;pointer-events:auto;transition:transform var(--aj-dur-enter) var(--aj-ease-emphasized),opacity var(--aj-dur-enter) var(--aj-ease-emphasized)}
+.bulk b{font-family:var(--aj-font-num);margin:0 10px 0 4px}
+.bulk button{height:32px;padding:0 12px;border-radius:999px;color:rgba(255,255,255,.86)}.bulk button:hover{background:rgba(255,255,255,.1);color:#fff}
+
+/* 抽屉 */
+.scrim{position:fixed;inset:0;background:var(--aj-scrim);opacity:0;pointer-events:none;transition:opacity var(--aj-dur-exit) var(--aj-ease-accelerate);z-index:30}
+.scrim.show{opacity:1;pointer-events:auto;transition:opacity var(--aj-dur-enter) var(--aj-ease-emphasized)}
+.drawer{position:fixed;top:12px;right:12px;bottom:12px;width:min(640px,92vw);background:#fff;border-radius:var(--aj-r-xl);box-shadow:var(--aj-e4);z-index:31;transform:translateX(40px);opacity:0;pointer-events:none;transition:transform var(--aj-dur-exit) var(--aj-ease-accelerate),opacity var(--aj-dur-exit) var(--aj-ease-accelerate);display:flex;flex-direction:column}
+.drawer.show{transform:none;opacity:1;pointer-events:auto;transition:transform var(--aj-dur-enter) var(--aj-ease-emphasized),opacity var(--aj-dur-enter) var(--aj-ease-emphasized)}
+.dh{padding:22px 24px 16px;border-bottom:1px solid var(--aj-line);display:flex;gap:12px;align-items:flex-start}
+.dh h2{font-size:19px;font-weight:600}.dh p{color:var(--aj-ink-3);font-size:13px;margin-top:4px}
+.dh .x{margin-left:auto;width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--aj-ink-3)}.dh .x:hover{background:var(--aj-surface-sunken)}
+.db{padding:20px 24px;flex:1;overflow:auto}
+.db .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:18px}
+.db .grid div{background:var(--aj-surface-sunken);border-radius:12px;padding:14px}
+.db .grid small{color:var(--aj-ink-2);font-size:12.5px}.db .grid b{display:block;font-family:var(--aj-font-num);font-size:22px;font-weight:600;margin-top:4px}
+#dchart{height:200px}
+.df{padding:14px 24px;border-top:1px solid var(--aj-line);display:flex;gap:10px;justify-content:flex-end}
+
+/* Toast */
+.toast{position:fixed;top:20px;right:24px;background:var(--aj-hero);color:#fff;border-radius:12px;padding:12px 16px;font-size:13.5px;box-shadow:var(--aj-e3);display:flex;align-items:center;gap:10px;transform:translateY(-12px);opacity:0;transition:transform var(--aj-dur-exit) var(--aj-ease-accelerate),opacity var(--aj-dur-exit);z-index:40}
+.toast.show{transform:none;opacity:1;transition:transform var(--aj-dur-enter) var(--aj-ease-emphasized),opacity var(--aj-dur-enter)}
+.toast i{width:18px;height:18px;border-radius:50%;background:var(--aj-emerald);display:grid;place-items:center}
+.toast i::after{content:"";width:7px;height:3.5px;border:2px solid #fff;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+
+/* 规范速览 */
+.spec{margin-top:48px}
+.spec h2{font-size:20px;font-weight:600;margin-bottom:4px}
+.spec > p{color:var(--aj-ink-2);margin-bottom:18px}
+.spec-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--aj-gap)}
+.spec .card{padding:20px 22px}
+.spec h4{font-size:14px;font-weight:600;margin-bottom:12px}
+.sw{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.sw div{border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--aj-line);font-size:11px}
+.sw .c{height:46px}.sw .t{height:16px}.sw p{padding:6px 6px 8px;color:var(--aj-ink-2);line-height:1.3;font-family:var(--aj-font-num)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.motion-row{display:grid;grid-template-columns:100px 1fr 54px;gap:10px;align-items:center;font-size:13px;padding:6px 0;border-top:1px solid var(--aj-line)}
+.motion-row:first-of-type{border-top:0}
+.track{height:8px;border-radius:999px;background:var(--aj-surface-sunken);position:relative}
+.track i{position:absolute;left:0;top:-3px;width:14px;height:14px;border-radius:50%;background:var(--aj-cobalt)}
+.track.go i{animation:slide var(--d) var(--e) forwards}
+@keyframes slide{to{left:calc(100% - 14px)}}
+.motion-row span{color:var(--aj-ink-3);font-family:var(--aj-font-num);text-align:right}
+.breathe{width:8px;height:8px;border-radius:50%;background:var(--aj-risk-high);animation:breathe 2.4s ease-out infinite}
+@keyframes breathe{0%{box-shadow:0 0 0 0 rgba(229,72,77,.45)}70%{box-shadow:0 0 0 8px rgba(229,72,77,0)}100%{box-shadow:0 0 0 0 rgba(229,72,77,0)}}
+.skel{height:12px;border-radius:6px;background:linear-gradient(90deg,var(--aj-surface-sunken) 0%,#fff 50%,var(--aj-surface-sunken) 100%);background-size:200% 100%;animation:shimmer 1.4s linear infinite;margin-bottom:8px}
+@keyframes shimmer{to{background-position:-200% 0}}
+.note{font-size:12.5px;color:var(--aj-ink-3);margin-top:10px}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+ <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
+ <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 20V10M10 20V4M15 20v-7M20 20v-4"/></symbol>
+ <symbol id="i-mega" viewBox="0 0 24 24"><path d="M4 10v4h3l8 4V6L7 10z"/><path d="M18 9.5a3.5 3.5 0 0 1 0 5"/></symbol>
+ <symbol id="i-bag" viewBox="0 0 24 24"><path d="M5.5 8h13l-1 12h-11z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></symbol>
+ <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6.5 3.5h7l4 4v13h-11z"/><path d="M9.5 12h5M9.5 15.5h5"/></symbol>
+ <symbol id="i-set" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/></symbol>
+ <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+ <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+ <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+</svg>
+
+<div class="app">
+ <nav class="side" aria-label="主导航">
+  <div class="logo">衣</div>
+  <a href="#" title="驾驶舱"><svg class="i"><use href="#i-grid"/></svg></a>
+  <a href="#" title="销售看板"><svg class="i"><use href="#i-chart"/></svg></a>
+  <a href="#" class="on" title="投放 ROI"><svg class="i"><use href="#i-mega"/></svg></a>
+  <a href="#" title="商品"><svg class="i"><use href="#i-bag"/></svg></a>
+  <a href="#" title="报表"><svg class="i"><use href="#i-doc"/></svg></a>
+  <a href="#" title="设置"><svg class="i"><use href="#i-set"/></svg></a>
+  <div class="me">周</div>
+ </nav>
+
+ <main class="main">
+  <header class="head">
+   <div><h1>渠道投放 ROI 周报</h1><div class="sub">综合 ROI 高于目标，京东和小红书两个计划低于 3.0，需要你看一下</div></div>
+   <div class="r">
+    <div class="seg" id="range"><span class="thumb"></span><button class="on" data-k="w">本周</button><button data-k="lw">上周</button><button data-k="m">近 30 天</button></div>
+    <div class="search"><svg class="i" style="width:16px;height:16px"><use href="#i-search"/></svg>搜索计划、款号<span style="margin-left:auto">⌘K</span></div>
+    <button class="btn btn-primary" id="newBtn"><svg class="i" style="width:16px;height:16px"><use href="#i-plus"/></svg>新建投放</button>
+   </div>
+  </header>
+
+  <section class="kpis">
+   <div class="card kpi hero enter" style="--i:0"><div class="lab">本周投放花费</div><div class="val"><small>¥</small><span data-count="86.4" data-dec="1">0</span>万</div><div class="acc">环比 +12.4%</div><div class="mini" id="m0"></div></div>
+   <div class="card kpi click enter" style="--i:1"><div class="lab">综合 ROI</div><div class="val"><span data-count="3.42" data-dec="2">0</span></div><span class="chip up">+0.28（+8.9%）</span><div class="mini" id="m1"></div></div>
+   <div class="card kpi click enter" style="--i:2"><div class="lab">新客成本</div><div class="val"><small>¥</small><span data-count="128" data-dec="0">0</span></div><span class="chip down">-6.4%</span><div class="mini" id="m2"></div></div>
+   <div class="card kpi click enter" style="--i:3"><div class="lab">GMV 贡献</div><div class="val"><small>¥</small><span data-count="295.6" data-dec="1">0</span>万</div><span class="chip up">+14.2%</span><div class="mini" id="m3"></div></div>
+  </section>
+
+  <section class="row2">
+   <div class="card panel enter" style="--i:4">
+    <div class="ph"><h3>四渠道 花费 vs GMV</h3><span class="muted">柱：万元　线：ROI</span>
+     <div class="legend"><span><i style="background:var(--aj-tangerine);opacity:.45"></i>花费</span><span><i style="background:var(--aj-tangerine)"></i>GMV</span><span><i style="background:var(--aj-cobalt)"></i>ROI</span></div></div>
+    <div id="chart"></div>
+   </div>
+   <div class="card panel enter" style="--i:5">
+    <div class="ph" style="margin-bottom:8px"><h3>投放计划</h3><span class="muted" style="margin-left:auto">预算使用</span></div>
+    <div class="plan"><span class="thumb" style="background-image:url(references/coat_white.jpg)"></span><span>秋冬羊绒大衣主推</span><span class="ch tm">天猫</span><div class="budget"><b>¥ 18.5万</b> <span>/ 25.0万</span><div class="bar"><i style="width:74%;background:var(--aj-tangerine)"></i></div></div></div>
+    <div class="plan"><span class="thumb" style="background-image:url(references/p2.jpg)"></span><span>真丝衬衫直播间</span><span class="ch dy">抖音</span><div class="budget"><b>¥ 21.2万</b> <span>/ 25.0万</span><div class="bar"><i style="width:85%;background:var(--aj-fuchsia)"></i></div></div></div>
+    <div class="plan"><span class="thumb" style="background-image:url(references/p1.jpg)"></span><span>针织开衫测款</span><span class="ch jd">京东</span><div class="budget"><b>¥ 9.8万</b> <span>/ 18.0万</span><div class="bar"><i style="width:54%;background:var(--aj-cobalt)"></i></div></div></div>
+    <div class="plan"><span class="thumb" style="background-image:url(references/p5.jpg)"></span><span>风衣新品种草</span><span class="ch xhs">小红书</span><div class="budget"><b>¥ 12.6万</b> <span>/ 15.0万</span><div class="bar"><i style="width:84%;background:var(--aj-violet)"></i></div></div></div>
+   </div>
+  </section>
+
+  <section class="card tbl enter" style="--i:6">
+   <div class="ph"><h3>计划明细</h3><span class="muted">点击一行查看详情，勾选可批量操作</span></div>
+   <table>
+    <thead><tr><th style="width:44px"><span class="cb" id="cbAll" role="checkbox" tabindex="0"></span></th><th>计划</th><th>渠道</th><th class="n">花费</th><th class="n">GMV</th><th class="n">ROI</th><th>点击率</th><th>状态</th><th>负责人</th><th style="width:150px"></th></tr></thead>
+    <tbody id="rows"></tbody>
+   </table>
+   <div class="tfoot"><span><kbd>↑↓</kbd>选择　<kbd>Space</kbd>勾选　<kbd>Esc</kbd>取消</span><span class="num">共 24 条 · 1 / 5 页</span></div>
+  </section>
+
+  <section class="spec">
+   <h2>规范速览</h2>
+   <p>完整规则见同目录 DESIGN.md；颜色、字号、间距、动效变量见 tokens.css。</p>
+   <div class="spec-grid">
+    <div class="card"><h4>宝石色 · 实色 / 浅底</h4>
+     <div class="sw">
+      <div><div class="c" style="background:#2D5BFF"></div><div class="t" style="background:#E8EEFF"></div><p>钴蓝<br>京东</p></div>
+      <div><div class="c" style="background:#FF6B2C"></div><div class="t" style="background:#FFEDE5"></div><p>橘橙<br>天猫</p></div>
+      <div><div class="c" style="background:#00A67E"></div><div class="t" style="background:#E0F5EF"></div><p>翡翠<br>正常</p></div>
+      <div><div class="c" style="background:#7B5CFF"></div><div class="t" style="background:#EFEBFF"></div><p>紫罗兰<br>小红书</p></div>
+      <div><div class="c" style="background:#E8458B"></div><div class="t" style="background:#FCE8F1"></div><p>玫红<br>抖音</p></div>
+      <div><div class="c" style="background:#FFB800"></div><div class="t" style="background:#FFF6DB"></div><p>明黄<br>中风险</p></div>
+     </div>
+     <p class="note">骨架只用 #ECEAE6 / #FFFFFF / #1C1D1F；单图最多 4 色。</p>
+    </div>
+    <div class="card"><h4>标签与按钮</h4>
+     <div class="row"><span class="ch tm">天猫</span><span class="ch dy">抖音</span><span class="ch jd">京东</span><span class="ch xhs">小红书</span><span class="note" style="margin:0">← 渠道：实心</span></div>
+     <div class="row"><span class="pill red">高风险</span><span class="pill warn">中风险</span><span class="pill" style="background:var(--aj-cobalt-tint);color:var(--aj-cobalt-ink)">低风险</span><span class="pill ok">正常</span><span class="pill vio">待确认</span></div>
+     <div class="row"><button class="btn btn-primary btn-sm">主按钮</button><button class="btn btn-secondary btn-sm">次要按钮</button><button class="btn btn-sm" style="color:var(--aj-ink-2)">文字按钮</button></div>
+     <p class="note">风险：浅底 + 圆点；禁止实心彩色状态胶囊。</p>
+    </div>
+    <div class="card"><h4>动效令牌 <button class="btn btn-secondary btn-sm" id="play" style="float:right;margin-top:-6px">播放</button></h4>
+     <div class="motion-row">press<div class="track" style="--d:100ms;--e:cubic-bezier(.2,0,0,1)"><i></i></div><span>100ms</span></div>
+     <div class="motion-row">hover<div class="track" style="--d:160ms;--e:cubic-bezier(.2,0,0,1)"><i></i></div><span>160ms</span></div>
+     <div class="motion-row">state-change<div class="track" style="--d:240ms;--e:cubic-bezier(.2,0,0,1)"><i></i></div><span>240ms</span></div>
+     <div class="motion-row">surface-enter<div class="track" style="--d:320ms;--e:cubic-bezier(.16,1,.3,1)"><i></i></div><span>320ms</span></div>
+     <div class="motion-row">data-enter<div class="track" style="--d:700ms;--e:cubic-bezier(.33,1,.68,1)"><i></i></div><span>700ms</span></div>
+     <div class="motion-row">count-up<div class="track" style="--d:900ms;--e:cubic-bezier(.16,1,.3,1)"><i></i></div><span>900ms</span></div>
+     <div class="motion-row">红灯呼吸<div><span class="breathe" style="display:inline-block"></span></div><span>2.4s</span></div>
+     <div class="motion-row">骨架屏<div><div class="skel"></div><div class="skel" style="width:60%;margin:0"></div></div><span>1.4s</span></div>
+    </div>
+   </div>
+  </section>
+ </main>
+</div>
+
+<div class="bulk" id="bulk" role="toolbar" aria-label="批量操作">已选<b id="selN">0</b>项<button data-act="暂停">暂停投放</button><button data-act="调整预算">调整预算</button><button data-act="导出">导出</button><button id="bulkX" aria-label="取消选择"><svg class="i" style="width:16px;height:16px"><use href="#i-x"/></svg></button></div>
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+ <div class="dh"><div><h2 id="dTitle">计划详情</h2><p id="dSub"></p></div><button class="x" id="dClose" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button></div>
+ <div class="db">
+  <div class="grid"><div><small>花费</small><b id="dSpend"></b></div><div><small>GMV</small><b id="dGmv"></b></div><div><small>ROI</small><b id="dRoi"></b></div></div>
+  <div class="ph"><h3>近 14 天 ROI</h3><span class="muted" style="margin-left:auto">虚线：目标 3.0</span></div>
+  <div id="dchart"></div>
+ </div>
+ <div class="df"><button class="btn btn-secondary" id="dPause">暂停投放</button><button class="btn btn-primary" id="dSave">保存调整</button></div>
+</aside>
+<div class="toast" id="toast"><i></i><span id="toastT"></span></div>
+
+<script>
+const C={tm:'#FF6B2C',dy:'#E8458B',jd:'#2D5BFF',xhs:'#7B5CFF',emerald:'#00A67E',ink3:'#78736B',grid:'#EFEDE9',hero:'#1C1D1F'};
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const rgba=(h,a)=>{const n=parseInt(h.slice(1),16);return `rgba(${n>>16},${n>>8&255},${n&255},${a})`};
+const vgrad=(h,top=1,bot=.82)=>new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:rgba(h,top)},{offset:1,color:rgba(h,bot)}]);
+
+/* 数字滚动 count-up */
+document.querySelectorAll('[data-count]').forEach(el=>{
+ const to=+el.dataset.count,dec=+el.dataset.dec,fmt=v=>v.toLocaleString('zh-CN',{minimumFractionDigits:dec,maximumFractionDigits:dec});
+ if(reduce){el.textContent=fmt(to);return}
+ const t0=performance.now(),d=900,ease=t=>1-Math.pow(1-t,4);
+ const tick=now=>{const p=Math.min(1,(now-t0)/d);el.textContent=fmt(to*ease(p));if(p<1)requestAnimationFrame(tick)};
+ setTimeout(()=>requestAnimationFrame(tick),120);
+});
+
+/* 迷你走势线（平滑） */
+const spark=(id,data,color,dark)=>{const c=echarts.init(document.getElementById(id));c.setOption({animationDuration:reduce?0:700,animationEasing:'cubicOut',grid:{left:0,right:4,top:4,bottom:4},xAxis:{type:'category',show:false,data:data.map((_,i)=>i)},yAxis:{type:'value',show:false,scale:true},
+ series:[{type:'line',data,smooth:.4,symbol:'none',lineStyle:{width:dark?2:1.75,color,cap:'round',join:'round'},areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:rgba(color,dark?.28:.16)},{offset:1,color:rgba(color,0)}])}}]});return c};
+const sp=[spark('m0',[52,58,55,66,71,69,86],'#FFFFFF',true),spark('m1',[2.9,3.0,3.1,3.0,3.2,3.3,3.42],C.emerald),spark('m2',[150,146,148,139,135,131,128],'#E5484D'),spark('m3',[180,196,210,232,248,270,295],C.emerald)];
+
+/* 主图：花费 vs GMV + 平滑 ROI 曲线 */
+const DATA={
+ w:{spend:[24.2,21.2,16.4,14.6],gmv:[92.0,76.3,42.6,35.1],roi:[3.80,3.60,2.60,2.40]},
+ lw:{spend:[22.0,19.8,15.1,13.2],gmv:[79.2,77.2,45.3,37.0],roi:[3.60,3.90,3.00,2.80]},
+ m:{spend:[96.4,88.0,61.2,52.8],gmv:[356.7,299.2,171.4,153.1],roi:[3.70,3.40,2.80,2.90]}};
+const cols=[C.tm,C.dy,C.jd,C.xhs];
+const chart=echarts.init(document.getElementById('chart'));
+const opt=k=>{const d=DATA[k];return{
+ animationDuration:reduce?0:700,animationEasing:'cubicOut',animationDelay:i=>i*30,animationDurationUpdate:reduce?0:450,animationEasingUpdate:'cubicOut',
+ grid:{left:44,right:44,top:28,bottom:28},
+ tooltip:{trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:'rgba(31,31,31,.04)'}},backgroundColor:C.hero,borderWidth:0,padding:[10,12],textStyle:{color:'#fff',fontSize:13},extraCssText:'border-radius:10px;box-shadow:0 12px 32px rgba(31,31,31,.14)',
+  formatter:p=>{const i=p[0].dataIndex;return `<div style="font-weight:600;margin-bottom:6px">${p[0].name}</div>`+
+   `<div style="display:flex;gap:24px;justify-content:space-between"><span>花费</span><b>¥ ${d.spend[i]}万</b></div>`+
+   `<div style="display:flex;gap:24px;justify-content:space-between"><span>GMV</span><b>¥ ${d.gmv[i]}万</b></div>`+
+   `<div style="display:flex;gap:24px;justify-content:space-between"><span>ROI</span><b style="color:${d.roi[i]>=3?'#5BE0B6':'#FF8FB8'}">${d.roi[i].toFixed(2)}</b></div>`}},
+ xAxis:{type:'category',data:['天猫','抖音','京东','小红书'],axisLine:{show:false},axisTick:{show:false},axisLabel:{color:'#5F5A53',fontSize:13,margin:12}},
+ yAxis:[{type:'value',splitLine:{lineStyle:{color:C.grid}},axisLabel:{color:C.ink3,fontSize:12}},{type:'value',min:0,max:5,interval:1,splitLine:{show:false},axisLabel:{color:C.ink3,fontSize:12,formatter:v=>v.toFixed(1)}}],
+ series:[
+  {name:'花费',type:'bar',barMaxWidth:28,barGap:'18%',barCategoryGap:'42%',data:d.spend.map((v,i)=>({value:v,itemStyle:{color:vgrad(cols[i],.42,.32),borderRadius:[6,6,0,0]}})),emphasis:{focus:'series'}},
+  {name:'GMV',type:'bar',barMaxWidth:28,data:d.gmv.map((v,i)=>({value:v,itemStyle:{color:vgrad(cols[i]),borderRadius:[6,6,0,0]}})),emphasis:{focus:'series'}},
+  {name:'ROI',type:'line',yAxisIndex:1,data:d.roi,smooth:.4,symbol:'circle',symbolSize:9,z:5,
+   itemStyle:{color:'#fff',borderColor:C.jd,borderWidth:2},lineStyle:{width:2.5,color:C.jd,cap:'round',join:'round'},
+   areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:rgba(C.jd,.14)},{offset:1,color:rgba(C.jd,0)}])},
+   label:{show:true,position:'top',distance:8,color:'#1F1F1F',fontSize:12,fontWeight:600,formatter:p=>p.value.toFixed(2)},
+   markLine:{silent:true,symbol:'none',lineStyle:{type:'dashed',color:C.ink3,width:1},label:{formatter:'目标 ROI 3.0',color:C.ink3,fontSize:12,position:'insideStartTop'},data:[{yAxis:3}]}}
+ ]}};
+chart.setOption(opt('w'));
+
+/* 分段控件：滑块平移 + 图表 data-update */
+const seg=document.getElementById('range'),thumb=seg.querySelector('.thumb');
+const place=b=>{thumb.style.width=b.offsetWidth+'px';thumb.style.transform=`translateX(${b.offsetLeft-3}px)`};
+place(seg.querySelector('.on'));
+seg.querySelectorAll('button').forEach(b=>b.onclick=()=>{seg.querySelector('.on').classList.remove('on');b.classList.add('on');place(b);chart.setOption(opt(b.dataset.k));});
+
+/* 表格 */
+const rows=[
+ ['秋冬羊绒大衣主推','coat_white','tm','天猫',24.2,92.0,3.80,3.82,'ok','投放中','刘雨'],
+ ['真丝衬衫直播间','p2','dy','抖音',21.2,76.3,3.60,4.15,'ok','投放中','王芳'],
+ ['美利奴针织开衫测款','p1','jd','京东',16.4,42.6,2.60,2.90,'warn','已暂停','张敏'],
+ ['风衣新品种草','p5','xhs','小红书',14.6,35.1,2.40,2.75,'vio','待确认目标','陈静'],
+ ['双面呢大衣复投','p4','dy','抖音',12.5,59.4,4.75,4.90,'ok','投放中','杨伟']];
+const tb=document.getElementById('rows');
+tb.innerHTML=rows.map((r,i)=>`<tr class="r" data-i="${i}" tabindex="0">
+ <td><span class="cb" role="checkbox" aria-checked="false"></span></td>
+ <td><div class="prod"><span class="thumb" style="background-image:url(references/${r[1]}.jpg)"></span><div>${r[0]}<small>PLN-26W-${String(101+i)}</small></div></div></td>
+ <td><span class="ch ${r[2]}">${r[3]}</span></td>
+ <td class="n">¥ ${r[4].toFixed(1)}万</td><td class="n">¥ ${r[5].toFixed(1)}万</td>
+ <td class="n ${r[6]>=3?'roi-ok':'roi-bad'}">${r[6].toFixed(2)}</td>
+ <td><div class="ctr"><div class="bar"><i style="width:${r[7]*18}%;background:${r[6]>=3?C.emerald:C.dy}"></i></div><span class="num">${r[7].toFixed(2)}%</span></div></td>
+ <td><span class="pill ${r[8]}">${r[9]}</span></td>
+ <td><span class="av"><i>${r[10][0]}</i>${r[10]}</span></td>
+ <td><div class="ops"><button data-op="view">详情</button><button data-op="boost">加预算</button></div></td></tr>`).join('');
+
+const sel=new Set(),bulk=document.getElementById('bulk'),cbAll=document.getElementById('cbAll');
+const sync=()=>{tb.querySelectorAll('tr').forEach(tr=>{const on=sel.has(+tr.dataset.i);tr.classList.toggle('sel',on);const cb=tr.querySelector('.cb');cb.classList.toggle('on',on);cb.setAttribute('aria-checked',on)});
+ cbAll.classList.toggle('on',sel.size===rows.length);document.getElementById('selN').textContent=sel.size;bulk.classList.toggle('show',sel.size>0)};
+cbAll.onclick=()=>{if(sel.size===rows.length)sel.clear();else rows.forEach((_,i)=>sel.add(i));sync()};
+document.getElementById('bulkX').onclick=()=>{sel.clear();sync()};
+bulk.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{toast(`已${b.dataset.act} ${sel.size} 个计划`);sel.clear();sync()});
+
+let lastRow=null;
+tb.addEventListener('click',e=>{const tr=e.target.closest('tr');if(!tr)return;const i=+tr.dataset.i;
+ if(e.target.closest('.cb')){sel.has(i)?sel.delete(i):sel.add(i);sync();return}
+ const op=e.target.closest('[data-op]');
+ if(op&&op.dataset.op==='boost'){tr.classList.add('flash');setTimeout(()=>tr.classList.remove('flash'),1600);toast('已为「'+rows[i][0]+'」增加预算 ¥ 2万');return}
+ openDrawer(i,tr);});
+tb.addEventListener('keydown',e=>{const tr=e.target.closest('tr');if(!tr)return;
+ if(e.key===' '){e.preventDefault();const i=+tr.dataset.i;sel.has(i)?sel.delete(i):sel.add(i);sync()}
+ if(e.key==='Enter')openDrawer(+tr.dataset.i,tr);
+ if(e.key==='ArrowDown')tr.nextElementSibling?.focus();if(e.key==='ArrowUp')tr.previousElementSibling?.focus();});
+
+/* 抽屉 */
+const drawer=document.getElementById('drawer'),scrim=document.getElementById('scrim');let dchart;
+function openDrawer(i,tr){lastRow=tr;const r=rows[i];
+ document.getElementById('dTitle').textContent=r[0];document.getElementById('dSub').textContent=`${r[3]} · 负责人 ${r[10]} · ${r[9]}`;
+ document.getElementById('dSpend').textContent=`¥ ${r[4]}万`;document.getElementById('dGmv').textContent=`¥ ${r[5]}万`;
+ const roiEl=document.getElementById('dRoi');roiEl.textContent=r[6].toFixed(2);roiEl.style.color=r[6]>=3?'var(--aj-emerald-ink)':'var(--aj-fuchsia-ink)';
+ drawer.classList.add('show');scrim.classList.add('show');drawer.setAttribute('aria-hidden','false');
+ setTimeout(()=>{dchart=dchart||echarts.init(document.getElementById('dchart'));const base=r[6],col=C[r[2]];
+  const d=Array.from({length:14},(_,k)=>+(base+Math.sin(k/2+i)*.45+(k-13)*-.02).toFixed(2));dchart.clear();
+  dchart.setOption({animationDuration:reduce?0:700,animationEasing:'cubicOut',grid:{left:32,right:12,top:16,bottom:24},
+   tooltip:{trigger:'axis',backgroundColor:C.hero,borderWidth:0,textStyle:{color:'#fff'},extraCssText:'border-radius:10px'},
+   xAxis:{type:'category',data:d.map((_,k)=>`12.${k+15}`),axisLine:{show:false},axisTick:{show:false},axisLabel:{color:C.ink3,fontSize:12,interval:2}},
+   yAxis:{type:'value',min:1,max:5,splitLine:{lineStyle:{color:C.grid}},axisLabel:{color:C.ink3,fontSize:12}},
+   series:[{type:'line',data:d,smooth:.4,showSymbol:false,symbol:'circle',symbolSize:8,itemStyle:{color:'#fff',borderColor:col,borderWidth:2},lineStyle:{width:2.5,color:col,cap:'round'},
+    areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:rgba(col,.18)},{offset:1,color:rgba(col,0)}])},
+    markLine:{silent:true,symbol:'none',lineStyle:{type:'dashed',color:C.ink3},label:{show:false},data:[{yAxis:3}]}}]});
+  document.getElementById('dClose').focus()},60)}
+function closeDrawer(){drawer.classList.remove('show');scrim.classList.remove('show');drawer.setAttribute('aria-hidden','true');lastRow?.focus()}
+document.getElementById('dClose').onclick=closeDrawer;scrim.onclick=closeDrawer;
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(drawer.classList.contains('show'))closeDrawer();else if(sel.size){sel.clear();sync()}}});
+
+/* 按钮加载态 → 成功 */
+const busy=(btn,label,done)=>{const html=btn.innerHTML;btn.disabled=true;btn.innerHTML='<span class="spin"></span>'+label;
+ setTimeout(()=>{btn.innerHTML=html;btn.disabled=false;done()},900)};
+document.getElementById('dSave').onclick=e=>busy(e.currentTarget,'保存中',()=>{closeDrawer();toast('已保存调整')});
+document.getElementById('dPause').onclick=()=>{closeDrawer();toast('已暂停投放')};
+document.getElementById('newBtn').onclick=e=>busy(e.currentTarget,'创建中',()=>toast('已新建投放计划（示例）'));
+
+/* Toast */
+let tt;const toastEl=document.getElementById('toast');
+function toast(t){document.getElementById('toastT').textContent=t;toastEl.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>toastEl.classList.remove('show'),3000)}
+
+/* 动效令牌演示 */
+document.getElementById('play').onclick=()=>document.querySelectorAll('.track').forEach(t=>{t.classList.remove('go');void t.offsetWidth;t.classList.add('go')});
+
+addEventListener('resize',()=>{chart.resize();sp.forEach(c=>c.resize());dchart?.resize();place(seg.querySelector('.on'))});
+</script>
+</body></html>
