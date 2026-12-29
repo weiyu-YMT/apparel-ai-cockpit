@@ -130,7 +130,7 @@ async def api_download_live_tier_template(
 
 
 @router.post("/live-tiers/import-excel", response_model=ApiResponse[LiveSalesTierBatchResponse])
-@idempotent(api_code="API-030-LIVE-IMPORT", required=False)
+@idempotent(api_code="API-030-LIVE-IMPORT", required=True)
 async def api_import_live_tiers_excel(
     request: Request,
     file: UploadFile = File(...),
@@ -257,7 +257,7 @@ async def api_get_purchase_order_detail(
 
 
 @router.post("/orders/calc-and-submit", response_model=ApiResponse[CalcAndSubmitPoResponse])
-@idempotent(api_code="API-030", required=False)
+@idempotent(api_code="API-030", required=True)
 async def api_030_calc_and_submit_po(
     body: CalcAndSubmitPoRequest,
     request: Request,
@@ -335,7 +335,7 @@ async def api_list_inbound_diffs(
     "/fulfillment-and-inbound-diff",
     response_model=ApiResponse[FulfillmentAndInboundResponse],
 )
-@idempotent(api_code="API-031", required=False)
+@idempotent(api_code="API-031", required=True)
 async def api_031_fulfillment_and_inbound_diff(
     body: FulfillmentAndInboundRequest,
     request: Request,
@@ -369,7 +369,7 @@ async def api_031_fulfillment_and_inbound_diff(
     "/inbound-diffs/import-wms",
     response_model=ApiResponse[WmsExcelImportResponse],
 )
-@idempotent(api_code="API-031-IMPORT", required=False)
+@idempotent(api_code="API-031-IMPORT", required=True)
 async def api_import_wms_inbound_excel(
     request: Request,
     file: UploadFile = File(...),

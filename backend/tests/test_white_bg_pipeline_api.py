@@ -29,7 +29,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,6 +49,7 @@ from app.models.visual import VisAssetPackage
 from app.rules.rule_loader import RuleLoader
 from app.schemas.visual_listing import WhiteBgPipelineRequest
 from app.services.visual_fidelity_service import execute_white_bg_pipeline
+from tests._http_helpers import make_idempotent_async_client
 
 
 @pytest.fixture
@@ -202,7 +202,7 @@ async def test_dev030_regular_craft_4step_pipeline_minio_crops_preview_and_api01
     hdr = {"Authorization": f"Bearer {_tok(designer)}"}
     raw_png = _make_studio_png()
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1) Archive studio raw photo into MinIO WORM raw-vault
         r_arch = await ac.post(
             "/api/v1/visual/white-bg/archive-raw",
@@ -385,7 +385,7 @@ async def test_dev030_non_regular_db_craft_routing_batch_run_and_manual_queue(
     hdr = {"Authorization": f"Bearer {_tok(designer)}"}
     raw_png = _make_studio_png((96, 120))
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # Archive raw photos for the first 4 SPUs
         for s in (spu_reg, spu_lace, spu_sheer, spu_seq):
             ra = await ac.post(
@@ -545,7 +545,7 @@ async def test_dev030_ssim_circuit_breaker_timeout_and_async_dispatch(
     hdr = {"Authorization": f"Bearer {_tok(designer)}"}
     raw_png = _make_studio_png((80, 100))
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         ra = await ac.post(
             "/api/v1/visual/white-bg/archive-raw",
             files={"file": ("cb_raw.png", raw_png, "image/png")},
@@ -582,7 +582,7 @@ async def test_dev030_ssim_circuit_breaker_timeout_and_async_dispatch(
     ver = res_cb.version
 
     # Confirm it appears when filtering manual queue by only_circuit_broken=true
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         r_cb_q = await ac.get(
             "/api/v1/visual/white-bg/manual-queue?only_circuit_broken=true",
             headers=hdr,

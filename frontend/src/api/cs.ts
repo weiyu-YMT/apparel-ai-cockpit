@@ -455,7 +455,7 @@ export const CS_CHANNEL_LABELS: Readonly<Record<CsChannelCode, string>> = {
 }
 
 /**
- * API-032 POST /api/v1/cs/assistant-and-qc-loop（V1.0 GET_SPU_CARD 秒查分支，只读无幂等键要求）
+ * API-032 POST /api/v1/cs/assistant-and-qc-loop（统一由 http.ts 自动注入 UUIDv4 Idempotency-Key 对齐 P1-06）
  */
 export async function queryCsSpuCard(
   payload: Omit<CsAssistantActionRequest, 'action'> & { action?: CsActionType },
@@ -465,11 +465,6 @@ export async function queryCsSpuCard(
     {
       action: 'GET_SPU_CARD',
       ...payload,
-    },
-    {
-      meta: {
-        skipIdempotency: true,
-      },
     },
   )
   return response.data.data

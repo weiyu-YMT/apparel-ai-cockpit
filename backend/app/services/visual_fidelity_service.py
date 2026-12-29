@@ -1052,19 +1052,24 @@ async def execute_white_bg_pipeline(
         "updated_at": current_iso,
     }
 
+    # P1-03: Never auto-approve or retain stale APPROVED when ΔE2000 exceeds max_delta_e
+    update_vals: dict[str, Any] = {
+        "white_bg_route_mode": "AI_BATCH",
+        "white_bg_urls_json": new_wb_urls,
+        "measured_delta_e": measured_de,
+        "texture_ssim_score": measured_ssim,
+        "lighting_benchmark_json": bench,
+        "package_complete_status": str(slot_eval["package_complete_status"]),
+    }
+    if de_exceeded:
+        update_vals["color_audit_status"] = "UNAUDITED"
+
     updated = await update_with_version(
         session,
         VisAssetPackage,
         entity_id=pkg.id,
         expected_version=ver_to_check,
-        values={
-            "white_bg_route_mode": "AI_BATCH",
-            "white_bg_urls_json": new_wb_urls,
-            "measured_delta_e": measured_de,
-            "texture_ssim_score": measured_ssim,
-            "lighting_benchmark_json": bench,
-            "package_complete_status": str(slot_eval["package_complete_status"]),
-        },
+        values=update_vals,
         updated_by=user_ctx.user_id,
     )
     assert updated is not None

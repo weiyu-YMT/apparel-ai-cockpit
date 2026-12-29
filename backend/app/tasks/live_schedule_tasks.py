@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
 from app.core.database import create_app_engine
-from app.core.redis_client import RedisKeys, get_redis
+from app.core.redis_client import RedisKeys, close_redis, get_redis
 from app.schemas.live_schedule import LiveScheduleSubmitAuditRequest
 from app.services.live_schedule_service import submit_and_audit_live_schedule
 from app.tasks.celery_app import celery_app
@@ -101,6 +101,7 @@ def scan_live_schedule_deadlines() -> dict[str, Any]:
                 )
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())

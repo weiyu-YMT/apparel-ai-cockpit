@@ -37,7 +37,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,6 +51,7 @@ from app.main import create_app
 from app.models.customer_service import CsScriptAndQcReview
 from app.models.governance import GovAlertTicket, GovAuditLog, SysUser
 from app.models.product import ProdSkuMaster, ProdSpuMaster
+from tests._http_helpers import make_idempotent_async_client
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -203,7 +203,7 @@ async def test_dev029_tc013_product_cs_qa_and_tc029_script_approval_e2e(
     head_hdr = {"Authorization": f"Bearer {_tok(cs_head)}"}
     prod_hdr = {"Authorization": f"Bearer {_tok(prod_spec)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1. Warm GET_SPU_CARD cache (0 approved scripts initially)
         r_card0 = await ac.post(
             "/api/v1/cs/assistant-and-qc-loop",
@@ -487,7 +487,7 @@ async def test_dev029_tc029_defect_chk036_iron_dual_loop_and_monthly_comparison_
     head_hdr = {"Authorization": f"Bearer {_tok(cs_head)}"}
     wh_hdr = {"Authorization": f"Bearer {_tok(wh_qc)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1. Warehouse QC imports 《次品表》 for 2026-12 -> triggers CHK-036 for BOTH SPUs
         r_imp = await ac.post(
             "/api/v1/cs/assistant-and-qc-loop",

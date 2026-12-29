@@ -139,7 +139,7 @@ async def api_get_supplier_incident_detail(
 
 
 @router.post("/incidents/workflow", response_model=ApiResponse[SupplierIncidentWorkflowResponse])
-@idempotent(api_code="API-014", required=False)
+@idempotent(api_code="API-014", required=True)
 async def api_014_supplier_incidents_workflow(
     body: SupplierIncidentWorkflowRequest,
     request: Request,
@@ -161,7 +161,7 @@ async def api_014_supplier_incidents_workflow(
     "/incidents/{incident_id}/approve",
     response_model=ApiResponse[SupplierIncidentWorkflowResponse],
 )
-@idempotent(api_code="API-014-APPROVE", required=False)
+@idempotent(api_code="API-014-APPROVE", required=True)
 async def api_014_approve_supplier_incident(
     incident_id: int,
     body: SupplierIncidentApproveRequest,

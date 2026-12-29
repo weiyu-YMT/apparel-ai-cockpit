@@ -872,13 +872,26 @@ async def calc_or_submit_purchase_order(
         ticket_nos.append(t45.ticket_no)
 
     if price_out.is_price_high:
+        ratio_parts: list[str] = []
+        if (
+            price_out.hist_price_diff_rate is not None
+            and price_out.hist_price_diff_rate > Decimal("0")
+        ):
+            ratio_parts.append(f"较历史采购价 +{price_out.hist_price_diff_rate}%")
+        if (
+            price_out.category_p50_diff_rate is not None
+            and price_out.category_p50_diff_rate > Decimal("0")
+        ):
+            ratio_parts.append(f"较品类180天P50 +{price_out.category_p50_diff_rate}%")
+        ratio_suffix = f"({'，'.join(ratio_parts)})" if ratio_parts else ""
         t44 = await AlertEngine.trigger_alert(
             session,
             rule_code="CHK-044",
             target_entity_type="PO",
             target_entity_key=po_no,
             error_summary=(
-                f"采购单 {po_no}({spu.spu_code}) 价格高于基准需议价复核：{'；'.join(price_out.price_reasons)}"
+                f"采购单 {po_no}({spu.spu_code}) 触发历史价/品类180天P50比价超阈值预警"
+                f"{ratio_suffix}，需采购主管议价复核"
             ),
             assignee_user_id=user_ctx.user_id,
             ai_evidence_snapshot={
@@ -891,7 +904,7 @@ async def calc_or_submit_purchase_order(
                     else None
                 ),
                 "coop_mode_snapshot": coop_snap,
-                "reasons": list(price_out.price_reasons),
+                "price_reasons": list(price_out.price_reasons),
             },
             actor_user_id=user_ctx.user_id,
             now=current,

@@ -483,11 +483,6 @@ export async function runPromoRecalcPatrol(
   const response = await http.post<ApiResponse<PromoRecalcPatrolResponse>>(
     '/v1/risk/promo-recalc-patrol',
     payload,
-    {
-      meta: {
-        skipIdempotency: Boolean(payload.dry_run),
-      },
-    },
   )
   return response.data.data
 }
@@ -500,9 +495,6 @@ export async function runRiskPatrolScan(
     payload,
     {
       timeout: 30000,
-      meta: {
-        skipIdempotency: Boolean(payload.dry_run),
-      },
     },
   )
   return response.data.data

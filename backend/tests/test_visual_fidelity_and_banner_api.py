@@ -32,7 +32,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +48,7 @@ from app.models.product import ProdSpuMaster
 from app.models.visual import VisShopBannerPatrol
 from app.services.banner_patrol_service import BannerHttpProbeResult
 from app.tasks.risk_patrol_tasks import BANNER_PATROL_LOCK_NAME, run_banner_deadlink_patrol_job
+from tests._http_helpers import make_idempotent_async_client
 
 
 @pytest.fixture
@@ -184,7 +184,7 @@ async def test_tc019_raw_worm_vault_42213_craft_routing_and_cielab_chk032(
     shifted_wb_png = _make_garment_png(base_rgb=(210, 102, 68), bg_rgb=(255, 255, 255))
     expected_sha = hashlib.sha256(raw_png).hexdigest()
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # Unauthorized CS role blocked -> 403 / 40301
         r_cs = await ac.post(
             "/api/v1/visual/white-bg/pipeline",
@@ -364,7 +364,7 @@ async def test_tc021_banner_register_deadlink_mismatch_antibot_fallback_and_job0
     app = _app_with_session(rolled_back_session)
     des_hdr = {"Authorization": f"Bearer {_tok(designer)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # Register 4 online homepage banners across channels
         banners_to_create = [
             ("TMALL", "KV01_DEAD", "https://shop.example.com/item/404-gone", spu_ok.spu_code),

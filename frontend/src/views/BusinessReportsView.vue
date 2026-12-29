@@ -780,7 +780,7 @@ const adFunnelChartOption = computed<ECBasicOption | null>(() => {
 
 interface InlineTextSegment {
   text: string
-  bold: boolean
+  kind: 'text' | 'bold' | 'code'
 }
 
 function parseRichTextParagraphs(raw: string): InlineTextSegment[][] {
@@ -791,21 +791,30 @@ function parseRichTextParagraphs(raw: string): InlineTextSegment[][] {
     .map((line) => {
       const cleaned = line.replace(/^#{1,4}\s+/, '')
       const segments: InlineTextSegment[] = []
-      const regex = /\*\*([^*]+)\*\*/g
+      const regex = /\*\*([^*]+)\*\*|`([^`]+)`/g
       let lastIdx = 0
       let match = regex.exec(cleaned)
       while (match !== null) {
         if (match.index > lastIdx) {
-          segments.push({ text: cleaned.slice(lastIdx, match.index), bold: false })
+          segments.push({ text: cleaned.slice(lastIdx, match.index), kind: 'text' })
         }
-        segments.push({ text: match[1] ?? '', bold: true })
+        if (match[1] !== undefined) {
+          segments.push({ text: match[1], kind: 'bold' })
+        } else if (match[2] !== undefined) {
+          segments.push({ text: match[2], kind: 'code' })
+        }
         lastIdx = regex.lastIndex
         match = regex.exec(cleaned)
       }
       if (lastIdx < cleaned.length) {
-        segments.push({ text: cleaned.slice(lastIdx).replace(/\*\*/g, ''), bold: false })
+        segments.push({
+          text: cleaned.slice(lastIdx).replace(/\*\*|`/g, ''),
+          kind: 'text',
+        })
       }
-      return segments.length > 0 ? segments : [{ text: cleaned.replace(/\*\*/g, ''), bold: false }]
+      return segments.length > 0
+        ? segments
+        : [{ text: cleaned.replace(/\*\*|`/g, ''), kind: 'text' }]
     })
 }
 
@@ -1037,7 +1046,8 @@ onMounted(() => {
           <div class="ai-draft-body">
             <p v-for="(para, pIdx) in salesDiagnosisParagraphs" :key="pIdx" class="ai-draft-text">
               <template v-for="(seg, sIdx) in para" :key="sIdx">
-                <strong v-if="seg.bold" class="ai-draft-strong">{{ seg.text }}</strong>
+                <strong v-if="seg.kind === 'bold'" class="ai-draft-strong">{{ seg.text }}</strong>
+                <code v-else-if="seg.kind === 'code'" class="ai-draft-code aj-mono">{{ seg.text }}</code>
                 <span v-else>{{ seg.text }}</span>
               </template>
             </p>
@@ -1441,7 +1451,8 @@ onMounted(() => {
         <div class="ai-draft-body">
           <p v-for="(para, pIdx) in roiAdviceParagraphs" :key="pIdx" class="ai-draft-text">
             <template v-for="(seg, sIdx) in para" :key="sIdx">
-              <strong v-if="seg.bold" class="ai-draft-strong">{{ seg.text }}</strong>
+              <strong v-if="seg.kind === 'bold'" class="ai-draft-strong">{{ seg.text }}</strong>
+              <code v-else-if="seg.kind === 'code'" class="ai-draft-code aj-mono">{{ seg.text }}</code>
               <span v-else>{{ seg.text }}</span>
             </template>
           </p>
@@ -1724,6 +1735,15 @@ onMounted(() => {
 .ai-draft-strong {
   color: var(--aj-ink);
   font-weight: 600;
+}
+
+.ai-draft-code {
+  padding: 1px 6px;
+  border-radius: var(--aj-r-sm);
+  background-color: var(--aj-surface-sunken);
+  border: 1px solid var(--aj-line);
+  color: var(--aj-ink);
+  font-size: 12px;
 }
 
 .warn-banner {

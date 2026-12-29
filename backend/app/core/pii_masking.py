@@ -10,19 +10,24 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-# 1. Mainland China mobile numbers: 13812348888, 138-1234-8888, 138 1234 8888
-_CN_MOBILE_RE = re.compile(r"(?<!\d)(1[3-9]\d)[\s-]?(\d{4})[\s-]?(\d{4})(?!\d)")
+# 1. Mainland China mobile numbers: 13812348888, +8613987654321, 8613987654321, +86 139-8765-4321
+_CN_MOBILE_RE = re.compile(
+    r"(?<!\d)(?:(?:\+|00)?86[\s-]?)?(1[3-9]\d)[\s-]?(\d{4})[\s-]?(\d{4})(?!\d)"
+)
 
-# 2. Landline / fixed-line telephone numbers: 0571-88886666, 021-65432109
-_CN_LANDLINE_RE = re.compile(r"(?<!\d)(0\d{2,3}-?)(\d{3,4})(\d{4})(?!\d)")
+# 2. Landline / fixed-line telephone numbers: 0571-88886666, (0571)88123456, （0571）88123456, 0571 88123456
+_CN_LANDLINE_RE = re.compile(
+    r"(?<!\d)([\(（]?0\d{2,3}[\)）]?[\s-]?)(\d{3,4})[\s-]?(\d{4})(?!\d)"
+)
 
 # 3. 18-digit / 15-digit Chinese Resident ID card numbers
 _CN_ID18_RE = re.compile(r"(?<!\d)(\d{4})\d{10}(\d{3}[\dXx])(?!\d)")
 _CN_ID15_RE = re.compile(r"(?<!\d)(\d{4})\d{8}(\d{3})(?!\d)")
 
-# 4. WeChat / QQ / social handle after explicit contact cues
+# 4. WeChat / QQ / social handle after explicit contact cues (including vx/VX/威信/薇信/+V/加V)
 _WECHAT_CUE_RE = re.compile(
-    r"((?:微信号|微信|V信|v信|wx|WX|WeChat|wechat|QQ号|QQ|qq)[:：\s=]*)([A-Za-z0-9_-]{5,24})"
+    r"((?:微信号|微信|威信|薇信|V信|v信|加[Vv]|\+[Vv]|wx|WX|Wx|vx|VX|Vx|vX|WeChat|wechat|QQ号|QQ|qq)"
+    r"[:：\s=]*)([A-Za-z0-9_-]{5,24})"
 )
 
 # 5. Detailed Chinese postal/street/community/building/room addresses
@@ -131,11 +136,13 @@ def mask_buyer_nickname(raw_nick: str | None) -> tuple[str, bool]:
 
 
 def contains_raw_pii(text: str) -> bool:
-    """Defensive helper verifying no raw Chinese mobile/ID/detailed address remains."""
+    """Defensive helper verifying no raw Chinese mobile/landline/WeChat/ID/detailed address remains."""
     if not text:
         return False
     return bool(
         _CN_MOBILE_RE.search(text)
+        or _CN_LANDLINE_RE.search(text)
+        or _WECHAT_CUE_RE.search(text)
         or _CN_ID18_RE.search(text)
         or _CN_FULL_ADDRESS_RE.search(text)
         or _CN_BUILDING_ROOM_RE.search(text)

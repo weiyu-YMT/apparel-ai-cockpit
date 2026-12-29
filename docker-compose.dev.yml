@@ -270,6 +270,8 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/1
       CELERY_RESULT_BACKEND: redis://redis:6379/2
       S3_ENDPOINT_URL: http://minio:9000
+      S3_RAW_WRITER_ACCESS_KEY: ""
+      S3_RAW_WRITER_SECRET_KEY: ""
       MINIO_ROOT_USER: ""
       MINIO_ROOT_PASSWORD: ""
     depends_on:
@@ -279,12 +281,19 @@ services:
         condition: service_healthy
       minio_init:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.tasks.celery_app inspect ping -d celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
 
   celery_beat:
     image: apparel-ai-cockpit-backend:dev
     build: ./backend
     container_name: apparel_cockpit_celery_beat
-    command: celery -A app.tasks.celery_app beat -l info
+    command: >
+      sh -c "mkdir -p /tmp/celerybeat && rm -f /tmp/celerybeat/celerybeat.pid && exec celery -A app.tasks.celery_app beat -l info --schedule=/tmp/celerybeat/celerybeat-schedule --pidfile=/tmp/celerybeat/celerybeat.pid"
     env_file:
       - .env
     environment:
@@ -294,11 +303,19 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/1
       CELERY_RESULT_BACKEND: redis://redis:6379/2
       S3_ENDPOINT_URL: http://minio:9000
+      S3_RAW_WRITER_ACCESS_KEY: ""
+      S3_RAW_WRITER_SECRET_KEY: ""
       MINIO_ROOT_USER: ""
       MINIO_ROOT_PASSWORD: ""
     depends_on:
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import os, pathlib; pid = int(pathlib.Path('/tmp/celerybeat/celerybeat.pid').read_text().strip()); os.kill(pid, 0); cmd = pathlib.Path(f'/proc/{pid}/cmdline').read_text(); assert 'celery' in cmd and 'beat' in cmd; assert any(pathlib.Path('/tmp/celerybeat').glob('celerybeat-schedule*'))\""]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
 volumes:
   pg16_data:

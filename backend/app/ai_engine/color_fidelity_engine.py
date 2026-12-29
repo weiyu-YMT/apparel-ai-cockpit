@@ -278,36 +278,98 @@ def _compute_laplacian_ssim(
     return max(0.0, min(1.0, num / den))
 
 
+def _estimate_raw_border_bg(
+    pixels: list[tuple[int, int, int]],
+    w: int,
+    h: int,
+) -> tuple[tuple[int, int, int], float]:
+    """Estimate studio background median RGB and MAD from the 3px outer border of raw image."""
+    border_depth = max(1, min(3, w // 12, h // 12))
+    rs: list[int] = []
+    gs: list[int] = []
+    bs: list[int] = []
+    border_px: list[tuple[int, int, int]] = []
+    for y in range(h):
+        off = y * w
+        if y < border_depth or y >= h - border_depth:
+            for x in range(w):
+                px = pixels[off + x]
+                border_px.append(px)
+                rs.append(px[0])
+                gs.append(px[1])
+                bs.append(px[2])
+        else:
+            for x in range(border_depth):
+                px = pixels[off + x]
+                border_px.append(px)
+                rs.append(px[0])
+                gs.append(px[1])
+                bs.append(px[2])
+            for x in range(w - border_depth, w):
+                px = pixels[off + x]
+                border_px.append(px)
+                rs.append(px[0])
+                gs.append(px[1])
+                bs.append(px[2])
+
+    bg_rgb = (_median_int(rs), _median_int(gs), _median_int(bs))
+    dists = sorted(
+        math.sqrt(
+            (px[0] - bg_rgb[0]) ** 2
+            + (px[1] - bg_rgb[1]) ** 2
+            + (px[2] - bg_rgb[2]) ** 2
+        )
+        for px in border_px
+    )
+    mad = dists[len(dists) // 2] if dists else 0.0
+    return bg_rgb, mad
+
+
 def measure_color_fidelity_sync(
     raw_bytes: bytes,
     candidate_bytes: bytes,
 ) -> ColorFidelityMeasurement:
-    """Synchronous deterministic 9-grid CIEDE2000 & inner-15% Laplacian SSIM computation."""
+    """Synchronous deterministic 9-grid CIEDE2000 & inner-15% Laplacian SSIM computation.
+
+    P1-02 hardening: samples strictly over the ORIGINAL raw image's foreground/core region
+    (never discarding candidate pixels simply because they washed out to `>=248` white!),
+    so washed-out light/ivory garments are caught accurately instead of false-passing.
+    """
     w, h, raw_px = _load_normalized_rgb(raw_bytes)
     cw, ch, cand_px = _load_normalized_rgb(candidate_bytes)
     if (w, h) != (cw, ch):
         raise ValueError("normalized image dimensions mismatch")
 
-    # Identify non-white foreground mask from white-bg candidate (fallback: inner 60% crop)
+    # Identify original raw garment foreground mask relative to raw border studio background
+    raw_bg_rgb, raw_mad = _estimate_raw_border_bg(raw_px, w, h)
+    raw_bg_tol = max(8.0, raw_mad * 2.0 + 6.0)
+    raw_fg_mask = bytearray(w * h)
     fg_coords: list[tuple[int, int]] = []
     for y in range(h):
         off = y * w
         for x in range(w):
-            r, g, b = cand_px[off + x]
-            if not (r >= _WHITE_BG_THRESHOLD and g >= _WHITE_BG_THRESHOLD and b >= _WHITE_BG_THRESHOLD):
+            rr, rg, rb = raw_px[off + x]
+            dist_sq = (
+                (rr - raw_bg_rgb[0]) ** 2
+                + (rg - raw_bg_rgb[1]) ** 2
+                + (rb - raw_bg_rgb[2]) ** 2
+            )
+            if dist_sq > raw_bg_tol * raw_bg_tol:
+                raw_fg_mask[off + x] = 1
                 fg_coords.append((x, y))
 
-    min_fg_pixels = max(25, (w * h) // 20)
+    min_fg_pixels = max(25, (w * h) // 12)
     if len(fg_coords) < min_fg_pixels:
-        x0, y0 = w // 5, h // 5
-        x1, y1 = w - (w // 5) - 1, h - (h // 5) - 1
-        use_mask = False
+        # Fallback to inner 50% x 60% core garment box without filtering candidate white pixels
+        x0, x1 = w // 4, w - (w // 4) - 1
+        y0, y1 = h // 5, h - (h // 5) - 1
+        use_raw_mask = False
     else:
         xs = [p[0] for p in fg_coords]
         ys = [p[1] for p in fg_coords]
         x0, x1 = min(xs), max(xs)
         y0, y1 = min(ys), max(ys)
-        use_mask = True
+        use_raw_mask = True
 
     # 9-grid (3x3) foreground median RGB -> CIELAB -> CIEDE2000
     cell_deltas: list[float] = []
@@ -335,12 +397,10 @@ def measure_color_fidelity_sync(
             for y in range(cy_start, min(cy_end, h)):
                 off = y * w
                 for x in range(cx_start, min(cx_end, w)):
-                    cr, cg, cb = cand_px[off + x]
-                    if use_mask and (
-                        cr >= _WHITE_BG_THRESHOLD and cg >= _WHITE_BG_THRESHOLD and cb >= _WHITE_BG_THRESHOLD
-                    ):
+                    if use_raw_mask and not raw_fg_mask[off + x]:
                         continue
                     rr, rg, rb = raw_px[off + x]
+                    cr, cg, cb = cand_px[off + x]
                     raw_r.append(rr)
                     raw_g.append(rg)
                     raw_b.append(rb)
@@ -358,6 +418,28 @@ def measure_color_fidelity_sync(
 
     delta_e_val = _median_num(cell_deltas)
     ssim_val = _compute_laplacian_ssim(raw_px, cand_px, w, x0, y0, x1, y1)
+
+    # P1-02 washout guard: if >=30% of original non-white garment foreground pixels were erased
+    # into pure white (>=252), penalize texture_ssim_score so washed-out flat/ivory garments
+    # cannot false-pass SSIM >= 0.9800.
+    fg_nonwhite_raw = 0
+    washed_out_fg = 0
+    for y in range(y0, min(y1 + 1, h)):
+        off = y * w
+        for x in range(x0, min(x1 + 1, w)):
+            if use_raw_mask and not raw_fg_mask[off + x]:
+                continue
+            rr, rg, rb = raw_px[off + x]
+            if rr < 252 or rg < 252 or rb < 252:
+                fg_nonwhite_raw += 1
+                cr, cg, cb = cand_px[off + x]
+                if cr >= 252 and cg >= 252 and cb >= 252:
+                    washed_out_fg += 1
+
+    if fg_nonwhite_raw > 0:
+        washed_out_ratio = washed_out_fg / fg_nonwhite_raw
+        if washed_out_ratio >= 0.30:
+            ssim_val = min(ssim_val, max(0.0, 1.0 - washed_out_ratio))
 
     return ColorFidelityMeasurement(
         measured_delta_e=_to_dec2(delta_e_val),

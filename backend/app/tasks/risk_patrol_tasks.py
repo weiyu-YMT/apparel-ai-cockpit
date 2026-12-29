@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import get_settings
 from app.core.database import create_app_engine
 from app.core.logging import SHANGHAI_TZ
-from app.core.redis_client import RedisKeys, get_redis
+from app.core.redis_client import RedisKeys, close_redis, get_redis
 from app.models.channel import OpsChannelInventorySnap
 from app.models.product import ProdSkuMaster
 from app.rules.alert_engine import AlertEngine
@@ -27,6 +27,7 @@ from app.services.risk_compliance_service import (
     execute_price_ledger_action,
     run_compliance_patrol_scan,
 )
+from app.services.shop_health_service import patrol_traffic_and_returns_from_snapshots
 from app.tasks.celery_app import celery_app
 
 PROMO_PRICE_GUARD_LOCK_NAME = "promo_price_guard"
@@ -201,14 +202,21 @@ async def run_daily_compliance_patrol_job(
             redis_client=client,
             now=now,
         )
+        health_res = await patrol_traffic_and_returns_from_snapshots(session, now=now)
+        all_tickets = [h.ticket_no for h in res.hit_details if h.ticket_no]
+        all_tickets.extend(health_res["chk009_tickets"])
+        all_tickets.extend(health_res["chk010_tickets"])
         return {
             "status": "COMPLETED",
             "job_id": res.job_id,
             "scanned_cnt": res.scanned_cnt,
+            "health_scanned_spu_cnt": health_res["scanned_spu_cnt"],
             "high_hits": res.hit_summary.HIGH,
-            "medium_hits": res.hit_summary.MEDIUM,
-            "low_hits": res.hit_summary.LOW,
-            "tickets": [h.ticket_no for h in res.hit_details if h.ticket_no],
+            "medium_hits": res.hit_summary.MEDIUM + len(health_res["chk010_tickets"]),
+            "low_hits": res.hit_summary.LOW + len(health_res["chk009_tickets"]),
+            "chk009_tickets": health_res["chk009_tickets"],
+            "chk010_tickets": health_res["chk010_tickets"],
+            "tickets": all_tickets,
         }
     finally:
         await cast(
@@ -242,6 +250,7 @@ def run_promo_and_price_guard() -> dict[str, Any]:
                 return await run_promo_and_price_guard_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())
@@ -272,6 +281,7 @@ def run_daily_compliance_patrol() -> dict[str, Any]:
                 return await run_daily_compliance_patrol_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())
@@ -358,6 +368,7 @@ def run_banner_deadlink_patrol() -> dict[str, Any]:
                 return await run_banner_deadlink_patrol_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())

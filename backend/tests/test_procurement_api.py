@@ -28,7 +28,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,6 +44,7 @@ from app.models.procurement import ProcPurchaseOrder
 from app.models.product import ProdSkuMaster, ProdSpuMaster
 from app.models.supplier import SupSupplierProfile
 from app.tasks.procurement_tasks import run_po_delivery_scan_job, run_wms_po_reconcile_job
+from tests._http_helpers import make_idempotent_async_client
 
 COST_KEYS = (
     "unit_cost_price",
@@ -251,7 +251,7 @@ async def test_walkthrough_path2_redline4_cross_module_and_rule036(
     wh_hdr = {"Authorization": f"Bearer {_tok(wh_qc)}"}
     des_hdr = {"Authorization": f"Bearer {_tok(designer)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # RBAC: unauthenticated 401, designer 40301
         assert (await ac.get("/api/v1/procurement/orders")).status_code == 401
         r_des = await ac.post(
@@ -533,7 +533,7 @@ async def test_tc014_tc028_delivery_wms_tolerance_excel_and_jobs(
     wh_hdr = {"Authorization": f"Bearer {_tok(wh_qc)}"}
     now = datetime.now(SHANGHAI_TZ)
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1. JOB-001 daily patrol catches overdue po_009 -> CHK-056
         j1 = await run_po_delivery_scan_job(rolled_back_session, redis_client=get_redis())
         assert j1["status"] == "COMPLETED"

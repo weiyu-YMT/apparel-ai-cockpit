@@ -30,7 +30,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from PIL import Image
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -58,6 +57,7 @@ from app.services.cs_image_search_service import (
 )
 from app.services.visual_package_service import collect_visual_packages
 from app.tasks.visual_tasks import index_visual_package_vectors_async
+from tests._http_helpers import make_idempotent_async_client
 
 
 @pytest.fixture
@@ -307,7 +307,7 @@ async def test_dev031_pgvector_hnsw_local_detail_ctrlv_top5_sla_stock_clamping_a
     des_hdr = {"Authorization": f"Bearer {_tok(designer)}"}
     cs_hdr = {"Authorization": f"Bearer {_tok(cs_spec)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # RBAC: CS spec denied on visual package admin list & indexing (403/40301),
         # allowed on read-only preview proxy (404 when ungenerated, never 403)
         r_cs_pkg_deny = await ac.get("/api/v1/visual/packages", headers=cs_hdr)

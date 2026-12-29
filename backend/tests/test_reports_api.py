@@ -27,7 +27,6 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,6 +38,7 @@ from app.core.redis_client import close_redis, get_redis
 from app.core.security import RoleCode, build_user_context, create_access_token
 from app.main import create_app
 from app.models.governance import GovAuditLog, SysUser
+from tests._http_helpers import make_idempotent_async_client
 
 
 @pytest.fixture
@@ -150,7 +150,7 @@ async def test_tc005_sales_upload_excel_errors_idempotency_version_and_scope(
     tm_hdr = {"Authorization": f"Bearer {_tok(tmall_ops)}"}
     des_hdr = {"Authorization": f"Bearer {_tok(designer)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # Unauth -> 401/40101; Designer -> 403/40301
         assert (await ac.get("/api/v1/reports/sales/summary")).status_code == 401
         r_forb = await ac.get("/api/v1/reports/sales/summary", headers=des_hdr)
@@ -337,7 +337,7 @@ async def test_tc007_ad_roi_funnel_42205_gm_lock_40302_and_cockpit_linkage(
     gm_hdr = {"Authorization": f"Bearer {_tok(gm_user)}"}
     cs_hdr = {"Authorization": f"Bearer {_tok(cs_spec)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # CS has no ad-roi perms -> 403/40301
         r_cs = await ac.get("/api/v1/reports/ad-roi/summary", headers=cs_hdr)
         assert r_cs.status_code == 403

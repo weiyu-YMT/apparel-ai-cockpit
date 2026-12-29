@@ -39,7 +39,8 @@ logger = logging.getLogger(__name__)
 
 _PURE_WHITE: tuple[int, int, int] = (255, 255, 255)
 _MAX_WORK_DIMENSION = 1200
-_MIN_FG_COVERAGE = 0.03
+_MIN_FG_COVERAGE = 0.12
+_MIN_CENTER_FG_COVERAGE = 0.25
 _MAX_FG_COVERAGE = 0.992
 
 MANUAL_WHITE_BG_CHECKLIST: tuple[str, ...] = (
@@ -414,33 +415,77 @@ def run_white_bg_pipeline_sync(
 
     pixels = [(raw_buf[i], raw_buf[i + 1], raw_buf[i + 2]) for i in range(0, len(raw_buf), 3)]
 
-    # Step 2a: Estimate border studio background & BFS flood-fill segmentation
+    # Step 2a: Estimate border studio background & center-core contrast + BFS flood-fill segmentation
     bg_rgb, border_mad = _estimate_border_background(pixels, w, h)
     base_tol = max(24.0, min(65.0, border_mad * 2.5 + 22.0))
+
+    # Compute center 50% x 60% core garment region contrast against studio background
+    cx0, cx1 = int(w * 0.25), max(int(w * 0.25) + 1, int(w * 0.75))
+    cy0, cy1 = int(h * 0.20), max(int(h * 0.20) + 1, int(h * 0.80))
+    center_total = (cx1 - cx0) * (cy1 - cy0)
+    center_dists: list[float] = []
+    for cy in range(cy0, cy1):
+        coff = cy * w
+        for cx in range(cx0, cx1):
+            center_dists.append(_rgb_dist(pixels[coff + cx], bg_rgb))
+    center_dists.sort()
+    center_bg_dist = center_dists[len(center_dists) // 2] if center_dists else 0.0
+
+    def _center_fg_ratio(mask: bytearray) -> float:
+        if center_total <= 0:
+            return 0.0
+        c_fg = 0
+        for cy in range(cy0, cy1):
+            coff = cy * w
+            for cx in range(cx0, cx1):
+                if not mask[coff + cx]:
+                    c_fg += 1
+        return c_fg / center_total
+
     bg_mask = _flood_fill_background_mask(pixels, w, h, bg_rgb, base_tol)
     fg_count = total - sum(bg_mask)
     fg_ratio = fg_count / total
+    center_fg_ratio = _center_fg_ratio(bg_mask)
 
     # Retry once with tighter tolerance if initial segmentation looked over/under-segmented
-    if fg_ratio < _MIN_FG_COVERAGE or fg_ratio > _MAX_FG_COVERAGE:
-        alt_tol = 16.0 if fg_ratio < _MIN_FG_COVERAGE else 48.0
+    if (
+        fg_ratio < _MIN_FG_COVERAGE
+        or fg_ratio > _MAX_FG_COVERAGE
+        or center_fg_ratio < _MIN_CENTER_FG_COVERAGE
+    ):
+        alt_tol = 16.0 if (fg_ratio < _MIN_FG_COVERAGE or center_fg_ratio < _MIN_CENTER_FG_COVERAGE) else 48.0
         alt_mask = _flood_fill_background_mask(pixels, w, h, bg_rgb, alt_tol)
         alt_fg = total - sum(alt_mask)
         alt_ratio = alt_fg / total
-        if _MIN_FG_COVERAGE <= alt_ratio <= _MAX_FG_COVERAGE:
+        alt_center_ratio = _center_fg_ratio(alt_mask)
+        if (
+            _MIN_FG_COVERAGE <= alt_ratio <= _MAX_FG_COVERAGE
+            and alt_center_ratio >= _MIN_CENTER_FG_COVERAGE
+        ):
             bg_mask = alt_mask
             fg_count = alt_fg
             fg_ratio = alt_ratio
+            center_fg_ratio = alt_center_ratio
 
     fg_ratio_dec = Decimal(f"{fg_ratio:.6f}").quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
-    if fg_ratio < 0.02 or fg_ratio > 0.995:
+    center_fg_dec = Decimal(f"{center_fg_ratio:.6f}").quantize(
+        Decimal("0.0001"), rounding=ROUND_HALF_UP
+    )
+    low_center_contrast = center_bg_dist < (base_tol * 1.2)
+    if (
+        fg_ratio < _MIN_FG_COVERAGE
+        or fg_ratio > 0.995
+        or center_fg_ratio < _MIN_CENTER_FG_COVERAGE
+        or low_center_contrast
+    ):
         return WhiteBgPipelineOutput(
             fg_coverage_ratio=fg_ratio_dec,
             edge_confidence_low=True,
             degraded_to_manual=True,
             degraded_reason=(
-                f"AI抠图前景置信度不足(主体占比 {fg_ratio_dec} 异常，疑似白底贴白衣或无背景留边)，"
-                "已自动中止输出并转入人工设计师精修队列"
+                f"AI抠图前景置信度不足(全图占比 {fg_ratio_dec}，中心核心区占比 {center_fg_dec}，"
+                f"中心与背景色距 {center_bg_dist:.1f} vs 门槛 {base_tol * 1.2:.1f}，"
+                "疑似浅白衣身撞浅灰背景抠穿或无留边)，已自动中止输出并转入人工设计师精修队列"
             ),
             manual_checklist=MANUAL_WHITE_BG_CHECKLIST,
         )

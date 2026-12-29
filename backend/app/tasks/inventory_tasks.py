@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
 from app.core.database import create_app_engine
-from app.core.redis_client import RedisKeys, get_redis
+from app.core.redis_client import RedisKeys, close_redis, get_redis
 from app.schemas.inventory_orders import InventoryRecalcAndReportRequest, ShopHealthMonitorRequest
 from app.services.inventory_service import recalculate_and_report_inventory
 from app.services.order_aging_service import run_order_overdue_monitor
@@ -213,6 +213,7 @@ def run_sellable_inventory_recalc() -> dict[str, Any]:
                 return await run_inventory_recalc_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())
@@ -245,6 +246,7 @@ def run_abnormal_stock_1800_patrol() -> dict[str, Any]:
                 )
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())
@@ -275,6 +277,7 @@ def run_pending_order_aging_patrol() -> dict[str, Any]:
                 return await run_order_aging_patrol_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())

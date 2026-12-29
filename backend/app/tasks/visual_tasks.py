@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import get_settings
 from app.core.database import create_app_engine
 from app.core.exceptions import BizError
+from app.core.redis_client import close_redis
 from app.core.security import RoleCode, UserContext, WorkbenchTier, build_user_context
 from app.models.governance import SysUser
 from app.schemas.cs import CsVisualVectorIndexRequest
@@ -103,6 +104,7 @@ async def run_white_bg_pipeline_async(
                 "version": resp.version,
             }
     finally:
+        await close_redis()
         await engine.dispose()
 
 
@@ -172,6 +174,7 @@ async def index_visual_package_vectors_async(
         async with factory() as db_session:
             return await _run_with_session(db_session)
     finally:
+        await close_redis()
         await engine.dispose()
 
 

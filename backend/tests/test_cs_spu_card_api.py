@@ -24,7 +24,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,6 +41,7 @@ from app.models.product import ProdSkuMaster, ProdSpuMaster
 from app.models.supplier import SupSupplierProfile
 from app.models.visual import VisAssetPackage
 from app.services.cs_service import get_cs_spu_card
+from tests._http_helpers import make_idempotent_async_client
 
 _RAW_CN_MOBILE_RE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
 
@@ -468,7 +468,7 @@ async def test_cs_spu_card_multi_key_lookup_clamping_approved_scripts_and_latenc
     app = _app_with_session(rolled_back_session)
     headers = {"Authorization": f"Bearer {_tok(cs_user)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with make_idempotent_async_client(app) as client:
         # 1. Exact SPU code lookup via API-032 POST /api/v1/cs/assistant-and-qc-loop
         t0 = time.perf_counter()
         resp = await client.post(
@@ -640,7 +640,7 @@ async def test_cs_spu_card_redis_hot_cache_and_active_invalidation_on_spu_update
     prod_headers = {"Authorization": f"Bearer {_tok(prod_user)}"}
     cache_key = RedisKeys.cs_spu_card_key(spu_code)
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with make_idempotent_async_client(app) as client:
         # 1. Miss -> populates Redis with TTL <= 600s
         r1 = await client.post(
             "/api/v1/cs/assistant-and-qc-loop",
@@ -778,7 +778,7 @@ async def test_cs_spu_card_zero_leakage_even_when_gm_warms_redis_cache(
     await _seed_rich_cs_fixture(rolled_back_session, spu_code=spu_code, actor_id=gm_user.id)
     app = _app_with_session(rolled_back_session)
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with make_idempotent_async_client(app) as client:
         # Step 1: Cost-authorized ROLE_GM warms Redis cache FIRST
         r_gm = await client.post(
             "/api/v1/cs/assistant-and-qc-loop",
@@ -872,7 +872,7 @@ async def test_cs_spu_card_rbac_boundaries_and_missing_snapshot_graceful(
 
     app = _app_with_session(rolled_back_session)
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with make_idempotent_async_client(app) as client:
         # 1. Unauthenticated -> 401 / 40101
         r_unauth = await client.post(
             "/api/v1/cs/assistant-and-qc-loop",

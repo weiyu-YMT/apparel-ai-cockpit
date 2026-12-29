@@ -96,6 +96,7 @@ async def api_get_channel_listing_detail(
 
 
 @router.patch("/{listing_id}", response_model=ApiResponse[ListingDetailItem])
+@idempotent(api_code="API-020", required=True)
 async def api_patch_channel_listing(
     listing_id: int,
     body: ListingPatchRequest,

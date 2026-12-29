@@ -131,7 +131,7 @@ async def api_inspect_sku_formula(
     "/inventory/recalculate-and-report",
     response_model=ApiResponse[InventoryRecalcAndReportResponse],
 )
-@idempotent(api_code="API-026", required=False)
+@idempotent(api_code="API-026", required=True)
 async def api_026_inventory_recalculate_and_report(
     body: InventoryRecalcAndReportRequest,
     request: Request,
@@ -166,7 +166,7 @@ async def api_026_inventory_recalculate_and_report(
     "/inventory/import-snapshot",
     response_model=ApiResponse[InventoryExcelImportResponse],
 )
-@idempotent(api_code="API-026-IMPORT", required=False)
+@idempotent(api_code="API-026-IMPORT", required=True)
 async def api_import_inventory_snapshot(
     request: Request,
     file: UploadFile = File(...),
@@ -222,7 +222,7 @@ async def api_list_pending_orders(
     "/ops/pending-orders/import",
     response_model=ApiResponse[PendingOrdersExcelImportResponse],
 )
-@idempotent(api_code="API-027-IMPORT", required=False)
+@idempotent(api_code="API-027-IMPORT", required=True)
 async def api_import_pending_orders(
     request: Request,
     file: UploadFile = File(...),
@@ -302,7 +302,7 @@ async def api_download_traffic_template(
     "/ops/shop-health/traffic-import",
     response_model=ApiResponse[ShopHealthMonitorResponse],
 )
-@idempotent(api_code="API-027-TRAFFIC-IMPORT", required=False)
+@idempotent(api_code="API-027-TRAFFIC-IMPORT", required=True)
 async def api_import_traffic_metrics(
     request: Request,
     file: UploadFile = File(...),
@@ -360,7 +360,7 @@ async def api_download_return_template(
     "/ops/shop-health/return-import",
     response_model=ApiResponse[ShopHealthMonitorResponse],
 )
-@idempotent(api_code="API-027-RETURN-IMPORT", required=False)
+@idempotent(api_code="API-027-RETURN-IMPORT", required=True)
 async def api_import_return_metrics(
     request: Request,
     file: UploadFile = File(...),
@@ -392,7 +392,7 @@ async def api_import_return_metrics(
     "/ops/shop-health-monitor",
     response_model=ApiResponse[ShopHealthMonitorResponse],
 )
-@idempotent(api_code="API-027", required=False)
+@idempotent(api_code="API-027", required=True)
 async def api_027_shop_health_monitor(
     body: ShopHealthMonitorRequest,
     request: Request,

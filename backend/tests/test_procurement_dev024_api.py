@@ -35,7 +35,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,6 +51,7 @@ from app.models.governance import GovAlertTicket, GovAuditLog, SysUser
 from app.models.procurement import ProcPurchaseOrder
 from app.models.product import ProdLiveScheduleItem, ProdSkuMaster, ProdSpuMaster
 from app.models.supplier import SupFulfillmentIncident, SupSupplierProfile
+from tests._http_helpers import make_idempotent_async_client
 
 
 @pytest.fixture
@@ -233,7 +233,7 @@ async def test_req045_req046_live_tier_excel_ops_confirm_and_forecast(
     ops_hdr = {"Authorization": f"Bearer {_tok(ops)}"}
     des_hdr = {"Authorization": f"Bearer {_tok(designer)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # Designer has zero access -> 403/40301
         r_des = await ac.get("/api/v1/procurement/live-tiers", headers=des_hdr)
         assert r_des.status_code == 403
@@ -527,7 +527,7 @@ async def test_req048_req049_tc027_capacity_p50_chk044_and_rule036_stripping(
     cs_hdr = {"Authorization": f"Bearer {_tok(cs)}"}
     gm_hdr = {"Authorization": f"Bearer {_tok(gm)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1) REQ-048 Supplier Capacity Summary: excludes RISK_INTERCEPTED (200 in-transit, NOT 700!)
         r_cap = await ac.get(
             f"/api/v1/procurement/suppliers/{supplier.id}/capacity-summary",

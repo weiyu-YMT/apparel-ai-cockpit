@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
 from app.core.database import create_app_engine
-from app.core.redis_client import RedisKeys, get_redis
+from app.core.redis_client import RedisKeys, close_redis, get_redis
 from app.schemas.sample import SampleLoanAndPatrolRequest
 from app.schemas.supplier import SupplierIncidentWorkflowRequest, SupplierSaveAndPatrolRequest
 from app.services.sample_service import execute_sample_loan_or_patrol
@@ -150,6 +150,7 @@ def scan_sample_overdue_and_escalate() -> dict[str, Any]:
                 return await run_sample_overdue_patrol_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())
@@ -180,6 +181,7 @@ def scan_supplier_profile_completeness() -> dict[str, Any]:
                 return await run_weekly_supplier_patrol_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())
@@ -257,6 +259,7 @@ def scan_supplier_incident_overdue() -> dict[str, Any]:
                 )
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())

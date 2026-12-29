@@ -18,7 +18,8 @@ from app.core.config import Settings, get_settings
 from app.schemas.health import PostgresProbeStatus
 
 EXPECTED_DB_USER = "app_rw_user"
-MIN_BASELINE_TABLES = 22
+MIN_BASELINE_TABLES = 23
+EXPECTED_TABLE_COUNT = 23
 MIN_BASELINE_RULES = 60
 
 _engine: AsyncEngine | None = None
@@ -144,6 +145,7 @@ async def probe_postgres(settings: Settings | None = None) -> PostgresProbeStatu
             current_user=current_user,
             database=database_name,
             table_count=table_count,
+            expected_table_count=EXPECTED_TABLE_COUNT,
             rule_seed_count=rule_seed_count,
             pgvector_available=pgvector_available,
             pgvector_installed=pgvector_installed,

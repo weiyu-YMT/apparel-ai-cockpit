@@ -169,7 +169,7 @@ async def api_017_collect_visual_packages(
 
 
 @router.post("/white-bg/archive-raw", response_model=ApiResponse[WhiteBgPipelineResponse])
-@idempotent(api_code="API-018-RAW", required=False)
+@idempotent(api_code="API-018-RAW", required=True)
 async def api_018_archive_raw_multipart(
     request: Request,
     spu_code: str = Form(..., min_length=6, max_length=32),
@@ -215,7 +215,7 @@ async def api_018_list_manual_designer_queue(
 
 
 @router.post("/white-bg/batch-run", response_model=ApiResponse[WhiteBgBatchRunResponse])
-@idempotent(api_code="API-018-BATCH", required=False)
+@idempotent(api_code="API-018-BATCH", required=True)
 async def api_018_white_bg_batch_run(
     body: WhiteBgBatchRunRequest,
     request: Request,
@@ -229,7 +229,7 @@ async def api_018_white_bg_batch_run(
 
 
 @router.post("/white-bg/pipeline", response_model=ApiResponse[WhiteBgPipelineResponse])
-@idempotent(api_code="API-018", required=False)
+@idempotent(api_code="API-018", required=True)
 async def api_018_white_bg_pipeline(
     body: WhiteBgPipelineRequest,
     request: Request,
@@ -243,7 +243,7 @@ async def api_018_white_bg_pipeline(
 
 
 @router.post("/white-bg/audit-and-benchmark", response_model=ApiResponse[VisualColorAuditResponse])
-@idempotent(api_code="API-019", required=False)
+@idempotent(api_code="API-019", required=True)
 async def api_019_audit_and_benchmark(
     body: VisualColorAuditRequest,
     request: Request,
@@ -257,7 +257,7 @@ async def api_019_audit_and_benchmark(
 
 
 @router.post("/white-bg/{package_id}/audit", response_model=ApiResponse[VisualColorAuditResponse])
-@idempotent(api_code="API-019-AUDIT", required=False)
+@idempotent(api_code="API-019-AUDIT", required=True)
 async def api_019_audit_by_package_id(
     package_id: int,
     body: VisualColorAuditRequest,
@@ -276,7 +276,7 @@ async def api_019_audit_by_package_id(
     "/white-bg/{package_id}/measure-upload",
     response_model=ApiResponse[VisualColorAuditResponse],
 )
-@idempotent(api_code="API-019-MEASURE", required=False)
+@idempotent(api_code="API-019-MEASURE", required=True)
 async def api_019_measure_upload(
     package_id: int,
     request: Request,

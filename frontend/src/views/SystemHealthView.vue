@@ -5,7 +5,7 @@ import AjPageHeader from '@/components/AjPageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useSystemStore } from '@/stores/systemStore'
 
-const MIN_EXPECTED_TABLES = 23
+const DEFAULT_EXPECTED_TABLES = 23
 
 const systemStore = useSystemStore()
 
@@ -15,16 +15,23 @@ const minio = computed(() => systemStore.health?.dependencies.minio ?? null)
 
 const isLeastPrivilegeUser = computed(() => postgres.value?.current_user === 'app_rw_user')
 
+const expectedTableCount = computed<number>(
+  () => postgres.value?.expected_table_count ?? DEFAULT_EXPECTED_TABLES,
+)
+
 const tableBaselineLabel = computed<string>(() => {
   const count = postgres.value?.table_count
+  const expected = expectedTableCount.value
   if (typeof count !== 'number') {
-    return `- (基线 ≥ ${MIN_EXPECTED_TABLES})`
+    return `- / ${expected} 张`
   }
-  return `${count} 张 (基线 ≥ ${MIN_EXPECTED_TABLES})`
+  return `${count} / ${expected} 张`
 })
 
 const isTableCountHealthy = computed<boolean>(
-  () => typeof postgres.value?.table_count === 'number' && postgres.value.table_count >= MIN_EXPECTED_TABLES,
+  () =>
+    typeof postgres.value?.table_count === 'number' &&
+    postgres.value.table_count >= expectedTableCount.value,
 )
 
 function formatLatency(value: number | null | undefined): string {

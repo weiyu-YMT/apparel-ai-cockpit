@@ -645,7 +645,6 @@ export async function calcOrSubmitPurchaseOrder(
     {
       timeout: 30000,
       meta: {
-        skipIdempotency: payload.step === 'CALC_PREVIEW' || payload.step === 'FORECAST',
         draftKey:
           payload.step === 'CREATE_SUBMIT_PO'
             ? options?.draftKey ?? `page013:po-submit:${payload.spu_code || 'new'}`

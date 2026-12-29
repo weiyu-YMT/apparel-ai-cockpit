@@ -88,6 +88,11 @@ def test_celery_configuration_matches_spec_07() -> None:
     assert job_mon_gov["task"] == "app.tasks.patrol.scan_monday_governance_chk014"
     assert job_mon_gov["options"]["queue"] == "queue_patrol"
 
+    assert "job-011-monday-competitor-benchmark-chk005" in celery_app.conf.beat_schedule
+    job_mon_chk005 = celery_app.conf.beat_schedule["job-011-monday-competitor-benchmark-chk005"]
+    assert job_mon_chk005["task"] == "app.tasks.patrol.scan_monday_competitor_benchmark_chk005"
+    assert job_mon_chk005["options"]["queue"] == "queue_patrol"
+
     assert "job-011-friday-work-progress-chk013" in celery_app.conf.beat_schedule
     job_fri = celery_app.conf.beat_schedule["job-011-friday-work-progress-chk013"]
     assert job_fri["task"] == "app.tasks.patrol.scan_weekly_work_progress_chk013"

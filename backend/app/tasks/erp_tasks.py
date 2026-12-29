@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.adapters.erp_adapter import ErpDualChannelAdapter
 from app.core.config import get_settings
 from app.core.database import create_app_engine
-from app.core.redis_client import RedisKeys, get_redis
+from app.core.redis_client import RedisKeys, close_redis, get_redis
 from app.schemas.erp import ErpSnapshotInput, ErpSyncAndCheckRequest
 from app.services.erp_sync_service import execute_erp_sync_and_check
 from app.tasks.celery_app import celery_app
@@ -101,6 +101,7 @@ def run_daily_erp_sync_patrol() -> dict[str, Any]:
                 return await run_erp_sync_patrol_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())

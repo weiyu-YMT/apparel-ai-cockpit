@@ -16,6 +16,7 @@ const ALL_COLUMNS: SmartBizTableColumn[] = [
   { prop: 'total_order_amount', label: '采购总金额' },
   { prop: 'hist_price_diff_rate', label: '历史价差率' },
   { prop: 'coop_mode_snapshot', label: '合作方式快照' },
+  { prop: 'supplier_default_coop_mode', label: '供应商默认合作模式' },
   { prop: 'settlement_terms_json', label: '结算条款' },
   { prop: 'deduction_amount', label: '违约扣款金额' },
   { prop: 'cost_price', label: '成本价别名' },
@@ -36,6 +37,7 @@ const SAMPLE_ROWS: Record<string, unknown>[] = [
     total_order_amount: 206250,
     hist_price_diff_rate: '+8.2%',
     coop_mode_snapshot: 'FOB包工包料',
+    supplier_default_coop_mode: 'CMT清加工',
     settlement_terms_json: '月结30天',
     deduction_amount: 1500,
     cost_price: 412.5,
@@ -53,12 +55,13 @@ describe('SmartBizTable RULE-036 采购成本列物理脱敏裁剪', () => {
     setActivePinia(createPinia())
   })
 
-  it('RULE036_COST_KEYS 与后端 desensitize.py 20 个敏感键 1:1 完全一致', () => {
+  it('RULE036_COST_KEYS 与后端 desensitize.py 21 个敏感键 1:1 完全一致', () => {
     expect(RULE036_COST_KEYS).toEqual([
       'unit_cost_price',
       'total_order_amount',
       'hist_price_diff_rate',
       'coop_mode_snapshot',
+      'supplier_default_coop_mode',
       'settlement_terms_json',
       'deduction_amount',
       'cost_price',
@@ -106,12 +109,13 @@ describe('SmartBizTable RULE-036 采购成本列物理脱敏裁剪', () => {
     expect(html).toContain('SPU-2026-001')
     expect(wrapper.findAll('thead th')).toHaveLength(3)
 
-    // 11 个敏感列标题与敏感数值均彻底不存在于 DOM
+    // 12 个敏感列标题与敏感数值均彻底不存在于 DOM
     const forbiddenLabels = [
       '采购单价',
       '采购总金额',
       '历史价差率',
       '合作方式快照',
+      '供应商默认合作模式',
       '结算条款',
       '违约扣款金额',
       '成本价别名',
@@ -126,11 +130,12 @@ describe('SmartBizTable RULE-036 采购成本列物理脱敏裁剪', () => {
     expect(html).not.toContain('412.5')
     expect(html).not.toContain('206250')
     expect(html).not.toContain('FOB包工包料')
+    expect(html).not.toContain('CMT清加工')
 
-    // 脱敏提示条准确显示被裁剪列数 (11 列)
+    // 脱敏提示条准确显示被裁剪列数 (12 列)
     const notice = wrapper.find('[data-testid="cost-mask-notice"]')
     expect(notice.exists()).toBe(true)
-    expect(notice.text()).toContain('11')
+    expect(notice.text()).toContain('12')
   })
 
   it('maskCostPrice=true（客服/视觉/运营）裁剪成本列；切换为 maskCostPrice=false（采购/总经理）立即完整渲染', async () => {

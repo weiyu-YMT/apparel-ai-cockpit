@@ -40,7 +40,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -64,6 +63,7 @@ from app.tasks.inventory_tasks import (
     ABNORMAL_STOCK_1800_LOCK_NAME,
     run_abnormal_stock_1800_patrol_job,
 )
+from tests._http_helpers import make_idempotent_async_client
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -218,7 +218,7 @@ async def test_dev027_tc024_single_source_gm_report_and_1800_chk048_patrol(
     proc_hdr = {"Authorization": f"Bearer {_tok(proc_user)}"}
     des_hdr = {"Authorization": f"Bearer {_tok(designer)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1. Recalculate negative pool: (10+20)*3 - 110 = -20 -> NEED_REPORT
         r_calc = await ac.post(
             "/api/v1/inventory/recalculate-and-report",
@@ -653,7 +653,7 @@ async def test_dev027_tc025_traffic_attribution_and_return_batch_trace_e2e(
     cs_hdr = {"Authorization": f"Bearer {_tok(cs_user)}"}
     des_hdr = {"Authorization": f"Bearer {_tok(designer)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1. TRAFFIC_ATTRIBUTION (Spec-02 alias TRAFFIC_FLUCTUATION normalized + @idempotent)
         idem_t = f"idem-trf-{uuid.uuid4().hex[:8]}"
         trf_payload = {

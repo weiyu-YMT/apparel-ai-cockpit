@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any
 
@@ -56,6 +57,27 @@ VALID_SORT_FIELDS: frozenset[str] = frozenset(
 )
 COMPLIANCE_DUAL_SIGN_RULES: frozenset[str] = frozenset({"CHK-021", "CHK-011"})
 _SPU_LIKE_ENTITY_TYPES: frozenset[str] = frozenset({"SPU", "SKU", "LISTING", "ASSET_PACKAGE"})
+_CHK044_COST_AMOUNT_RE = re.compile(
+    r"(?:¥|￥)\s*\d+(?:\.\d{1,4})?|\d+(?:\.\d{1,4})?\s*(?:元|RMB|CNY)"
+)
+_CHK044_SENSITIVE_EVIDENCE_KEYS: frozenset[str] = frozenset({"reasons", "price_reasons"})
+
+
+def _sanitize_chk044_for_unauthorized(
+    rule_code: str,
+    summary: str,
+    evidence: dict[str, Any],
+    *,
+    can_view_cost_flag: bool,
+) -> tuple[str, dict[str, Any]]:
+    """Defense-in-depth RULE-036 guard redacting any legacy CHK-044 cost figures/reasons."""
+    if rule_code != "CHK-044" or can_view_cost_flag:
+        return summary, evidence
+    safe_summary = _CHK044_COST_AMOUNT_RE.sub("[成本金额已脱敏]", summary)
+    safe_evidence = {
+        k: v for k, v in evidence.items() if k not in _CHK044_SENSITIVE_EVIDENCE_KEYS
+    }
+    return safe_summary, safe_evidence
 
 
 def _normalize_shanghai(dt: datetime) -> datetime:
@@ -89,6 +111,8 @@ def _build_ticket_item(
     ticket: GovAlertTicket,
     rule_map: dict[str, RuleConfig],
     user_name_map: dict[int, str],
+    *,
+    can_view_cost_flag: bool = True,
 ) -> AlertTicketItem:
     rule = rule_map.get(ticket.rule_code)
     dept_code = DEPT_NAME_TO_CODE.get(ticket.dept_name, ticket.dept_name)
@@ -97,6 +121,12 @@ def _build_ticket_item(
         ticket.target_entity_key
         if ticket.target_entity_type.upper() in _SPU_LIKE_ENTITY_TYPES
         else None
+    )
+    safe_summary, safe_evidence = _sanitize_chk044_for_unauthorized(
+        ticket.rule_code,
+        ticket.error_summary,
+        dict(ticket.ai_evidence_snapshot_json or {}),
+        can_view_cost_flag=can_view_cost_flag,
     )
     return AlertTicketItem(
         id=ticket.id,
@@ -110,9 +140,9 @@ def _build_ticket_item(
         target_entity_type=ticket.target_entity_type,
         target_entity_key=ticket.target_entity_key,
         target_spu=target_spu,
-        error_summary=ticket.error_summary,
-        error_detail=ticket.error_summary,
-        ai_evidence_snapshot_json=dict(ticket.ai_evidence_snapshot_json or {}),
+        error_summary=safe_summary,
+        error_detail=safe_summary,
+        ai_evidence_snapshot_json=safe_evidence,
         hit_count=ticket.hit_count,
         resp_role=rule.resp_role_label if rule else "",
         assignee_user_id=ticket.assignee_user_id,
@@ -314,7 +344,15 @@ async def list_alerts(
     user_ids = {t.assignee_user_id for t in tickets}
     user_name_map = await _fetch_user_name_map(session, user_ids)
 
-    records = [_build_ticket_item(t, rule_map, user_name_map) for t in tickets]
+    records = [
+        _build_ticket_item(
+            t,
+            rule_map,
+            user_name_map,
+            can_view_cost_flag=user_ctx.can_view_cost,
+        )
+        for t in tickets
+    ]
     return PaginatedData[AlertTicketItem](
         total=total,
         page=page,
@@ -351,7 +389,12 @@ async def get_alert_detail(
 
     rule_map = await RuleLoader.load_all_active(session)
     user_name_map = await _fetch_user_name_map(session, {ticket.assignee_user_id})
-    return _build_ticket_item(ticket, rule_map, user_name_map)
+    return _build_ticket_item(
+        ticket,
+        rule_map,
+        user_name_map,
+        can_view_cost_flag=user_ctx.can_view_cost,
+    )
 
 
 async def supervise_alert(

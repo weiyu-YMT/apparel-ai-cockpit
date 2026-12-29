@@ -6,6 +6,7 @@ export interface PostgresHealth {
   current_user: string | null
   database: string | null
   table_count: number | null
+  expected_table_count?: number | null
   rule_seed_count: number | null
   pgvector_available: boolean
   pgvector_installed: boolean

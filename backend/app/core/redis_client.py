@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from urllib.parse import urlparse
 
@@ -50,6 +51,14 @@ class RedisKeys:
 
 
 _redis_client: aioredis.Redis | None = None
+_redis_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_running_loop_or_none() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
 
 
 def _parse_db_index(redis_url: str) -> int:
@@ -61,9 +70,16 @@ def _parse_db_index(redis_url: str) -> int:
 
 
 def init_redis(settings: Settings | None = None) -> aioredis.Redis:
-    """Initialize global async Redis client."""
-    global _redis_client
-    if _redis_client is None:
+    """Initialize (or safely rebuild across asyncio.run event loops) async Redis client."""
+    global _redis_client, _redis_loop
+    running_loop = _get_running_loop_or_none()
+
+    needs_rebuild = _redis_client is None or (
+        (_redis_loop is not None and _redis_loop.is_closed())
+        or (running_loop is not None and _redis_loop is not running_loop)
+    )
+
+    if needs_rebuild:
         cfg = settings or get_settings()
         _redis_client = aioredis.from_url(
             cfg.REDIS_URL,
@@ -72,20 +88,29 @@ def init_redis(settings: Settings | None = None) -> aioredis.Redis:
             socket_connect_timeout=cfg.HEALTH_PROBE_TIMEOUT_SEC,
             socket_timeout=cfg.HEALTH_PROBE_TIMEOUT_SEC,
         )
+        _redis_loop = running_loop
+
+    assert _redis_client is not None
     return _redis_client
 
 
 def get_redis() -> aioredis.Redis:
-    """Return initialized async Redis client."""
+    """Return initialized async Redis client bound to the current active event loop."""
     return init_redis()
 
 
 async def close_redis() -> None:
-    """Close global async Redis client and release connections."""
-    global _redis_client
-    if _redis_client is not None:
-        await _redis_client.aclose()
-        _redis_client = None
+    """Close global async Redis client cleanly and reset loop tracking."""
+    global _redis_client, _redis_loop
+    client = _redis_client
+    loop_bound = _redis_loop
+    _redis_client = None
+    _redis_loop = None
+    if client is not None:
+        if loop_bound is not None and loop_bound.is_closed():
+            return
+        with contextlib.suppress(RuntimeError):
+            await client.aclose()
 
 
 async def probe_redis(settings: Settings | None = None) -> RedisProbeStatus:

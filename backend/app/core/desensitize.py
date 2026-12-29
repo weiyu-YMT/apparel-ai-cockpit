@@ -49,10 +49,14 @@ COST_SENSITIVE_KEYS: frozenset[str] = frozenset(
         "proposed_unit_cost_price",
         "current_unit_cost_price",
         "proposed_settlement_terms",
+        # P0-01 / RULE-036 21st key: supplier default settlement/coop mode
+        "supplier_default_coop_mode",
     }
 )
 
-_CN_MOBILE_RE = re.compile(r"(?<!\d)(1[3-9]\d)(\d{4})(\d{4})(?!\d)")
+_CN_MOBILE_RE = re.compile(
+    r"(?<!\d)(?:(?:\+|00)?86[\s-]?)?(1[3-9]\d)[\s-]?(\d{4})[\s-]?(\d{4})(?!\d)"
+)
 
 _PASSTHROUGH_PREFIXES: tuple[str, ...] = (
     "/api/v1/healthz",

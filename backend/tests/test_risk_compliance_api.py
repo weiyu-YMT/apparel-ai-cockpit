@@ -34,7 +34,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,6 +52,7 @@ from app.tasks.risk_patrol_tasks import (
     run_daily_compliance_patrol_job,
     run_promo_and_price_guard_job,
 )
+from tests._http_helpers import make_idempotent_async_client
 
 
 @pytest.fixture
@@ -245,7 +245,7 @@ async def test_tc023_price_ledger_welfare_and_promo_recalc_e2e(
     gm_hdr = {"Authorization": f"Bearer {_tok(gm_user)}"}
     cs_hdr = {"Authorization": f"Bearer {_tok(cs_user)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1. GET /api/v1/risk/price-ledger: RULE-036 strips unit_cost_price for OPS, keeps for GM
         r_ops_list = await ac.get(
             "/api/v1/risk/price-ledger", params={"keyword": spu_code}, headers=ops_hdr
@@ -525,7 +525,7 @@ async def test_tc022_and_walkthrough_path1_e2e_dual_sign(
     comp_hdr = {"Authorization": f"Bearer {_tok(compliance)}"}
     gm_hdr = {"Authorization": f"Bearer {_tok(gm_user)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # Step 1: API-025 executes BANNER_LINK + MAIN_IMG + SIZE_TABLE + FABRIC_HANGTAG + LIVE_SCRIPT
         r_scan = await ac.post(
             "/api/v1/risk/patrol-scan",
@@ -717,7 +717,7 @@ async def test_full_scan_42901_live_handcard_precheck_and_scheduled_jobs(
     app = _app_with_session(rolled_back_session)
     ops_hdr = {"Authorization": f"Bearer {_tok(ops_emp)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1. Dry-run live handcard highlighter: unthrottled, returns replacements + sanitized_text, 0 DB tickets
         for _ in range(2):
             r_card = await ac.post(

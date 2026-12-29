@@ -117,6 +117,28 @@ def _first_asset_url(assets: list[Any]) -> str:
     return ""
 
 
+def _check_pkg_visual_fidelity_gate(pkg: VisAssetPackage) -> str | None:
+    """P1-03 hard cross-module gate: require APPROVED color audit and no SSIM circuit break."""
+    bench = pkg.lighting_benchmark_json if isinstance(pkg.lighting_benchmark_json, dict) else {}
+    wb_meta = bench.get("white_bg_pipeline_meta")
+    if isinstance(wb_meta, dict) and bool(wb_meta.get("ssim_circuit_broken")):
+        return (
+            "视觉白底图触发高频纹理 SSIM 熔断(ssim_circuit_broken=TRUE)，已转人工设计师精修，"
+            "禁止流转四渠道上架"
+        )
+    if pkg.color_audit_status != "APPROVED":
+        if pkg.color_audit_status == "REJECTED_RED_ALERT":
+            return (
+                "关联视觉素材包色差/保真审核处于红灯驳回态(REJECTED_RED_ALERT)，"
+                "禁止生成草稿、预检放行或发布上架"
+            )
+        return (
+            f"关联视觉素材包尚未通过色差保真审核(color_audit_status={pkg.color_audit_status}，"
+            "须经 API-019 审核为 APPROVED 后方可上架)"
+        )
+    return None
+
+
 def _first_white_bg_url(white_bg: dict[str, Any]) -> str:
     for val in white_bg.values():
         if isinstance(val, dict) and val.get("url"):
@@ -707,6 +729,7 @@ async def batch_generate_listing_drafts(
     eligible: list[tuple[ProdSpuMaster, list[ProdSkuMaster], VisAssetPackage]] = []
     skipped: list[SkippedSpuItem] = []
 
+    has_color_fidelity_block = False
     for code in norm_codes:
         spu = spu_by_code.get(code)
         if spu is None:
@@ -737,9 +760,20 @@ async def batch_generate_listing_drafts(
                 )
             )
             continue
+        fidelity_block = _check_pkg_visual_fidelity_gate(pkg)
+        if fidelity_block is not None:
+            has_color_fidelity_block = True
+            skipped.append(SkippedSpuItem(spu_code=code, reason=fidelity_block))
+            continue
         eligible.append((spu, skus_by_spu.get(spu.id, []), pkg))
 
     if (req.strict_all_valid and skipped) or (not eligible and skipped):
+        if has_color_fidelity_block:
+            raise BizError(
+                ErrorCode.DELTA_E_EXCEEDED_WITHOUT_APPROVAL,
+                "关联视觉素材包未通过色差保真审核或已触发纹理 SSIM 熔断，禁止生成上架草稿",
+                data={"skipped_spus": [s.model_dump() for s in skipped]},
+            )
         raise BizError(
             ErrorCode.LISTING_PRECONDITION_UNMET,
             "商品处于ERP异常暂停推广态或素材未齐套",
@@ -952,6 +986,17 @@ async def run_listing_precheck(
 
     for lid in unique_ids:
         listing, spu, pkg = row_by_id[lid]
+        fidelity_block = _check_pkg_visual_fidelity_gate(pkg)
+        if fidelity_block is not None:
+            raise BizError(
+                ErrorCode.DELTA_E_EXCEEDED_WITHOUT_APPROVAL,
+                f"{spu.spu_code}({listing.channel_code}) {fidelity_block}",
+                data={
+                    "listing_id": listing.id,
+                    "spu_code": spu.spu_code,
+                    "color_audit_status": pkg.color_audit_status,
+                },
+            )
         spu_skus = skus_by_spu.get(spu.id, [])
         payload = dict(listing.pit_mapping_payload_json or {})
         pit_slots = dict(payload.get("pit_slots") or {})
@@ -1378,6 +1423,7 @@ async def batch_publish_or_patrol_listings(
     ready_entries: list[tuple[OpsChannelListing, ProdSpuMaster, VisAssetPackage]] = []
     intercepted_items: list[InterceptedListingItem] = []
 
+    has_color_fidelity_block = False
     for lid in unique_ids:
         listing, spu, pkg = row_by_id[lid]
         obs_allowed = bool(
@@ -1391,6 +1437,10 @@ async def batch_publish_or_patrol_listings(
             block_reasons.append("商品处于ERP异常暂停推广态(promotion_paused=TRUE)")
         if pkg.package_complete_status != "COMPLETE":
             block_reasons.append("关联视觉素材包未齐套(INCOMPLETE)")
+        fidelity_block = _check_pkg_visual_fidelity_gate(pkg)
+        if fidelity_block is not None:
+            has_color_fidelity_block = True
+            block_reasons.append(fidelity_block)
         if listing.listing_status != "READY_TO_PUBLISH":
             block_reasons.append(f"草稿当前状态为 {listing.listing_status}，须先通过前置双检置为 READY_TO_PUBLISH")
         if not obs_allowed:
@@ -1418,6 +1468,12 @@ async def batch_publish_or_patrol_listings(
     if (req.strict_fail_on_intercepted and intercepted_items) or (
         not ready_entries and intercepted_items
     ):
+        if has_color_fidelity_block:
+            raise BizError(
+                ErrorCode.DELTA_E_EXCEEDED_WITHOUT_APPROVAL,
+                "发布批次包含色差审核未通过或触发纹理 SSIM 熔断的视觉素材包，已硬拦截",
+                data={"intercepted_list": [i.model_dump() for i in intercepted_items]},
+            )
         raise BizError(
             ErrorCode.INTERCEPTED_DRAFT_IN_PUBLISH_BATCH,
             "请求中包含未通过前置质检的被拦截草稿",

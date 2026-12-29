@@ -142,7 +142,7 @@ async def api_download_review_template(
     "/ops/reviews/import",
     response_model=ApiResponse[ReviewClusterResponse],
 )
-@idempotent(api_code="API-028-IMPORT", required=False)
+@idempotent(api_code="API-028-IMPORT", required=True)
 async def api_import_reviews_excel(
     request: Request,
     file: UploadFile = File(...),
@@ -172,7 +172,7 @@ async def api_import_reviews_excel(
     "/ops/reviews/cluster-and-benchmark",
     response_model=ApiResponse[ReviewClusterResponse],
 )
-@idempotent(api_code="API-028", required=False)
+@idempotent(api_code="API-028", required=True)
 async def api_028_reviews_cluster_and_benchmark(
     body: ReviewClusterRequest,
     request: Request,
@@ -222,7 +222,7 @@ async def api_list_team_progress(
     "/ops/team-progress-and-knowledge",
     response_model=ApiResponse[TeamProgressAndKnowledgeResponse],
 )
-@idempotent(api_code="API-029", required=False)
+@idempotent(api_code="API-029", required=True)
 async def api_029_team_progress_and_knowledge(
     body: TeamProgressAndKnowledgeRequest,
     request: Request,
@@ -285,7 +285,7 @@ async def api_list_ops_knowledge_base(
     "/ops/knowledge-base/patrol-sop-gap",
     response_model=ApiResponse[TeamProgressAndKnowledgeResponse],
 )
-@idempotent(api_code="API-029-SOP-PATROL", required=False)
+@idempotent(api_code="API-029-SOP-PATROL", required=True)
 async def api_patrol_knowledge_sop_gap(
     request: Request,
     body: KnowledgeSopPatrolRequest | None = None,
@@ -308,6 +308,7 @@ async def api_patrol_knowledge_sop_gap(
     "/ops/knowledge-base/{record_id}/reuse",
     response_model=ApiResponse[KnowledgeEntryItem],
 )
+@idempotent(api_code="API-029-REUSE", required=True)
 async def api_reuse_knowledge_entry(
     record_id: int,
     request: Request,

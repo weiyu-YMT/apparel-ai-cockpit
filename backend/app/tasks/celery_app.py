@@ -119,6 +119,11 @@ celery_app.conf.update(
             "schedule": crontab(hour=8, minute=0, day_of_week=1),
             "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
         },
+        "job-011-monday-competitor-benchmark-chk005": {
+            "task": "app.tasks.patrol.scan_monday_competitor_benchmark_chk005",
+            "schedule": crontab(hour=8, minute=0, day_of_week=1),
+            "options": {"queue": "queue_patrol", "routing_key": "queue_patrol"},
+        },
         "job-011-friday-work-progress-chk013": {
             "task": "app.tasks.patrol.scan_weekly_work_progress_chk013",
             "schedule": crontab(hour=20, minute=0, day_of_week=5),

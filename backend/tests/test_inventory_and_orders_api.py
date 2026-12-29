@@ -29,7 +29,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,6 +46,7 @@ from app.models.procurement import ProcPurchaseOrder
 from app.models.product import ProdSkuMaster, ProdSpuMaster
 from app.models.supplier import SupSupplierProfile
 from app.tasks.inventory_tasks import run_inventory_recalc_job, run_order_aging_patrol_job
+from tests._http_helpers import make_idempotent_async_client
 
 
 @pytest.fixture
@@ -343,7 +343,7 @@ async def test_tc024_three_stage_inventory_redline4_and_abnormal_report(
     proc_hdr = {"Authorization": f"Bearer {_tok(proc_spec)}"}
     des_hdr = {"Authorization": f"Bearer {_tok(designer)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # RBAC: unauthenticated 40101, designer 40301
         assert (await ac.get("/api/v1/inventory/snapshots")).status_code == 401
         r_des = await ac.get("/api/v1/inventory/snapshots", headers=des_hdr)
@@ -536,7 +536,7 @@ async def test_tc025_pending_order_aging_urge_feedback_excel_and_jobs(
     app = _app_with_session(rolled_back_session)
     cs_hdr = {"Authorization": f"Bearer {_tok(cs_ship)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1. Missing promise_latest_ship_at triggers 422 / 40003
         r_missing = await ac.post(
             "/api/v1/ops/shop-health-monitor",

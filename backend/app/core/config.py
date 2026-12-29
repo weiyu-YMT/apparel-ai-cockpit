@@ -106,14 +106,19 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> Settings:
-        if self.APP_ENV.strip().lower() == "production" and (
-            not self.JWT_SECRET_KEY
-            or self.JWT_SECRET_KEY == "replace_with_32_byte_random_secret_in_production"
-            or len(self.JWT_SECRET_KEY) < 32
-        ):
-            raise ValueError(
-                "JWT_SECRET_KEY must be set to a strong >=32-byte random secret in production"
-            )
+        if self.APP_ENV.strip().lower() == "production":
+            if (
+                not self.JWT_SECRET_KEY
+                or self.JWT_SECRET_KEY == "replace_with_32_byte_random_secret_in_production"
+                or len(self.JWT_SECRET_KEY) < 32
+            ):
+                raise ValueError(
+                    "JWT_SECRET_KEY must be set to a strong >=32-byte random secret in production"
+                )
+            if self.DATABASE_ADMIN_URL.strip() != "":
+                raise ValueError(
+                    "DATABASE_ADMIN_URL must be empty in production runtime (least-privilege app_rw_user only)"
+                )
         return self
 
     @property

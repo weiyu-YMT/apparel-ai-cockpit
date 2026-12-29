@@ -1,5 +1,5 @@
 /**
- * RULE-036 采购成本、供应商条款、比价议价与重大变更敏感字段权威清单（20 键）
+ * RULE-036 采购成本、供应商条款、比价议价与重大变更敏感字段权威清单（21 键）
  * 与 backend/app/core/desensitize.py COST_SENSITIVE_KEYS 保持 1:1 严格对齐
  */
 export const RULE036_COST_KEYS = [
@@ -7,6 +7,7 @@ export const RULE036_COST_KEYS = [
   'total_order_amount',
   'hist_price_diff_rate',
   'coop_mode_snapshot',
+  'supplier_default_coop_mode',
   'settlement_terms_json',
   'deduction_amount',
   'cost_price',

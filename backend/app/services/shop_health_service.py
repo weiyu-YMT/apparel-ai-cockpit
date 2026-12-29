@@ -1558,3 +1558,158 @@ async def import_return_metrics_excel(
         now=now,
         llm_callable=llm_callable,
     )
+
+
+async def patrol_traffic_and_returns_from_snapshots(
+    session: AsyncSession,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """JOB-008 scheduled patrol: scan `ops_channel_inventory_snap` for CHK-009 & CHK-010 anomalies.
+
+    Dynamically reads `CHK-009` and `CHK-010` thresholds from `cfg_check_rule_dict`, locates 48h
+    traffic clues & 15-day non-cost PO batches, and emits deduped alert tickets with zero cost fields.
+    """
+    current = _to_shanghai(now)
+    chk009_rule = await RuleLoader.get_rule(session, "CHK-009")
+    chk010_rule = await RuleLoader.get_rule(session, "CHK-010")
+    chk009 = parse_chk009_params(chk009_rule.threshold_params if chk009_rule else None)
+    chk010 = parse_chk010_params(chk010_rule.threshold_params if chk010_rule else None)
+
+    rows = (
+        await session.execute(
+            select(OpsChannelInventorySnap, ProdSkuMaster, ProdSpuMaster)
+            .join(ProdSkuMaster, OpsChannelInventorySnap.sku_id == ProdSkuMaster.id)
+            .join(ProdSpuMaster, ProdSkuMaster.spu_id == ProdSpuMaster.id)
+            .where(
+                OpsChannelInventorySnap.is_deleted.is_(False),
+                ProdSkuMaster.is_deleted.is_(False),
+                ProdSpuMaster.is_deleted.is_(False),
+                or_(
+                    OpsChannelInventorySnap.uv_7d_change_pct.is_not(None),
+                    OpsChannelInventorySnap.cvr_7d_change_pct.is_not(None),
+                    OpsChannelInventorySnap.refund_rate_7d.is_not(None),
+                    OpsChannelInventorySnap.return_rate_7d.is_not(None),
+                ),
+            )
+            .order_by(OpsChannelInventorySnap.last_calc_at.desc(), OpsChannelInventorySnap.id.desc())
+        )
+    ).all()
+
+    # Aggregate worst-case snapshot metrics per SPU so each SPU triggers at most one deduped ticket
+    by_spu: dict[str, tuple[ProdSpuMaster, list[ProdSkuMaster], list[OpsChannelInventorySnap]]] = {}
+    for snap, sku, spu in rows:
+        bucket = by_spu.setdefault(spu.spu_code, (spu, [], []))
+        bucket[1].append(sku)
+        bucket[2].append(snap)
+
+    chk009_tickets: list[str] = []
+    chk010_tickets: list[str] = []
+
+    for spu_code, (spu, spu_skus, snaps) in by_spu.items():
+        assignee_id = int(snaps[0].updated_by or snaps[0].created_by or spu.updated_by or 0)
+
+        # 1. Traffic / CVR drop patrol -> CHK-009
+        uv_vals = [s.uv_7d_change_pct for s in snaps if s.uv_7d_change_pct is not None]
+        cvr_vals = [s.cvr_7d_change_pct for s in snaps if s.cvr_7d_change_pct is not None]
+        worst_uv = min(uv_vals) if uv_vals else None
+        worst_cvr = min(cvr_vals) if cvr_vals else None
+        uv_hit = worst_uv is not None and abs(worst_uv) >= chk009.uv_fluct_pct and worst_uv < Decimal("0")
+        cvr_hit = worst_cvr is not None and worst_cvr <= -chk009.cvr_drop_pct
+
+        if uv_hit or cvr_hit:
+            clues = await _collect_48h_traffic_clues(
+                session,
+                spu=spu,
+                skus=spu_skus,
+                channel_code="DOUYIN",
+                ad_spend_change_pct=None,
+                now=current,
+            )
+            reasons: list[str] = []
+            if uv_hit and worst_uv is not None:
+                reasons.append(f"近7日UV环比下滑 {worst_uv}% (阈值 -{chk009.uv_fluct_pct}%)")
+            if cvr_hit and worst_cvr is not None:
+                reasons.append(f"近7日CVR环比下滑 {worst_cvr}% (阈值 -{chk009.cvr_drop_pct}%)")
+            tkt09 = await AlertEngine.trigger_alert(
+                session,
+                rule_code="CHK-009",
+                target_entity_type="SPU_TRAFFIC_HEALTH",
+                target_entity_key=f"{spu_code}:DAILY_PATROL",
+                error_summary=(
+                    f"JOB-008每日流量巡检：{spu_code}({spu.spu_name}) {'；'.join(reasons)}，"
+                    f"已关联 {len(clues)} 条48小时系统变更线索"
+                ),
+                assignee_user_id=assignee_id,
+                ai_evidence_snapshot={
+                    "spu_code": spu_code,
+                    "uv_7d_change_pct": str(worst_uv) if worst_uv is not None else None,
+                    "cvr_7d_change_pct": str(worst_cvr) if worst_cvr is not None else None,
+                    "clue_count": len(clues),
+                    "clues": [c.model_dump() for c in clues[:5]],
+                },
+                actor_user_id=0,
+                now=current,
+            )
+            chk009_tickets.append(tkt09.ticket_no)
+
+        # 2. 7-day high refund/return rate patrol -> CHK-010 (non-cost 15d PO batch trace)
+        ref_vals = [s.refund_rate_7d for s in snaps if s.refund_rate_7d is not None]
+        ret_vals = [s.return_rate_7d for s in snaps if s.return_rate_7d is not None]
+        max_ref = max(ref_vals) if ref_vals else None
+        max_ret = max(ret_vals) if ret_vals else None
+        ref_hit = max_ref is not None and max_ref >= chk010.max_refund_rate_pct
+        ret_hit = max_ret is not None and max_ret >= chk010.max_return_rate_pct
+
+        if ref_hit or ret_hit:
+            batches = await _locate_15d_po_batches(session, spu_code=spu_code, now=current)
+            reasons10: list[str] = []
+            if ret_hit and max_ret is not None:
+                reasons10.append(f"近7日退货率 {max_ret}% >= 阈值 {chk010.max_return_rate_pct}%")
+            if ref_hit and max_ref is not None:
+                reasons10.append(f"近7日退款率 {max_ref}% >= 阈值 {chk010.max_refund_rate_pct}%")
+            tkt10 = await AlertEngine.trigger_alert(
+                session,
+                rule_code="CHK-010",
+                target_entity_type="SPU_RETURN_HEALTH",
+                target_entity_key=f"{spu_code}:DAILY_PATROL",
+                error_summary=(
+                    f"JOB-008每日退货率巡检：{spu_code}({spu.spu_name}) {'；'.join(reasons10)}，"
+                    f"已定位近15天 {len(batches)} 个采购入库批次供联合复盘"
+                ),
+                assignee_user_id=assignee_id,
+                ai_evidence_snapshot={
+                    "spu_code": spu_code,
+                    "refund_rate_7d": str(max_ref) if max_ref is not None else None,
+                    "return_rate_7d": str(max_ret) if max_ret is not None else None,
+                    "related_po_batches": [b.model_dump() for b in batches[:5]],
+                },
+                actor_user_id=0,
+                now=current,
+            )
+            chk010_tickets.append(tkt10.ticket_no)
+
+    if chk009_tickets or chk010_tickets:
+        await write_audit_log(
+            session,
+            module_code="M04_SHOP_HEALTH",
+            action_code="JOB_008_SHOP_HEALTH_PATROL",
+            entity_type="ops_channel_inventory_snap",
+            entity_id=f"DAILY-{current.date().isoformat()}",
+            before_snapshot={},
+            after_snapshot={
+                "scanned_spu_cnt": len(by_spu),
+                "chk009_tickets": chk009_tickets,
+                "chk010_tickets": chk010_tickets,
+            },
+            operator_id=0,
+            operator_name_role="JOB-008(SYSTEM)",
+            flush=True,
+        )
+        await session.commit()
+
+    return {
+        "scanned_spu_cnt": len(by_spu),
+        "chk009_tickets": chk009_tickets,
+        "chk010_tickets": chk010_tickets,
+    }

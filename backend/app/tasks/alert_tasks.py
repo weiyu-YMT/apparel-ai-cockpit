@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.adapters.wecom_notifier import WeComNotifier
 from app.core.config import get_settings
 from app.core.database import create_app_engine
-from app.core.redis_client import RedisKeys, get_redis
+from app.core.redis_client import RedisKeys, close_redis, get_redis
 from app.rules.alert_engine import AlertEngine, OverdueEscalationReport
 from app.schemas.common import to_shanghai_iso
 from app.tasks.celery_app import celery_app
@@ -156,6 +156,7 @@ def scan_overdue_alerts_and_escalate() -> dict[str, Any]:
                 return await run_sla_escalation_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())

@@ -35,7 +35,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -48,6 +47,7 @@ from app.main import create_app
 from app.models.governance import CfgCheckRuleDict, SysUser
 from app.models.product import ProdSkuMaster, ProdSpuMaster
 from app.models.supplier import SupSupplierProfile
+from tests._http_helpers import make_idempotent_async_client
 
 
 @pytest.fixture
@@ -237,7 +237,7 @@ async def test_tc003_cockpit_baseline_matrix_inactive_filter_and_rbac(
     vh_hdr = {"Authorization": f"Bearer {_tok(vis_head)}"}
     des_hdr = {"Authorization": f"Bearer {_tok(designer)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # Unauth -> 40101; Frontline employee -> 40301
         assert (await ac.get("/api/v1/cockpit/dept-overview")).status_code == 401
         r_des = await ac.get("/api/v1/cockpit/dept-overview", headers=des_hdr)
@@ -320,7 +320,7 @@ async def test_v1_0_walkthrough_path1_full_e2e_red_alert_dual_sign_closure(
     comp_hdr = {"Authorization": f"Bearer {_tok(compliance)}"}
     gm_hdr = {"Authorization": f"Bearer {_tok(gm_user)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 0. Cockpit baseline: visual active_red_cnt == 0
         c0 = (await ac.get("/api/v1/cockpit/dept-overview", headers=gm_hdr)).json()["data"]
         assert next(r for r in c0["matrix"] if r["dept_code"] == "VISUAL")["active_red_cnt"] == 0
@@ -451,7 +451,7 @@ async def test_v1_0_walkthrough_path2_full_e2e_po_intercept_inventory_wms_and_co
     wh_hdr = {"Authorization": f"Bearer {_tok(wh_qc)}"}
     gm_hdr = {"Authorization": f"Bearer {_tok(gm_user)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1. API-030: Submit 500 vs 300 (+66.67%) -> RISK_INTERCEPTED + CHK-045
         r_po = await ac.post(
             "/api/v1/procurement/orders/calc-and-submit",

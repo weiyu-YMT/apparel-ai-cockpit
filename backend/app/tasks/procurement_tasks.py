@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import get_settings
 from app.core.database import create_app_engine
-from app.core.redis_client import RedisKeys, get_redis
+from app.core.redis_client import RedisKeys, close_redis, get_redis
 from app.schemas.procurement import FulfillmentAndInboundRequest
 from app.services.procurement_reconcile_service import run_fulfillment_and_inbound_reconcile
 from app.tasks.celery_app import celery_app
@@ -148,6 +148,7 @@ def scan_po_delivery_deadlines() -> dict[str, Any]:
                 return await run_po_delivery_scan_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())
@@ -178,6 +179,7 @@ def run_wms_po_inbound_reconcile() -> dict[str, Any]:
                 return await run_wms_po_reconcile_job(session, redis_client=redis_client)
         finally:
             await redis_client.aclose()
+            await close_redis()
             await engine.dispose()
 
     return asyncio.run(_run())

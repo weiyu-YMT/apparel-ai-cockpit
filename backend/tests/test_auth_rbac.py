@@ -121,18 +121,26 @@ def test_role_enum_has_exact_13_roles_and_password_hasher_works() -> None:
 
 @pytest.mark.unit
 def test_production_config_rejects_default_placeholder_jwt_secret() -> None:
-    """Production APP_ENV refuses default placeholder or <32-byte JWT_SECRET_KEY."""
+    """Production APP_ENV refuses default/short JWT_SECRET_KEY or non-empty DATABASE_ADMIN_URL."""
     with pytest.raises(ValueError, match="JWT_SECRET_KEY"):
         Settings(
             APP_ENV="production",
             JWT_SECRET_KEY="replace_with_32_byte_random_secret_in_production",
+            DATABASE_ADMIN_URL="",
         )
     with pytest.raises(ValueError, match="JWT_SECRET_KEY"):
-        Settings(APP_ENV="production", JWT_SECRET_KEY="too_short")
+        Settings(APP_ENV="production", JWT_SECRET_KEY="too_short", DATABASE_ADMIN_URL="")
+    with pytest.raises(ValueError, match="DATABASE_ADMIN_URL"):
+        Settings(
+            APP_ENV="production",
+            JWT_SECRET_KEY="a" * 40,
+            DATABASE_ADMIN_URL="postgresql+asyncpg://postgres:secret@localhost:5432/apparel_cockpit",
+        )
 
     ok_prod = Settings(
         APP_ENV="production",
         JWT_SECRET_KEY="a" * 40,
+        DATABASE_ADMIN_URL="",
     )
     assert ok_prod.JWT_ALGORITHM == "HS256"
 

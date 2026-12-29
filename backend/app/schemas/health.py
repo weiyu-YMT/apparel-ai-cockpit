@@ -15,6 +15,7 @@ class PostgresProbeStatus(BaseModel):
     current_user: str | None = None
     database: str | None = None
     table_count: int | None = None
+    expected_table_count: int = 23
     rule_seed_count: int | None = None
     pgvector_available: bool = False
     pgvector_installed: bool = False

@@ -79,7 +79,7 @@ async def _require_any_cs_perm(
 
 
 @router.post("/assistant-and-qc-loop", response_model=ApiResponse[CsAssistantResponse])
-@idempotent(api_code="API-032", required=False)
+@idempotent(api_code="API-032", required=True)
 async def api_032_cs_assistant_and_qc_loop(
     body: CsAssistantActionRequest,
     request: Request,
@@ -239,7 +239,7 @@ async def api_download_complaints_template(
 
 
 @router.post("/complaints/import", response_model=ApiResponse[CsComplaintExcelImportResponse])
-@idempotent(api_code="API-032-COMPLAINTS-IMPORT", required=False)
+@idempotent(api_code="API-032-COMPLAINTS-IMPORT", required=True)
 async def api_import_cs_complaints(
     request: Request,
     file: UploadFile = File(...),
@@ -278,7 +278,7 @@ async def api_download_defects_template(
 
 
 @router.post("/defects/import", response_model=ApiResponse[CsDefectImportResponse])
-@idempotent(api_code="API-032-DEFECTS-IMPORT", required=False)
+@idempotent(api_code="API-032-DEFECTS-IMPORT", required=True)
 async def api_import_cs_defects(
     request: Request,
     file: UploadFile = File(...),
@@ -387,7 +387,7 @@ async def api_cs_image_search_multipart(
 
 
 @router.post("/image-search/index", response_model=ApiResponse[CsVisualVectorIndexResponse])
-@idempotent(api_code="API-032-VECTOR-INDEX", required=False)
+@idempotent(api_code="API-032-VECTOR-INDEX", required=True)
 async def api_cs_index_visual_vectors(
     body: CsVisualVectorIndexRequest,
     request: Request,

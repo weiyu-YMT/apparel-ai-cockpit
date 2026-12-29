@@ -29,7 +29,6 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +50,7 @@ from app.tasks.ops_progress_tasks import (
     MONDAY_GOVERNANCE_CHK014_LOCK_NAME,
     run_monday_governance_chk014_job,
 )
+from tests._http_helpers import make_idempotent_async_client
 
 
 @pytest.fixture
@@ -164,7 +164,7 @@ async def test_tc006_api006_five_competitors_anti_hallucination_excel_42202_time
     gm_hdr = {"Authorization": f"Bearer {_tok(gm)}"}
     cs_hdr = {"Authorization": f"Bearer {_tok(cs_spec)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # RBAC: CS spec blocked with 403/40301
         r_deny = await ac.get("/api/v1/reports/competitors/summary", headers=cs_hdr)
         assert r_deny.status_code == 403
@@ -421,7 +421,7 @@ async def test_tc026_api028_competitor_benchmark_chk005_and_api029_knowledge_bas
                 )
         return out
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1) Small-sample batch (<20) -> sample_size_insufficient=True, NO CHK-005 alert!
         r_small = await ac.post(
             "/api/v1/ops/reviews/cluster-and-benchmark",

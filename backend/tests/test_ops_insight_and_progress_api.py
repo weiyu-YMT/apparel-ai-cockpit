@@ -34,7 +34,6 @@ from datetime import datetime
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -59,6 +58,7 @@ from app.tasks.ops_progress_tasks import (
     WEEKLY_PROGRESS_CHK013_LOCK_NAME,
     run_weekly_work_progress_chk013_job,
 )
+from tests._http_helpers import make_idempotent_async_client
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -240,7 +240,7 @@ async def test_dev028_api028_three_channel_masked_review_clustering_e2e(
         "陈大壮66",
     )
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1. 422 / 42218 on unknown SPU and mismatched platform_item_id
         r_bad_spu = await ac.post(
             "/api/v1/ops/reviews/cluster-and-benchmark",
@@ -487,7 +487,7 @@ async def test_dev028_api029_work_progress_chk013_and_friday_job_e2e(
     gm_hdr = {"Authorization": f"Bearer {_tok(gm_user)}"}
     wh_hdr = {"Authorization": f"Bearer {_tok(wh_user)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1. Strict validation mode -> 422 / 42219 when unfinished reason < 10 non-whitespace chars
         r_strict = await ac.post(
             "/api/v1/ops/team-progress-and-knowledge",

@@ -62,26 +62,32 @@ describe('Axios 请求/响应拦截器：JWT、UUIDv4 Idempotency-Key 与 401/40
     await http.get('/v1/products')
     await http.post('/v1/products', { spu_code: 'SPU-1' })
     await http.put('/v1/products/1', { title: 'Updated' })
-    await http.patch('/v1/products/1', { tag_price: 599 })
+    await http.patch('/v1/listings/1', { listing_status: 'PUBLISHED' })
     await http.delete('/v1/products/1')
+    const formData = new FormData()
+    formData.append('file', new Blob(['xlsx-bytes']), 'import.xlsx')
+    await http.post('/v1/cs/image-search', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    await http.post('/v1/ops/knowledge-base/1/reuse')
 
-    expect(captured).toHaveLength(5)
+    expect(captured).toHaveLength(7)
 
     // GET: 有 Bearer，无 Idempotency-Key
     const getHeaders = AxiosHeaders.from(captured[0]!.headers)
     expect(getHeaders.get('Authorization')).toBe('Bearer valid-jwt-token')
     expect(getHeaders.has('Idempotency-Key')).toBe(false)
 
-    // POST / PUT / PATCH / DELETE: 均有独立 UUIDv4 Idempotency-Key 与 Bearer
+    // POST (含 multipart/form-data & 无 body reuse) / PUT / PATCH / DELETE: 均有独立 UUIDv4 Idempotency-Key 与 Bearer
     const keys = new Set<string>()
-    for (const idx of [1, 2, 3, 4]) {
+    for (const idx of [1, 2, 3, 4, 5, 6]) {
       const headers = AxiosHeaders.from(captured[idx]!.headers)
       expect(headers.get('Authorization')).toBe('Bearer valid-jwt-token')
       const key = String(headers.get('Idempotency-Key') ?? '')
       expect(key).toMatch(UUID_V4_RE)
       keys.add(key)
     }
-    expect(keys.size).toBe(4)
+    expect(keys.size).toBe(6)
   })
 
   it('登录接口 /v1/auth/login 不注入 Authorization 与 Idempotency-Key；显式传入的幂等键不被覆盖', async () => {

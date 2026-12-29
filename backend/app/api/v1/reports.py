@@ -156,7 +156,7 @@ async def download_sales_template_endpoint(
 
 
 @router.post("/sales/upload-summarize", response_model=ApiResponse[SalesReportResponse])
-@idempotent(api_code="API-005", required=False)
+@idempotent(api_code="API-005", required=True)
 async def api_005_sales_upload_summarize(
     body: SalesReportUploadRequest,
     request: Request,
@@ -175,7 +175,7 @@ async def api_005_sales_upload_summarize(
 
 
 @router.post("/sales/import-excel", response_model=ApiResponse[SalesReportResponse])
-@idempotent(api_code="API-005-IMPORT", required=False)
+@idempotent(api_code="API-005-IMPORT", required=True)
 async def api_005_sales_import_excel(
     request: Request,
     file: UploadFile = File(...),
@@ -237,7 +237,7 @@ async def download_ad_roi_template_endpoint(
 
 
 @router.post("/ad-roi/analyze-or-confirm", response_model=ApiResponse[AdRoiReportResponse])
-@idempotent(api_code="API-007", required=False)
+@idempotent(api_code="API-007", required=True)
 async def api_007_ad_roi_analyze_or_confirm(
     body: AdRoiAnalyzeOrConfirmRequest,
     request: Request,
@@ -256,7 +256,7 @@ async def api_007_ad_roi_analyze_or_confirm(
 
 
 @router.put("/ad-roi/targets", response_model=ApiResponse[AdRoiReportResponse])
-@idempotent(api_code="API-007-TARGETS", required=False)
+@idempotent(api_code="API-007-TARGETS", required=True)
 async def api_007_ad_roi_lock_targets(
     body: AdRoiTargetsUpdateRequest,
     request: Request,
@@ -283,7 +283,7 @@ async def api_007_ad_roi_lock_targets(
 
 
 @router.post("/ad-roi/import-excel", response_model=ApiResponse[AdRoiReportResponse])
-@idempotent(api_code="API-007-IMPORT", required=False)
+@idempotent(api_code="API-007-IMPORT", required=True)
 async def api_007_ad_roi_import_excel(
     request: Request,
     file: UploadFile = File(...),
@@ -343,7 +343,7 @@ async def download_competitor_template_endpoint(
 
 
 @router.post("/competitors/generate", response_model=ApiResponse[CompetitorReportResponse])
-@idempotent(api_code="API-006", required=False)
+@idempotent(api_code="API-006", required=True)
 async def api_006_generate_competitor_report(
     body: CompetitorReportGenerateRequest,
     request: Request,
@@ -362,7 +362,7 @@ async def api_006_generate_competitor_report(
 
 
 @router.post("/competitors/import-excel", response_model=ApiResponse[CompetitorReportResponse])
-@idempotent(api_code="API-006-IMPORT", required=False)
+@idempotent(api_code="API-006-IMPORT", required=True)
 async def api_006_import_competitor_excel(
     request: Request,
     file: UploadFile = File(...),

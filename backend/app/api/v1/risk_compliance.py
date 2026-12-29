@@ -96,7 +96,7 @@ async def api_023_price_ledger_action(
 
 
 @router.post("/promo-recalc-patrol", response_model=ApiResponse[PromoRecalcPatrolResponse])
-@idempotent(api_code="API-024", required=False)
+@idempotent(api_code="API-024", required=True)
 async def api_024_promo_recalc_patrol(
     body: PromoRecalcPatrolRequest,
     request: Request,
@@ -110,7 +110,7 @@ async def api_024_promo_recalc_patrol(
 
 
 @router.post("/patrol-scan", response_model=ApiResponse[PatrolScanResponse])
-@idempotent(api_code="API-025", required=False)
+@idempotent(api_code="API-025", required=True)
 async def api_025_compliance_patrol_scan(
     body: PatrolScanRequest,
     request: Request,
@@ -160,7 +160,7 @@ async def api_list_shop_banners(
 
 
 @router.post("/banners", response_model=ApiResponse[BannerPatrolItem])
-@idempotent(api_code="API-025-BANNER", required=False)
+@idempotent(api_code="API-025-BANNER", required=True)
 async def api_upsert_shop_banner(
     body: BannerRegisterRequest,
     request: Request,

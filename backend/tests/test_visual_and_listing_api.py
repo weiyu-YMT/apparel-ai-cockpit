@@ -401,6 +401,18 @@ async def test_tc020_four_channel_precheck_chk003_chk025_publish_42216_and_patro
         )
         assert r_pkg.status_code == 200, r_pkg.text
 
+        # P1-03 gate: mark collected visual package color_audit_status='APPROVED' (API-019 pass)
+        pkg_row = (
+            await rolled_back_session.execute(
+                select(VisAssetPackage).where(
+                    VisAssetPackage.spu_id == spu_088.id,
+                    VisAssetPackage.is_current.is_(True),
+                )
+            )
+        ).scalar_one()
+        pkg_row.color_audit_status = "APPROVED"
+        await rolled_back_session.flush()
+
         # Step 1: API-020 generate 4-channel drafts (DOUYIN/TMALL/WECHAT_VIDEO/XIAOHONGSHU)
         r_gen = await client.post(
             "/api/v1/listings/drafts/batch-generate",
@@ -422,7 +434,10 @@ async def test_tc020_four_channel_precheck_chk003_chk025_publish_42216_and_patro
         # Inject TC-020 defects into DOUYIN draft via PATCH: missing qc_report_url + 藏青色 wrong 驼色 image!
         r_patch = await client.patch(
             f"/api/v1/listings/{dy_id}",
-            headers={"Authorization": f"Bearer {_tok(ops)}"},
+            headers={
+                "Authorization": f"Bearer {_tok(ops)}",
+                IDEMPOTENCY_HEADER: str(uuid.uuid4()),
+            },
             json={
                 "version": by_channel["DOUYIN"]["version"],
                 "pit_mapping_payload_json": {
@@ -441,7 +456,10 @@ async def test_tc020_four_channel_precheck_chk003_chk025_publish_42216_and_patro
         # Stale version PATCH -> 409 / 40901
         r_stale = await client.patch(
             f"/api/v1/listings/{dy_id}",
-            headers={"Authorization": f"Bearer {_tok(ops)}"},
+            headers={
+                "Authorization": f"Bearer {_tok(ops)}",
+                IDEMPOTENCY_HEADER: str(uuid.uuid4()),
+            },
             json={"version": 1, "channel_title": "stale"},
         )
         assert r_stale.status_code == 409
@@ -629,6 +647,7 @@ async def test_visual_precheck_10s_timeout_breaker_observation_mode_and_head_exe
             skc_navy: {"url": "https://img.local/n.jpg", "detected_color": "藏青色"},
         },
         detail_slices_json=[{"url": "https://img.local/d.jpg", "is_size_chart": True}],
+        color_audit_status="APPROVED",
         package_complete_status="COMPLETE",
         created_by=vis_head.id,
         updated_by=vis_head.id,

@@ -37,7 +37,6 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,6 +55,7 @@ from app.tasks.supplier_sample_tasks import (
     SUPPLIER_INCIDENT_OVERDUE_LOCK_NAME,
     run_supplier_incident_overdue_patrol_job,
 )
+from tests._http_helpers import make_idempotent_async_client
 
 
 @pytest.fixture
@@ -212,7 +212,7 @@ async def test_tc016_serial_dual_sign_price_deduction_40302_40304_40901_and_rule
     des_hdr = {"Authorization": f"Bearer {_tok(designer)}"}
     ops_hdr = {"Authorization": f"Bearer {_tok(ops)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # Unauthorized roles (designer / ops) blocked on GET /incidents -> 403 / 40301
         for hdr in (des_hdr, ops_hdr):
             r_no = await ac.get("/api/v1/suppliers/incidents", headers=hdr)
@@ -390,7 +390,7 @@ async def test_self_review_40303_eliminate_reject_ordinary_and_48h_chk_new1_patr
     prh_hdr = {"Authorization": f"Bearer {_tok(proc_head)}"}
     gm_hdr = {"Authorization": f"Bearer {_tok(gm)}"}
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+    async with make_idempotent_async_client(app) as ac:
         # 1) Dept Head creates ELIMINATE incident -> self-approval blocked with 403 / 40303!
         r_el = await ac.post(
             "/api/v1/suppliers/incidents/workflow",
