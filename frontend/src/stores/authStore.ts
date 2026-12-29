@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
+  devAutoLoginApi,
   fetchAuthMeApi,
   loginApi,
   type AuthMeData,
@@ -11,7 +12,63 @@ import {
 
 export const AUTH_TOKEN_STORAGE_KEY = 'apparel_cockpit_access_token'
 export const AUTH_TIER_STORAGE_KEY = 'apparel_cockpit_active_tier'
+export const AUTH_MANUAL_LOGOUT_STORAGE_KEY = 'aj_manual_logout'
 export const AUTH_ME_CACHE_TTL_MS = 5 * 60 * 1000
+
+export interface DevQuickRoleOption {
+  username: string
+  label: string
+  deptTag: string
+  maskedCost: boolean
+}
+
+export const DEFAULT_DEV_QUICK_ROLES: readonly DevQuickRoleOption[] = [
+  { username: 'gm', label: '总经理', deptTag: '总经办', maskedCost: false },
+  { username: 'designer', label: '视觉设计师', deptTag: '视觉组', maskedCost: true },
+  { username: 'cs_spec', label: '一线客服', deptTag: '客服组', maskedCost: true },
+  { username: 'proc_spec', label: '采购专员', deptTag: '采购组', maskedCost: false },
+  { username: 'ops_head', label: '运营主管', deptTag: '运营组', maskedCost: true },
+  { username: 'prod_spec', label: '商品专员', deptTag: '商品组', maskedCost: true },
+  { username: 'warehouse_qc', label: '后道仓管', deptTag: '仓储质检', maskedCost: true },
+]
+
+let devAutoLoginTestOverride: boolean | null = null
+
+export function setDevAutoLoginOverrideForTest(enabled: boolean | null): void {
+  devAutoLoginTestOverride = enabled
+}
+
+export function isDevAutoLoginEnabled(): boolean {
+  if (devAutoLoginTestOverride !== null) {
+    return devAutoLoginTestOverride
+  }
+  return import.meta.env.VITE_DEV_AUTO_LOGIN === 'true'
+}
+
+export function isManualLogout(): boolean {
+  try {
+    return (
+      typeof sessionStorage !== 'undefined' &&
+      sessionStorage.getItem(AUTH_MANUAL_LOGOUT_STORAGE_KEY) === '1'
+    )
+  } catch {
+    return false
+  }
+}
+
+export function setManualLogoutFlag(loggedOut: boolean): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (loggedOut) {
+        sessionStorage.setItem(AUTH_MANUAL_LOGOUT_STORAGE_KEY, '1')
+      } else {
+        sessionStorage.removeItem(AUTH_MANUAL_LOGOUT_STORAGE_KEY)
+      }
+    }
+  } catch {
+    // Ignore restricted storage environments
+  }
+}
 
 const VALID_TIERS: readonly WorkbenchTier[] = ['EMP', 'MGMT', 'GM', 'ADMIN']
 
@@ -91,6 +148,7 @@ export const useAuthStore = defineStore('auth', () => {
   const lastFetchedAt = ref<number | null>(null)
 
   let inFlightMePromise: Promise<AuthMeData> | null = null
+  let inFlightAutoLoginPromise: Promise<LoginResponseData> | null = null
 
   const isAuthenticated = computed<boolean>(() => Boolean(token.value))
 
@@ -148,6 +206,7 @@ export const useAuthStore = defineStore('auth', () => {
     loading.value = true
     try {
       const data = await loginApi(payload)
+      setManualLogoutFlag(false)
       setToken(data.access_token, remember)
       // 登录时优先切入用户默认工作台层级
       activeTier.value = data.user.tier_level
@@ -157,6 +216,33 @@ export const useAuthStore = defineStore('auth', () => {
     } finally {
       loading.value = false
     }
+  }
+
+  async function autoLoginAs(username?: string): Promise<LoginResponseData> {
+    if (!username && inFlightAutoLoginPromise) {
+      return inFlightAutoLoginPromise
+    }
+    loading.value = true
+    const req = devAutoLoginApi(username)
+      .then((data) => {
+        setManualLogoutFlag(false)
+        setToken(data.access_token, false)
+        activeTier.value = data.user.tier_level
+        safeWriteActiveTier(data.user.tier_level)
+        setUser(data.user)
+        return data
+      })
+      .finally(() => {
+        loading.value = false
+        if (!username) {
+          inFlightAutoLoginPromise = null
+        }
+      })
+
+    if (!username) {
+      inFlightAutoLoginPromise = req
+    }
+    return req
   }
 
   async function fetchMe(force = false): Promise<AuthMeData> {
@@ -201,8 +287,11 @@ export const useAuthStore = defineStore('auth', () => {
     safeWriteActiveTier(null)
   }
 
-  function logout(): void {
+  function logout(options?: { manual?: boolean }): void {
     clearSession()
+    if (options?.manual) {
+      setManualLogoutFlag(true)
+    }
   }
 
   function hasPerm(code: string | string[], match: 'any' | 'all' = 'any'): boolean {
@@ -254,6 +343,7 @@ export const useAuthStore = defineStore('auth', () => {
     setUser,
     setActiveTier,
     login,
+    autoLoginAs,
     fetchMe,
     clearSession,
     logout,

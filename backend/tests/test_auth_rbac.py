@@ -366,3 +366,150 @@ async def test_rbac_40301_writes_gov_audit_log_and_sod_guards_40302_40303(
     assert sod_exc.value.http_status == 403
     assert sod_exc.value.code == 40303
     assert_not_self_review(designer.id, gm_ctx)  # different reviewer succeeds
+
+
+@pytest.mark.unit
+def test_production_config_rejects_dev_auto_login_enabled() -> None:
+    """APP_ENV=production MUST hard-reject DEV_AUTO_LOGIN_ENABLED=True at startup."""
+    with pytest.raises(ValueError, match="DEV_AUTO_LOGIN_ENABLED"):
+        Settings(
+            APP_ENV="production",
+            JWT_SECRET_KEY="a" * 40,
+            DATABASE_ADMIN_URL="",
+            DEV_AUTO_LOGIN_ENABLED=True,
+        )
+
+
+@pytest.mark.integration
+async def test_dev_auto_login_strictly_gated_and_mints_real_jwt_with_audit_and_rule036(
+    rolled_back_session: AsyncSession,
+) -> None:
+    """Verify 40301 when disabled, real HS256 JWT + gov_audit_log + RULE-036 + RBAC when enabled."""
+    suf = uuid.uuid4().hex[:6]
+    gm_uname = f"dev_gm_{suf}"
+    des_uname = f"dev_des_{suf}"
+    gm_user = SysUser(
+        username=gm_uname,
+        real_name="免密测试林总",
+        password_hash=hash_password("Demo@2026"),
+        dept_code="GM_OFFICE",
+        tier_level="GM",
+        role_codes_json=[RoleCode.ROLE_GM.value],
+        managed_channels_json=["DOUYIN", "TMALL"],
+        account_status="ACTIVE",
+    )
+    des_user = SysUser(
+        username=des_uname,
+        real_name="免密测试许设计师",
+        password_hash=hash_password("Demo@2026"),
+        dept_code="VISUAL",
+        tier_level="EMPLOYEE",
+        role_codes_json=[RoleCode.ROLE_DESIGNER.value],
+        managed_channels_json=[],
+        account_status="ACTIVE",
+    )
+    rolled_back_session.add_all([gm_user, des_user])
+    await rolled_back_session.flush()
+
+    # 1. Disabled (default) -> BOTH endpoints hard-rejected with 403 / 40301
+    disabled_app = create_app()
+
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield rolled_back_session
+
+    disabled_settings = Settings(APP_ENV="development", DEV_AUTO_LOGIN_ENABLED=False)
+    disabled_app.dependency_overrides[get_db_session] = _override_db
+    disabled_app.dependency_overrides[get_settings] = lambda: disabled_settings
+
+    async with AsyncClient(
+        transport=ASGITransport(app=disabled_app, raise_app_exceptions=False),
+        base_url="http://testserver",
+    ) as client:
+        r_off_login = await client.post("/api/v1/auth/dev-auto-login", json={})
+        assert r_off_login.status_code == 403
+        assert r_off_login.json()["code"] == 40301
+
+        r_off_list = await client.get("/api/v1/auth/dev-accounts")
+        assert r_off_list.status_code == 403
+        assert r_off_list.json()["code"] == 40301
+
+    # 2. Enabled in development -> mints real HS256 JWT, audits DEV_AUTO_LOGIN, preserves RBAC & RULE-036
+    enabled_app = create_app()
+    enabled_settings = Settings(
+        APP_ENV="development",
+        DEV_AUTO_LOGIN_ENABLED=True,
+        DEV_AUTO_LOGIN_DEFAULT_USER=gm_uname,
+    )
+    enabled_app.dependency_overrides[get_db_session] = _override_db
+    enabled_app.dependency_overrides[get_settings] = lambda: enabled_settings
+
+    async with AsyncClient(
+        transport=ASGITransport(app=enabled_app, raise_app_exceptions=False),
+        base_url="http://testserver",
+    ) as client:
+        # 2a. GET /api/v1/auth/dev-accounts returns safe summary (ZERO password_hash or cost fields)
+        r_accts = await client.get("/api/v1/auth/dev-accounts")
+        assert r_accts.status_code == 200, r_accts.text
+        assert "password_hash" not in r_accts.text
+        accts = r_accts.json()["data"]
+        acct_by_name = {a["username"]: a for a in accts}
+        assert gm_uname in acct_by_name
+        assert des_uname in acct_by_name
+        assert acct_by_name[des_uname]["role_codes"] == [RoleCode.ROLE_DESIGNER.value]
+
+        # 2b. POST /api/v1/auth/dev-auto-login with empty body defaults to configured GM + writes audit log
+        trace_id = f"req-devauto{uuid.uuid4().hex[:6]}"
+        r_gm = await client.post(
+            "/api/v1/auth/dev-auto-login",
+            headers={"X-Request-Id": trace_id},
+        )
+        assert r_gm.status_code == 200, r_gm.text
+        gm_body = r_gm.json()["data"]
+        assert gm_body["user"]["username"] == gm_uname
+        assert gm_body["user"]["mask_cost_price"] is False
+        assert "ROLE_GM" in gm_body["user"]["roles"]
+        gm_jwt = gm_body["access_token"]
+
+        # Minted token passes real /api/v1/auth/me
+        r_me = await client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {gm_jwt}"},
+        )
+        assert r_me.status_code == 200
+        assert r_me.json()["data"]["username"] == gm_uname
+
+        audit_row = (
+            await rolled_back_session.execute(
+                select(GovAuditLog).where(
+                    GovAuditLog.trace_id == trace_id,
+                    GovAuditLog.action_code == "DEV_AUTO_LOGIN",
+                )
+            )
+        ).scalar_one()
+        assert audit_row.entity_id == gm_uname
+        assert audit_row.operator_id == gm_user.id
+
+        # 2c. Switch to designer -> real JWT with mask_cost_price=True & RBAC enforced on GM cockpit
+        r_des = await client.post(
+            "/api/v1/auth/dev-auto-login",
+            json={"username": des_uname},
+        )
+        assert r_des.status_code == 200, r_des.text
+        des_body = r_des.json()["data"]
+        assert des_body["user"]["username"] == des_uname
+        assert des_body["user"]["mask_cost_price"] is True
+        des_jwt = des_body["access_token"]
+
+        r_cockpit_deny = await client.get(
+            "/api/v1/cockpit/dept-overview",
+            headers={"Authorization": f"Bearer {des_jwt}"},
+        )
+        assert r_cockpit_deny.status_code == 403
+        assert r_cockpit_deny.json()["code"] == 40301
+
+        # 2d. Unknown explicit username -> 404
+        r_missing = await client.post(
+            "/api/v1/auth/dev-auto-login",
+            json={"username": f"nonexistent_{suf}"},
+        )
+        assert r_missing.status_code == 404

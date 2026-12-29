@@ -45,3 +45,22 @@ class LoginResponseData(BaseModel):
     token_type: str = Field(default="bearer", description="令牌类型")
     expires_in: int = Field(..., description="有效期(秒)")
     user: AuthMeData = Field(..., description="当前登录用户权限与工作台上下文")
+
+
+class DevAutoLoginRequest(BaseModel):
+    """Optional role-selection body for dev-only POST /api/v1/auth/dev-auto-login."""
+
+    username: str | None = Field(
+        default=None,
+        max_length=64,
+        description="可选：指定免密登录的演示账号名（省略时默认 DEV_AUTO_LOGIN_DEFAULT_USER）",
+    )
+
+
+class DevAccountSummary(BaseModel):
+    """Lightweight non-sensitive sandbox account item returned by GET /api/v1/auth/dev-accounts."""
+
+    username: str = Field(..., description="登录账号")
+    real_name: str = Field(..., description="员工显示名称")
+    dept_code: str = Field(..., description="行政部门编码")
+    role_codes: list[str] = Field(default_factory=list, description="绑定的RBAC角色编码")

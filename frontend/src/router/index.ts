@@ -9,7 +9,11 @@ import { getActivePinia } from 'pinia'
 import type { WorkbenchTier } from '@/api/auth'
 import { registerUnauthorizedHandler } from '@/api/http'
 import pinia from '@/stores'
-import { useAuthStore } from '@/stores/authStore'
+import {
+  isDevAutoLoginEnabled,
+  isManualLogout,
+  useAuthStore,
+} from '@/stores/authStore'
 
 export type { WorkbenchTier }
 
@@ -341,6 +345,8 @@ export function createAppRouter(history?: RouterHistory): Router {
     routes,
   })
 
+  let devAutoLoginFailed = false
+
   instance.beforeEach(async (to) => {
     const authStore = useAuthStore(resolvePinia())
     const requiresAuth = to.meta.requiresAuth === true
@@ -351,13 +357,33 @@ export function createAppRouter(history?: RouterHistory): Router {
         await authStore.fetchMe()
       } catch {
         authStore.clearSession()
-        if (requiresAuth) {
+        if (requiresAuth && (!isDevAutoLoginEnabled() || isManualLogout() || devAutoLoginFailed)) {
           return {
             name: 'Login',
             query: { redirect: to.fullPath },
           }
         }
       }
+    }
+
+    // 仅开发环境免密预览：未登录且未主动退出时自动签发真实 JWT，直达对应层级工作台
+    if (
+      !authStore.isAuthenticated &&
+      isDevAutoLoginEnabled() &&
+      !isManualLogout() &&
+      !devAutoLoginFailed &&
+      to.name !== 'SystemHealth' &&
+      to.name !== 'Forbidden'
+    ) {
+      try {
+        await authStore.autoLoginAs()
+      } catch {
+        devAutoLoginFailed = true
+      }
+    }
+
+    if (authStore.isAuthenticated) {
+      devAutoLoginFailed = false
     }
 
     // 已登录访问登录页 -> 直接跳转所属工作台

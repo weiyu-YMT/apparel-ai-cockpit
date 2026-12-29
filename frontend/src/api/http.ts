@@ -214,7 +214,12 @@ function isLoginEndpoint(url?: string): boolean {
     return false
   }
   const cleanPath = url.split('?')[0] ?? ''
-  return cleanPath.endsWith('/v1/auth/login') || cleanPath === '/auth/login'
+  return (
+    cleanPath.endsWith('/v1/auth/login') ||
+    cleanPath === '/auth/login' ||
+    cleanPath.endsWith('/v1/auth/dev-auto-login') ||
+    cleanPath.endsWith('/v1/auth/dev-accounts')
+  )
 }
 
 function resolvePiniaInstance() {

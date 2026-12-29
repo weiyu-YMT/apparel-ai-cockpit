@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = "replace_with_32_byte_random_secret_in_production"
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
+    # Dev-only passwordless preview auto-login (HARD-BLOCKED when APP_ENV == "production")
+    DEV_AUTO_LOGIN_ENABLED: bool = False
+    DEV_AUTO_LOGIN_DEFAULT_USER: str = "gm"
 
     # 1. PostgreSQL 16 (runtime MUST use DATABASE_APP_URL / app_rw_user)
     DATABASE_ADMIN_URL: str = (
@@ -118,6 +121,10 @@ class Settings(BaseSettings):
             if self.DATABASE_ADMIN_URL.strip() != "":
                 raise ValueError(
                     "DATABASE_ADMIN_URL must be empty in production runtime (least-privilege app_rw_user only)"
+                )
+            if self.DEV_AUTO_LOGIN_ENABLED:
+                raise ValueError(
+                    "DEV_AUTO_LOGIN_ENABLED must be false in production runtime"
                 )
         return self
 

@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Lock, User } from '@element-plus/icons-vue'
 import type { FormInstance, FormRules } from 'element-plus'
+import { listDevAccountsApi, type DevSandboxAccount } from '@/api/auth'
 import { ApiBizError } from '@/api/http'
-import { useAuthStore } from '@/stores/authStore'
+import {
+  DEFAULT_DEV_QUICK_ROLES,
+  isDevAutoLoginEnabled,
+  useAuthStore,
+  type DevQuickRoleOption,
+} from '@/stores/authStore'
 
 const router = useRouter()
 const route = useRoute()
@@ -14,6 +20,67 @@ const formRef = ref<FormInstance>()
 const rememberMe = ref<boolean>(false)
 const submitError = ref<string>('')
 const submitTraceId = ref<string>('')
+const devAutoLoginOn = computed<boolean>(() => isDevAutoLoginEnabled())
+const quickRoles = ref<DevQuickRoleOption[]>([...DEFAULT_DEV_QUICK_ROLES])
+const quickLoadingUser = ref<string>('')
+
+const COST_VISIBLE_ROLES = new Set(['ROLE_GM', 'ROLE_PROC_SPEC', 'ROLE_DEPT_HEAD'])
+
+function normalizeDevAccounts(accounts: DevSandboxAccount[]): DevQuickRoleOption[] {
+  if (accounts.length === 0) {
+    return [...DEFAULT_DEV_QUICK_ROLES]
+  }
+  const map = new Map(accounts.map((a) => [a.username, a]))
+  return DEFAULT_DEV_QUICK_ROLES.map((preset) => {
+    const live = map.get(preset.username)
+    if (!live) return preset
+    return {
+      username: live.username,
+      label: live.real_name || live.name || preset.label,
+      deptTag: live.dept_name || live.dept_code || preset.deptTag,
+      maskedCost:
+        typeof live.mask_cost_price === 'boolean'
+          ? live.mask_cost_price
+          : !live.role_codes.some((r) => COST_VISIBLE_ROLES.has(r)),
+    }
+  })
+}
+
+async function handleQuickEnter(username: string): Promise<void> {
+  if (quickLoadingUser.value) {
+    return
+  }
+  submitError.value = ''
+  submitTraceId.value = ''
+  quickLoadingUser.value = username
+  try {
+    await authStore.autoLoginAs(username)
+    await router.replace(authStore.defaultRouteForTier())
+  } catch (err: unknown) {
+    if (err instanceof ApiBizError) {
+      submitError.value = err.message || '免密进入失败，请改用账号密码登录'
+      submitTraceId.value = err.traceId
+    } else if (err instanceof Error) {
+      submitError.value = err.message
+    } else {
+      submitError.value = '免密进入失败，请检查后端服务状态'
+    }
+  } finally {
+    quickLoadingUser.value = ''
+  }
+}
+
+onMounted(() => {
+  if (devAutoLoginOn.value) {
+    void listDevAccountsApi()
+      .then((list) => {
+        quickRoles.value = normalizeDevAccounts(list)
+      })
+      .catch(() => {
+        quickRoles.value = [...DEFAULT_DEV_QUICK_ROLES]
+      })
+  }
+})
 
 const form = reactive({
   username: '',
@@ -151,6 +218,33 @@ async function handleSubmit(): Promise<void> {
           <h1 class="aj-login-title">登录工作台</h1>
           <p class="aj-login-sub">员工执行层 · 部门管理检查层 · 总经理驾驶舱</p>
         </div>
+
+        <!-- 仅本地预览态展示：免密一键进入角色胶囊 -->
+        <section
+          v-if="devAutoLoginOn"
+          class="aj-dev-quick-card"
+          data-testid="dev-quick-login-panel"
+        >
+          <div class="aj-dev-quick-head">
+            <span class="aj-dev-quick-title">免密一键进入（本地预览）</span>
+            <span class="aj-pill aj-pill--success">无需密码</span>
+          </div>
+          <div class="aj-dev-quick-pills">
+            <button
+              v-for="role in quickRoles"
+              :key="role.username"
+              type="button"
+              class="aj-dev-quick-pill"
+              :class="{ 'is-primary': role.username === 'gm' }"
+              :disabled="Boolean(quickLoadingUser)"
+              :data-testid="`dev-quick-enter-${role.username}`"
+              @click="handleQuickEnter(role.username)"
+            >
+              <span>{{ role.label }}</span>
+              <span v-if="role.maskedCost" class="aj-dev-quick-mask">脱敏</span>
+            </button>
+          </div>
+        </section>
 
         <el-alert
           v-if="submitError"
@@ -316,6 +410,81 @@ async function handleSubmit(): Promise<void> {
 
 .aj-login-error {
   margin-bottom: 16px;
+}
+
+.aj-dev-quick-card {
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md, 10px);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aj-dev-quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aj-dev-quick-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.aj-dev-quick-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.aj-dev-quick-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--aj-r-full, 9999px);
+  border: 1px solid var(--aj-line-strong, #d6d2cb);
+  background-color: var(--aj-surface, #ffffff);
+  color: var(--aj-ink, #1f1f1f);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard),
+    border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard);
+}
+
+.aj-dev-quick-pill:hover:not(:disabled) {
+  border-color: var(--aj-ink, #1f1f1f);
+}
+
+.aj-dev-quick-pill.is-primary {
+  background-color: var(--aj-hero, #1c1d1f);
+  border-color: var(--aj-hero, #1c1d1f);
+  color: var(--aj-on-hero, #ffffff);
+}
+
+.aj-dev-quick-pill.is-primary:hover:not(:disabled) {
+  background-color: #333230;
+}
+
+.aj-dev-quick-pill:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.aj-dev-quick-mask {
+  font-size: 10px;
+  color: var(--aj-sun-ink, #8a6100);
+  background-color: var(--aj-sun-tint, #fff6db);
+  padding: 0 5px;
+  border-radius: 9999px;
 }
 
 .aj-login-options {

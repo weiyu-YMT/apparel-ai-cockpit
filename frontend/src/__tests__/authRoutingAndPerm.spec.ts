@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 import { createMemoryHistory } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
@@ -6,10 +6,11 @@ import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import type { AuthMeData, LoginResponseData, WorkbenchTier } from '@/api/auth'
 import * as authApi from '@/api/auth'
+import { ApiBizError } from '@/api/http'
 import { registerDirectives } from '@/directives'
 import WorkbenchLayout from '@/layouts/WorkbenchLayout.vue'
 import { createAppRouter } from '@/router'
-import { useAuthStore } from '@/stores/authStore'
+import { setDevAutoLoginOverrideForTest, useAuthStore } from '@/stores/authStore'
 import LoginView from '@/views/LoginView.vue'
 
 function makeUser(overrides: Partial<AuthMeData> = {}): AuthMeData {
@@ -40,9 +41,15 @@ function makeLoginResponse(user: AuthMeData): LoginResponseData {
 
 describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm 指令', () => {
   beforeEach(() => {
+    vi.restoreAllMocks()
+    setDevAutoLoginOverrideForTest(null)
     sessionStorage.clear()
     localStorage.clear()
     setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    setDevAutoLoginOverrideForTest(null)
   })
 
   it.each<{
@@ -319,5 +326,80 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
     await nextTick()
     expect(wrapper.find('#btn-allowed').exists()).toBe(false)
     expect(wrapper.find('#btn-denied').exists()).toBe(false)
+  })
+
+  it('开发态免密预览开启时：访问 / 自动调用 devAutoLoginApi 直达 /cockpit，且 LoginView 展示一键免密角色胶囊', async () => {
+    setDevAutoLoginOverrideForTest(true)
+    const gmUser = makeUser({
+      user_id: 301,
+      username: 'gm',
+      name: '林总',
+      dept_code: 'GM',
+      dept_name: '总经办',
+      tier_level: 'GM',
+      available_tiers: ['GM', 'MGMT', 'EMP'],
+      roles: ['ROLE_GM'],
+      perm_codes: ['cockpit:overview:read', 'cockpit:alerts:read'],
+      mask_cost_price: false,
+    })
+
+    const autoSpy = vi
+      .spyOn(authApi, 'devAutoLoginApi')
+      .mockResolvedValue(makeLoginResponse(gmUser))
+    vi.spyOn(authApi, 'listDevAccountsApi').mockResolvedValue([
+      { username: 'gm', real_name: '林总', dept_code: 'GM', role_codes: ['ROLE_GM'] },
+      {
+        username: 'designer',
+        real_name: '视觉设计师',
+        dept_code: 'VISUAL',
+        role_codes: ['ROLE_DESIGNER'],
+      },
+    ])
+
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/')
+    await router.isReady()
+
+    expect(autoSpy).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.path).toBe('/cockpit')
+
+    const authStore = useAuthStore()
+    expect(authStore.isAuthenticated).toBe(true)
+    expect(authStore.user?.username).toBe('gm')
+
+    // 主动退出后回到 /login 不被自动弹回，且显示免密一键进入面板
+    authStore.logout({ manual: true })
+    await router.push('/login')
+    expect(router.currentRoute.value.name).toBe('Login')
+
+    const loginWrapper = mount(LoginView, {
+      global: {
+        plugins: [router, ElementPlus],
+      },
+    })
+    expect(loginWrapper.find('[data-testid="dev-quick-login-panel"]').exists()).toBe(true)
+    await loginWrapper.find('[data-testid="dev-quick-enter-gm"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(router.currentRoute.value.path).toBe('/cockpit')
+    })
+  })
+
+  it('开发态免密预览开启但后端返回 403 时，优雅回退至 /login 且不触发无限循环', async () => {
+    setDevAutoLoginOverrideForTest(true)
+    const autoSpy = vi.spyOn(authApi, 'devAutoLoginApi').mockRejectedValue(
+      new ApiBizError({
+        httpStatus: 403,
+        code: 40301,
+        message: '仅开发环境开启免密预览时允许调用',
+        traceId: 'tr-dev-403',
+      }),
+    )
+
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/')
+    await router.isReady()
+
+    expect(autoSpy).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.name).toBe('Login')
   })
 })

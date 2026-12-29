@@ -13,9 +13,19 @@ export default defineConfig(({ mode }) => {
   const backendTarget = env.VITE_BACKEND_TARGET || `http://127.0.0.1:${backendPort}`
   const parsedPort = Number(env.FRONTEND_PORT || 5174)
   const devPort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 5174
+  // Strictly dev-only: production builds and Vitest always force VITE_DEV_AUTO_LOGIN='false'
+  const devAutoLoginFlag =
+    mode === 'production' || mode === 'test'
+      ? 'false'
+      : String(env.VITE_DEV_AUTO_LOGIN || 'false').trim().toLowerCase() === 'true'
+        ? 'true'
+        : 'false'
 
   return {
     plugins: [vue()],
+    define: {
+      'import.meta.env.VITE_DEV_AUTO_LOGIN': JSON.stringify(devAutoLoginFlag),
+    },
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),

@@ -59,6 +59,19 @@ export interface LoginResponseData {
 }
 
 /**
+ * 开发态免密预览账号摘要（对齐 GET /api/v1/auth/dev-accounts，不含任何密码与成本数据）
+ */
+export interface DevSandboxAccount {
+  username: string
+  real_name: string
+  dept_code: string
+  role_codes: string[]
+  name?: string
+  dept_name?: string
+  mask_cost_price?: boolean
+}
+
+/**
  * 账号密码登录并签发 JWT Bearer 令牌
  */
 export async function loginApi(payload: LoginRequest): Promise<LoginResponseData> {
@@ -70,6 +83,50 @@ export async function loginApi(payload: LoginRequest): Promise<LoginResponseData
     },
   })
   return response.data.data
+}
+
+/**
+ * 仅开发环境免密预览：免密码签发真实 HS256 JWT（生产环境 403 硬阻断）
+ */
+export async function devAutoLoginApi(username?: string): Promise<LoginResponseData> {
+  const payload = username && username.trim() ? { username: username.trim() } : {}
+  const response = await http.post<ApiResponse<LoginResponseData>>(
+    '/v1/auth/dev-auto-login',
+    payload,
+    {
+      meta: {
+        skipAuth: true,
+        skipIdempotency: true,
+        skipErrorToast: true,
+      },
+    },
+  )
+  return response.data.data
+}
+
+/**
+ * 仅开发环境免密预览：拉取可一键切换的沙盒演示账号列表（无密码/无成本数据）
+ */
+export async function listDevAccountsApi(): Promise<DevSandboxAccount[]> {
+  const response = await http.get<
+    ApiResponse<DevSandboxAccount[] | { accounts?: DevSandboxAccount[] }>
+  >('/v1/auth/dev-accounts', {
+    headers: {
+      'Cache-Control': 'no-store',
+    },
+    meta: {
+      skipAuth: true,
+      skipErrorToast: true,
+    },
+  })
+  const data = response.data.data
+  if (Array.isArray(data)) {
+    return data
+  }
+  if (data && Array.isArray(data.accounts)) {
+    return data.accounts
+  }
+  return []
 }
 
 /**

@@ -26,13 +26,23 @@ import {
   VideoCamera,
   Warning,
 } from '@element-plus/icons-vue'
-import type { WorkbenchTier } from '@/api/auth'
+import { ElMessage } from 'element-plus'
+import {
+  listDevAccountsApi,
+  type DevSandboxAccount,
+  type WorkbenchTier,
+} from '@/api/auth'
 import {
   TIER_PROFILES,
   getTierNavItems,
   type NavMenuItem,
 } from '@/config/navigation'
-import { useAuthStore } from '@/stores/authStore'
+import {
+  DEFAULT_DEV_QUICK_ROLES,
+  isDevAutoLoginEnabled,
+  useAuthStore,
+  type DevQuickRoleOption,
+} from '@/stores/authStore'
 import { useCockpitAlertStore } from '@/stores/cockpitAlertStore'
 import { useDraftRecoveryStore } from '@/stores/draftRecoveryStore'
 
@@ -45,6 +55,83 @@ const draftStore = useDraftRecoveryStore()
 const appTitle = import.meta.env.VITE_APP_TITLE || 'Atelier Jewel · 服装多渠道 AI 协同驾驶舱'
 const quickJumpVisible = ref<boolean>(false)
 const quickJumpKeyword = ref<string>('')
+const devAutoLoginOn = computed<boolean>(() => isDevAutoLoginEnabled())
+const quickRoleOptions = ref<DevQuickRoleOption[]>([...DEFAULT_DEV_QUICK_ROLES])
+const switchingRole = ref<string>('')
+
+const COST_VISIBLE_ROLES = new Set(['ROLE_GM', 'ROLE_PROC_SPEC', 'ROLE_DEPT_HEAD'])
+
+function mergeDevAccounts(accounts: DevSandboxAccount[]): DevQuickRoleOption[] {
+  if (accounts.length === 0) {
+    return [...DEFAULT_DEV_QUICK_ROLES]
+  }
+  const byUsername = new Map<string, DevSandboxAccount>()
+  for (const acc of accounts) {
+    if (acc.username) {
+      byUsername.set(acc.username, acc)
+    }
+  }
+  const ordered: DevQuickRoleOption[] = []
+  for (const preset of DEFAULT_DEV_QUICK_ROLES) {
+    const live = byUsername.get(preset.username)
+    if (live) {
+      ordered.push({
+        username: live.username,
+        label: live.real_name || live.name || preset.label,
+        deptTag: live.dept_name || live.dept_code || preset.deptTag,
+        maskedCost:
+          typeof live.mask_cost_price === 'boolean'
+            ? live.mask_cost_price
+            : !live.role_codes.some((r) => COST_VISIBLE_ROLES.has(r)),
+      })
+      byUsername.delete(preset.username)
+    } else {
+      ordered.push(preset)
+    }
+  }
+  for (const extra of byUsername.values()) {
+    if (ordered.length >= 10) break
+    ordered.push({
+      username: extra.username,
+      label: extra.real_name || extra.name || extra.username,
+      deptTag: extra.dept_name || extra.dept_code || '',
+      maskedCost:
+        typeof extra.mask_cost_price === 'boolean'
+          ? extra.mask_cost_price
+          : !extra.role_codes.some((r) => COST_VISIBLE_ROLES.has(r)),
+    })
+  }
+  return ordered
+}
+
+async function hydrateDevQuickRoles(): Promise<void> {
+  if (!devAutoLoginOn.value) {
+    return
+  }
+  try {
+    const accounts = await listDevAccountsApi()
+    quickRoleOptions.value = mergeDevAccounts(accounts)
+  } catch {
+    quickRoleOptions.value = [...DEFAULT_DEV_QUICK_ROLES]
+  }
+}
+
+async function handleQuickSwitchRole(username: string): Promise<void> {
+  if (!username || switchingRole.value) {
+    return
+  }
+  switchingRole.value = username
+  try {
+    const res = await authStore.autoLoginAs(username)
+    alertStore.reset()
+    ElMessage.success(`已免密切换为 ${res.user.name}（${res.user.username}）`)
+    await router.push(authStore.defaultRouteForTier())
+  } catch (err: unknown) {
+    ElMessage.error(err instanceof Error ? err.message : '免密切换角色失败')
+  } finally {
+    switchingRole.value = ''
+  }
+}
 
 const activeProfile = computed(() => TIER_PROFILES[authStore.activeTier])
 
@@ -134,7 +221,7 @@ function handleGlobalKeydown(ev: KeyboardEvent): void {
 }
 
 function handleLogout(): void {
-  authStore.logout()
+  authStore.logout({ manual: true })
   alertStore.reset()
   void router.push({ name: 'Login' })
 }
@@ -142,6 +229,9 @@ function handleLogout(): void {
 onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', handleGlobalKeydown)
+  }
+  if (devAutoLoginOn.value) {
+    void hydrateDevQuickRoles()
   }
 })
 
@@ -239,6 +329,29 @@ onBeforeUnmount(() => {
                   @click="handleSwitchTier(tier)"
                 >
                   切换至：{{ TIER_PROFILES[tier].label }}
+                </el-dropdown-item>
+              </template>
+              <template v-if="devAutoLoginOn">
+                <el-dropdown-item divided disabled>
+                  <span class="wb-role-switch-heading">免密切换角色（本地预览）</span>
+                </el-dropdown-item>
+                <el-dropdown-item
+                  v-for="role in quickRoleOptions"
+                  :key="`rail-role-${role.username}`"
+                  :disabled="switchingRole === role.username"
+                  @click="handleQuickSwitchRole(role.username)"
+                >
+                  <div class="wb-role-switch-row">
+                    <span>
+                      <span
+                        v-if="authStore.user.username === role.username"
+                        class="wb-role-active-dot"
+                      />
+                      {{ role.label }}
+                      <span class="wb-role-code aj-mono">{{ role.username }}</span>
+                    </span>
+                    <span v-if="role.maskedCost" class="wb-role-mask-tag">脱敏</span>
+                  </div>
                 </el-dropdown-item>
               </template>
               <el-dropdown-item divided @click="handleNavigate('/system-health')">
@@ -392,6 +505,30 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </el-dropdown-item>
+                <template v-if="devAutoLoginOn">
+                  <el-dropdown-item divided disabled>
+                    <span class="wb-role-switch-heading">免密切换角色（本地预览）</span>
+                  </el-dropdown-item>
+                  <el-dropdown-item
+                    v-for="role in quickRoleOptions"
+                    :key="`top-role-${role.username}`"
+                    :disabled="switchingRole === role.username"
+                    :data-testid="`quick-role-${role.username}`"
+                    @click="handleQuickSwitchRole(role.username)"
+                  >
+                    <div class="wb-role-switch-row">
+                      <span>
+                        <span
+                          v-if="authStore.user.username === role.username"
+                          class="wb-role-active-dot"
+                        />
+                        {{ role.label }}
+                        <span class="wb-role-code aj-mono">{{ role.username }}</span>
+                      </span>
+                      <span v-if="role.maskedCost" class="wb-role-mask-tag">脱敏</span>
+                    </div>
+                  </el-dropdown-item>
+                </template>
                 <el-dropdown-item divided @click="handleNavigate('/system-health')">
                   基础设施连通自检
                 </el-dropdown-item>
@@ -967,6 +1104,47 @@ onBeforeUnmount(() => {
   text-align: center;
   font-size: 13px;
   color: var(--aj-ink-3, #78736b);
+}
+
+.wb-role-switch-heading {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--aj-ink-3, #78736b);
+  letter-spacing: 0.02em;
+}
+
+.wb-role-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 196px;
+  font-size: 12.5px;
+}
+
+.wb-role-active-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--aj-emerald, #00a67e);
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.wb-role-code {
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--aj-ink-3, #78736b);
+}
+
+.wb-role-mask-tag {
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background-color: var(--aj-sun-tint, #fff6db);
+  color: var(--aj-sun-ink, #8a6100);
+  font-size: 10.5px;
+  font-weight: 600;
 }
 
 @media (max-width: 1440px) {
