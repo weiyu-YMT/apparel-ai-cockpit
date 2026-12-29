@@ -64,7 +64,7 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
     setActivePinia(createPinia())
   })
 
-  it('PAGE-008: 精准标红 3:4 主图缺失与 missing_skc_colors=[藏青色] (INCOMPLETE 禁上架) 并展示 COMPLETE 齐套包', async () => {
+  it('PAGE-008: 单屏分段切换（保真工作室不堆叠大表）、齐套总览 5 列精准标红缺项与跨页流转去上架', async () => {
     const authStore = useAuthStore()
     authStore.token = 'jwt-visual-asset'
     authStore.user = makeUser()
@@ -116,6 +116,7 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
       main_3x4_cnt: 2,
       skc_color_cnt: 2,
       required_skc_cnt: 2,
+      color_audit_status: 'APPROVED',
     }
 
     vi.spyOn(visualPackagesApi, 'listVisualPackages').mockResolvedValue({
@@ -124,15 +125,17 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
       page_size: 20,
       records: [incompletePkg, completePkg],
     })
-    vi.spyOn(visualPackagesApi, 'getVisualPackageDetail').mockResolvedValue({
-      ...incompletePkg,
-      main_1x1_urls_json: [{ url: 'minio://biz-assets/1x1.jpg' }],
-      main_3x4_urls_json: [],
-      white_bg_urls_json: { main: 'minio://biz-assets/wb.png' },
-      skc_color_imgs_json: { 驼色: 'minio://biz-assets/camel.jpg' },
-      detail_slices_json: [{ url: 'minio://biz-assets/d1.jpg' }],
-      required_skc_map: { CAM: '驼色', NVY: '藏青色' },
-    })
+    const getDetailSpy = vi
+      .spyOn(visualPackagesApi, 'getVisualPackageDetail')
+      .mockImplementation(async (spu) => ({
+        ...(spu === 'SPU-2026AW-089' ? completePkg : incompletePkg),
+        main_1x1_urls_json: [{ url: 'minio://biz-assets/1x1.jpg' }],
+        main_3x4_urls_json: spu === 'SPU-2026AW-089' ? [{ url: 'minio://biz-assets/3x4.jpg' }] : [],
+        white_bg_urls_json: { main: 'minio://biz-assets/wb.png' },
+        skc_color_imgs_json: { 驼色: 'minio://biz-assets/camel.jpg' },
+        detail_slices_json: [{ url: 'minio://biz-assets/d1.jpg' }],
+        required_skc_map: { CAM: '驼色', NVY: '藏青色' },
+      }))
 
     const collectSpy = vi.spyOn(visualPackagesApi, 'collectVisualPackages').mockResolvedValue({
       api_id: 'API-017',
@@ -166,7 +169,7 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
     })
 
     const router = createAppRouter(createMemoryHistory())
-    await router.push('/visual/packages')
+    await router.push('/visual/packages?spu=SPU-2026AW-088')
     await router.isReady()
 
     const wrapper = mount(VisualPackageView, {
@@ -178,10 +181,21 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
 
     try {
       await vi.waitFor(() => {
+        expect(getDetailSpy).toHaveBeenCalledWith('SPU-2026AW-088')
+      })
+
+      // 默认进入「保真工作室」单屏模式，绝不在画布下方同时堆叠全量表格，且款式队列纯中文无英文标签
+      expect(wrapper.find('[data-testid="visual-studio-workspace"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="visual-package-table"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="visual-spu-queue"]').text()).toContain('款式队列')
+      expect(wrapper.find('[data-testid="visual-spu-queue"]').text()).not.toContain('Style Rail')
+
+      // 切换至「齐套总览」单视图：5 列清爽主表精准标红 3:4 缺失与缺藏青色 SKC 图
+      await wrapper.find('[data-testid="visual-tab-overview"]').trigger('click')
+      await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="slot-3x4-SPU-2026AW-088"]').exists()).toBe(true)
       })
 
-      // TC-018: SPU-088 3:4 标红缺失，且明确渲染“缺 藏青色 SKC 图”与未齐套禁上架
       expect(wrapper.find('[data-testid="slot-3x4-SPU-2026AW-088"]').text()).toContain(
         '缺 3:4 竖版主图',
       )
@@ -189,18 +203,16 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
         '缺 藏青色 SKC 图',
       )
       expect(wrapper.find('[data-testid="package-status-SPU-2026AW-088"]').text()).toContain(
-        'INCOMPLETE · 未齐套禁上架',
+        '未齐套禁上架',
       )
-
-      // SPU-089 五槽位全绿 COMPLETE
       expect(wrapper.find('[data-testid="package-status-SPU-2026AW-089"]').text()).toContain(
-        'COMPLETE · 已齐套',
+        '已齐套',
       )
       expect(wrapper.find('[data-testid="kpi-complete-count"]').text()).toBe('1')
       expect(wrapper.find('[data-testid="kpi-incomplete-count"]').text()).toBe('1')
       expect(wrapper.text()).not.toContain('unit_cost_price')
 
-      // 回归测试：点击“补齐重扫”自动回填已有槽位与 version，补录 3:4 与藏青色后不擦除原有 1:1/白底/驼色/详情切片
+      // 回归测试：点击「补齐重扫」自动回填已有槽位与 version，补录 3:4 与藏青色后不擦除原有素材
       await wrapper.find('[data-testid="rescan-btn-SPU-2026AW-088"]').trigger('click')
       await vi.waitFor(() => {
         expect(document.body.querySelector('[data-testid="collect-3x4-url-input"]')).not.toBeNull()
@@ -235,12 +247,19 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
       expect(submittedItem?.skc_color_imgs).toHaveProperty('驼色')
       expect(submittedItem?.skc_color_imgs).toHaveProperty('藏青色')
       expect(submittedItem?.detail_slices?.length).toBe(1)
+
+      // 跨页流转：已齐套款点击「通过 · 去上架 →」携带 ?spu= 跳转至 PAGE-009
+      await wrapper.find('[data-testid="go-draft-btn-SPU-2026AW-089"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(router.currentRoute.value.path).toBe('/listings/pipeline')
+        expect(router.currentRoute.value.query.spu).toBe('SPU-2026AW-089')
+      })
     } finally {
       wrapper.unmount()
     }
   })
 
-  it('PAGE-009 (TC-020): 抖音双检拦截 (CHK-003+CHK-025 藏青色vs驼色) vs 天猫可发布，批量上架拆分导出 .xlsx 与 PATROL_BYPASS 捕获 CHK-027', async () => {
+  it('PAGE-009 (TC-020): 新建草稿按需滑出抽屉、异常优先折叠质检抽屉、已拦截 vs 可发布、批量上架导出 .xlsx 与绕过巡检 CHK-027', async () => {
     const authStore = useAuthStore()
     authStore.token = 'jwt-listing-spec'
     authStore.user = makeListingSpecUser()
@@ -309,14 +328,14 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
         items: [
           {
             key: 'qc_report',
-            label: '9. 质检报告',
+            label: '质检报告',
             passed: false,
             status: 'FAIL',
             detail: '缺失有效质检报告链接',
           },
           {
             key: 'customs_declaration',
-            label: '10. 报关单(进口)',
+            label: '进口报关单',
             passed: true,
             status: 'EXEMPT_DOMESTIC',
             detail: '国产款免报关单',
@@ -331,7 +350,7 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
         items: [
           {
             key: 'sku_color_image_match',
-            label: '3. SKU 颜色与规格图匹配',
+            label: '颜色与规格图匹配',
             passed: false,
             status: 'FAIL',
             detail: 'SKU 藏青色 所挂图片识别为 驼色',
@@ -409,10 +428,20 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
 
     try {
       await vi.waitFor(() => {
-        expect(wrapper.find('[data-testid="attr-cell-qc_report"]').exists()).toBe(true)
+        expect(wrapper.find('[data-testid="listing-status-101"]').exists()).toBe(true)
       })
 
-      // 校验抖音 12+4 双检拦截细节：CHK-003 质检报告缺失 + CHK-025 藏青色 vs 驼色错挂
+      // 主屏 5 列：被拦截行明确显示「已拦截」（绝不显示可发布），合规行显示「可发布」
+      expect(wrapper.find('[data-testid="listing-status-101"]').text()).toBe('已拦截')
+      expect(wrapper.find('[data-testid="listing-status-102"]').text()).toBe('可发布')
+      expect(wrapper.find('[data-testid="flow-back-visual-101"]').text()).toContain('回视觉台')
+
+      // 点击「查看质检」唤起异常优先折叠质检抽屉：置顶展开未通过项，将其余 14 项折叠为单行摘要
+      await wrapper.find('[data-testid="inspect-listing-btn-101"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="failed-checks-section"]').exists()).toBe(true)
+      })
+
       expect(wrapper.find('[data-testid="chk003-ticket-badge"]').text()).toContain('ALT-CHK003-01')
       expect(wrapper.find('[data-testid="chk025-ticket-badge"]').text()).toContain('ALT-CHK025-01')
       expect(wrapper.find('[data-testid="attr-cell-qc_report"]').text()).toContain(
@@ -424,6 +453,10 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
       expect(wrapper.find('[data-testid="visual-card-sku_color_image_match"]').text()).toContain(
         '驼色',
       )
+      expect(wrapper.find('[data-testid="passed-checks-collapsible"]').text()).toContain('14 项校验')
+      expect(wrapper.vm.passedChecksExpanded).toBe(false)
+      await wrapper.find('[data-testid="passed-checks-collapsible"]').trigger('click')
+      expect(wrapper.vm.passedChecksExpanded).toBe(true)
 
       // 勾选抖音(#101) + 天猫(#102) 执行批量上架 API-022
       await wrapper.find('[data-testid="select-listing-101"] input').setValue(true)
@@ -548,7 +581,7 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
     }
   })
 
-  it('PAGE-009 AI 10s 超时安全降级 (50301): 展开 4 项人工逐项核对清单且绝不假绿灯放行', async () => {
+  it('PAGE-009 跨页带参 (?spu=) 自动唤起新建草稿抽屉 & AI 10s 超时安全降级 (50301) 展开人工清单', async () => {
     const authStore = useAuthStore()
     authStore.token = 'jwt-listing-spec'
     authStore.user = makeListingSpecUser()
@@ -634,7 +667,7 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
     })
 
     const router = createAppRouter(createMemoryHistory())
-    await router.push('/listings/pipeline')
+    await router.push('/listings/pipeline?spu=SPU-2026AW-089')
     await router.isReady()
 
     const wrapper = mount(ChannelListingView, {
@@ -643,9 +676,13 @@ describe('DEV-015 PAGE-008 五槽位素材齐套库 & PAGE-009 四渠道上架�
       },
     })
 
+    // 从 PAGE-008 携带 ?spu= 到达时自动预填货号并唤起新建草稿抽屉
     await vi.waitFor(() => {
+      expect(wrapper.vm.draftDrawerVisible).toBe(true)
       expect(wrapper.find('[data-testid="select-listing-201"]').exists()).toBe(true)
     })
+    const genTextarea = wrapper.find<HTMLTextAreaElement>('[data-testid="gen-spu-codes-input"]')
+    expect(genTextarea.element.value).toBe('SPU-2026AW-089')
 
     await wrapper.find('[data-testid="select-listing-201"] input').setValue(true)
     await wrapper.find('[data-testid="run-precheck-btn"]').trigger('click')

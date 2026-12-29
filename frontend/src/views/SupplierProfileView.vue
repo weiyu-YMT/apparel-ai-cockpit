@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, getCurrentInstance, onMounted, reactive, ref } from 'vue'
-import { Edit, Plus, Refresh, Search, WarningFilled } from '@element-plus/icons-vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ArrowDown, Filter, Plus, Refresh, Search, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { ApiBizError } from '@/api/http'
 import {
@@ -24,6 +24,7 @@ import SupplierIncidentPanel, {
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
+import { formatHumanSettlement, useCrossPageFlow } from '@/utils/crossPageFlows'
 
 interface EditableSupplierForm {
   supplier_id: number | null
@@ -37,6 +38,8 @@ interface EditableSupplierForm {
   main_category: string
   weekly_capacity_qty: number
   standard_lead_days: number
+  settlement_cycle: string
+  settlement_deposit_pct: number | null
   settlement_terms_text: string
   qc_contact_info: string
   completeness_rate: number
@@ -46,7 +49,8 @@ interface EditableSupplierForm {
 }
 
 const authStore = useAuthStore()
-const currentInstance = getCurrentInstance()
+const { goToFlow, readFlowQuery } = useCrossPageFlow()
+
 const canReadProfile = computed<boolean>(() => authStore.hasPerm('supplier:profile:read'))
 const canWriteSupplier = computed<boolean>(() => authStore.hasPerm('supplier:profile:write'))
 const canAccessIncidents = computed<boolean>(() =>
@@ -59,7 +63,7 @@ const canAccessIncidents = computed<boolean>(() =>
 )
 const activeTab = ref<'profiles' | 'incidents'>(canReadProfile.value ? 'profiles' : 'incidents')
 const incidentPrefill = ref<IncidentPrefillParams | null>(null)
-const settlementTermsPlaceholder = '{"cycle": "月结30天", "deposit_pct": 30}'
+const incidentInitialKeyword = ref<string>('')
 
 const VALID_INCIDENT_TYPES = new Set<string>([
   'DELIVERY_DELAY',
@@ -71,13 +75,9 @@ const VALID_INCIDENT_TYPES = new Set<string>([
   'AFTERSALE_TIMEOUT',
 ])
 
-function readUrlQueryParam(key: string): string {
-  const globalProps = currentInstance?.appContext.config.globalProperties as
-    | { $route?: { query?: Record<string, unknown> } }
-    | undefined
-  const routeVal = globalProps?.$route?.query?.[key]
-  if (typeof routeVal === 'string' && routeVal.trim()) {
-    return routeVal.trim()
+function readCombinedQueryParam(flowQuery: Record<string, string>, key: string): string {
+  if (flowQuery[key]) {
+    return flowQuery[key]
   }
   if (typeof window !== 'undefined' && window.location.search) {
     return new URLSearchParams(window.location.search).get(key)?.trim() ?? ''
@@ -104,6 +104,10 @@ const filters = reactive({
   page_size: 20,
 })
 
+const activeExtraFilterCount = computed<number>(
+  () => (filters.profile_status ? 1 : 0) + (filters.supplier_type ? 1 : 0),
+)
+
 const hasActiveFilters = computed<boolean>(() =>
   Boolean(filters.keyword.trim() || filters.profile_status || filters.supplier_type),
 )
@@ -113,7 +117,7 @@ const tabSegmentOptions = computed<AjSegmentedOption[]>(() => {
   if (canReadProfile.value) {
     opts.push({
       value: 'profiles',
-      label: '供应商档案准入',
+      label: '供应商档案',
       count: total.value || supplierRows.value.length || undefined,
       testId: 'page006-tab-profiles',
     })
@@ -121,7 +125,7 @@ const tabSegmentOptions = computed<AjSegmentedOption[]>(() => {
   if (canAccessIncidents.value) {
     opts.push({
       value: 'incidents',
-      label: '履约异常与五大重大事项双签',
+      label: '重大事项双签',
       testId: 'page006-tab-incidents',
     })
   }
@@ -137,30 +141,27 @@ const warningSupplierCount = computed<number>(
 
 const headerSubtitle = computed<string>(() => {
   if (activeTab.value === 'incidents') {
-    return '7 类履约异常整改与 5 大重大事项串行双签（商品主管初审 → 总经理终审签批），终审前供应商主档保持原值锁定'
+    return '履约异常闭环与重大事项串行双签（商品主管初审 → 总经理终审），终审前主档原价与状态保持锁定'
   }
-  return `7 项必填准入资料核验（未达 ACTIVE 禁下单），本页 ${warningSupplierCount.value} 家存在资质缺项或营业执照到期预警`
+  return `7 项准入资料核验 · 本页 ${warningSupplierCount.value} 家存在资质缺项或到期预警`
 })
 
-// 主表列定义：settlement_terms_json 命中 RULE-036，SmartBizTable 在 maskCostPrice=true 时自动物理移除
+// 5~6 列高呼吸感供应商主表（settlement_terms_json 按 RULE-036 自动物理裁剪）
 const tableColumns = computed<SmartBizTableColumn[]>(() => [
-  { prop: 'supplier_code', label: '供应商', minWidth: 195, fixed: 'left', slotName: 'supplierInfo' },
+  { prop: 'supplier_code', label: '供应商', minWidth: 220, slotName: 'supplierInfo' },
   {
     prop: 'completeness_rate',
-    label: '7项资质完整度',
-    width: 132,
-    align: 'center',
+    label: '资质核验',
+    minWidth: 225,
     slotName: 'completeness',
   },
   {
-    prop: 'missing_fields',
-    label: '缺失资质 / 到期预警',
-    minWidth: 215,
-    slotName: 'missingFields',
+    prop: 'weekly_capacity_qty',
+    label: '产能与交期',
+    width: 155,
+    align: 'right',
+    slotName: 'capacityLead',
   },
-  { prop: 'main_category', label: '主营品类', width: 120 },
-  { prop: 'weekly_capacity_qty', label: '周产能 (件)', width: 108, align: 'right' },
-  { prop: 'standard_lead_days', label: '标准交期 (天)', width: 112, align: 'right' },
   {
     prop: 'settlement_terms_json',
     label: '结算方式与条款',
@@ -168,14 +169,12 @@ const tableColumns = computed<SmartBizTableColumn[]>(() => [
     sensitiveCost: true,
     slotName: 'settlementTerms',
   },
-  { prop: 'profile_status', label: '合作状态', width: 132, align: 'center', slotName: 'profileStatus' },
+  { prop: 'profile_status', label: '合作状态', width: 138, align: 'center', slotName: 'profileStatus' },
 ])
 
-// 周一巡检结果面板
 const runningPatrol = ref<boolean>(false)
 const patrolResult = ref<SupplierSaveAndPatrolResponse | null>(null)
 
-// 编辑抽屉状态
 const editDrawerVisible = ref<boolean>(false)
 const loadingDetail = ref<boolean>(false)
 const savingSupplier = ref<boolean>(false)
@@ -195,6 +194,8 @@ function createEmptySupplierForm(): EditableSupplierForm {
     main_category: '',
     weekly_capacity_qty: 0,
     standard_lead_days: 7,
+    settlement_cycle: '',
+    settlement_deposit_pct: null,
     settlement_terms_text: '',
     qc_contact_info: '',
     completeness_rate: 0,
@@ -227,6 +228,59 @@ function markDirty(): void {
   editDirty.value = true
 }
 
+function extractSettlementFields(raw: Record<string, unknown> | null | undefined): {
+  cycle: string
+  depositPct: number | null
+  humanText: string
+} {
+  if (!raw || typeof raw !== 'object') {
+    return { cycle: '', depositPct: null, humanText: '' }
+  }
+  const cycleRaw = raw.cycle ?? raw.settlement_cycle ?? raw.pay_cycle ?? raw.mode
+  const cycle = typeof cycleRaw === 'string' ? cycleRaw.trim() : ''
+  const depRaw = raw.deposit_pct ?? raw.deposit_rate ?? raw.prepay_rate
+  let depositPct: number | null = null
+  if (typeof depRaw === 'number' && Number.isFinite(depRaw)) {
+    depositPct = depRaw > 0 && depRaw <= 1 ? Math.round(depRaw * 100) : Math.round(depRaw)
+  } else if (typeof depRaw === 'string' && depRaw.trim()) {
+    const parsedNum = Number(depRaw.trim().replace('%', ''))
+    if (Number.isFinite(parsedNum)) {
+      depositPct = parsedNum > 0 && parsedNum <= 1 ? Math.round(parsedNum * 100) : Math.round(parsedNum)
+    }
+  }
+  return {
+    cycle,
+    depositPct,
+    humanText: formatHumanSettlement(raw),
+  }
+}
+
+function buildSettlementPayload(): Record<string, unknown> | undefined {
+  const rawText = editForm.settlement_terms_text.trim()
+  if (rawText.startsWith('{')) {
+    const parsed: unknown = JSON.parse(rawText)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+    throw new Error('invalid settlement object')
+  }
+  const cycle = editForm.settlement_cycle.trim() || rawText
+  if (!cycle && editForm.settlement_deposit_pct === null) {
+    return undefined
+  }
+  const payload: Record<string, unknown> = {}
+  if (cycle) {
+    payload.cycle = cycle
+  }
+  if (
+    typeof editForm.settlement_deposit_pct === 'number' &&
+    Number.isFinite(editForm.settlement_deposit_pct)
+  ) {
+    payload.deposit_pct = editForm.settlement_deposit_pct
+  }
+  return payload
+}
+
 function applyProfileToForm(profile: SupplierProfileItem): void {
   editForm.supplier_id = profile.id
   editForm.version = profile.version
@@ -239,10 +293,16 @@ function applyProfileToForm(profile: SupplierProfileItem): void {
   editForm.main_category = profile.main_category ?? ''
   editForm.weekly_capacity_qty = profile.weekly_capacity_qty ?? 0
   editForm.standard_lead_days = profile.standard_lead_days ?? 7
-  editForm.settlement_terms_text =
-    !authStore.maskCostPrice && profile.settlement_terms_json
-      ? JSON.stringify(profile.settlement_terms_json, null, 2)
-      : ''
+  if (!authStore.maskCostPrice && profile.settlement_terms_json) {
+    const extracted = extractSettlementFields(profile.settlement_terms_json)
+    editForm.settlement_cycle = extracted.cycle
+    editForm.settlement_deposit_pct = extracted.depositPct
+    editForm.settlement_terms_text = ''
+  } else {
+    editForm.settlement_cycle = ''
+    editForm.settlement_deposit_pct = null
+    editForm.settlement_terms_text = ''
+  }
   editForm.qc_contact_info = profile.qc_contact_info ?? ''
   editForm.completeness_rate = profile.completeness_rate
   editForm.missing_fields = [...(profile.missing_fields ?? [])]
@@ -313,17 +373,11 @@ async function handleSaveSupplier(): Promise<void> {
   }
 
   let parsedSettlementTerms: Record<string, unknown> | undefined
-  if (!authStore.maskCostPrice && editForm.settlement_terms_text.trim()) {
+  if (!authStore.maskCostPrice) {
     try {
-      const parsed: unknown = JSON.parse(editForm.settlement_terms_text)
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        parsedSettlementTerms = parsed as Record<string, unknown>
-      } else {
-        throw new Error('结算条款必须为 JSON 对象')
-      }
+      parsedSettlementTerms = buildSettlementPayload()
     } catch {
-      editFormError.value =
-        '结算方式与条款 JSON 格式不合法，例如：{"cycle":"月结30天","deposit_pct":30}'
+      editFormError.value = '结算方式与条款格式不合法，请检查后重试'
       return
     }
   }
@@ -349,7 +403,7 @@ async function handleSaveSupplier(): Promise<void> {
     qc_contact_info: editForm.qc_contact_info.trim(),
   }
 
-  // RULE-036：仅当授权查看成本时提交 settlement_terms_json；非授权角色不传该键以完整保留原条款
+  // RULE-036：仅成本授权角色提交 settlement_terms_json；非授权角色不传该键以完整保留原条款
   if (!authStore.maskCostPrice && parsedSettlementTerms !== undefined) {
     payload.settlement_terms_json = parsedSettlementTerms
   }
@@ -362,7 +416,7 @@ async function handleSaveSupplier(): Promise<void> {
           applyProfileToForm(resolved.profile)
         }
         unsavedGuard.clearSavedDraft()
-        ElMessage.success(`并发冲突已合并保存（当前版本 v${resolved.version ?? ''}）`)
+        ElMessage.success(`并发冲突已合并保存（v${resolved.version ?? ''}）`)
         void fetchSupplierList()
       },
       onConflictAdopted: (snapshot) => {
@@ -384,17 +438,17 @@ async function handleSaveSupplier(): Promise<void> {
 
     if (res.alert_ticket_no) {
       ElMessage.warning(
-        `供应商档案已保存（完整率 ${res.completeness_rate ?? 0}%），因缺项/过期已派发 CHK-NEW1 工单 ${res.alert_ticket_no}`,
+        `供应商档案已保存（完整率 ${res.completeness_rate ?? 0}%），已生成资料补齐督办单 ${res.alert_ticket_no}`,
       )
     } else {
       ElMessage.success(
-        `供应商档案 ${res.supplier_code ?? editForm.supplier_code} 已保存（完整率 ${res.completeness_rate ?? 0}% · ${res.status ?? ''}）`,
+        `供应商档案 ${res.supplier_code ?? editForm.supplier_code} 已保存（完整率 ${res.completeness_rate ?? 0}%）`,
       )
     }
     void fetchSupplierList()
   } catch (err: unknown) {
     if (err instanceof ApiBizError) {
-      editFormError.value = `[${err.code}] ${err.message}`
+      editFormError.value = err.message
     } else if (err instanceof Error) {
       editFormError.value = err.message
     } else {
@@ -415,15 +469,14 @@ async function handleRunWeeklyPatrol(): Promise<void> {
     patrolResult.value = res
     if (res.warning_items.length > 0) {
       ElMessage.warning(
-        `巡检完成：核查 ${res.checked_count} 家供应商，发现 ${res.warning_items.length} 家资料缺失/过期并派发 CHK-NEW1`,
+        `巡检完成：核查 ${res.checked_count} 家供应商，发现 ${res.warning_items.length} 家资料缺失或到期预警`,
       )
     } else {
       ElMessage.success(`巡检完成：全部 ${res.checked_count} 家供应商资质齐全有效`)
     }
     void fetchSupplierList()
   } catch (err: unknown) {
-    listError.value =
-      err instanceof ApiBizError ? `[${err.code}] ${err.message}` : '执行供应商资料完整性巡检失败'
+    listError.value = err instanceof ApiBizError ? err.message : '执行供应商资料完整性巡检失败'
   } finally {
     runningPatrol.value = false
   }
@@ -461,32 +514,47 @@ function profileBadgeStatus(status: string): BadgeStatus {
 function profileStatusLabel(status: string): string {
   switch (status) {
     case 'ACTIVE':
-      return '在合作 (ACTIVE)'
+      return '在合作'
     case 'INCOMPLETE_WARNING':
       return '资料缺失预警'
     case 'PAUSED':
       return '暂停合作'
     case 'ELIMINATED':
-      return '已淘汰 (ELIMINATED)'
+      return '已淘汰'
     default:
-      return '草稿 (DRAFT)'
+      return '草稿'
   }
+}
+
+function cleanMissingFieldLabel(raw: string): string {
+  return raw.replace(/\([a-z_]+\)/gi, '').trim()
 }
 
 function isMissingChecklistItem(matchToken: string): boolean {
   return editForm.missing_fields.some((msg) => msg.includes(matchToken))
 }
 
-onMounted(() => {
-  const tabParam = readUrlQueryParam('tab')
+onMounted(async () => {
+  const flowQuery = readFlowQuery()
+  const tabParam = readCombinedQueryParam(flowQuery, 'tab')
+  const keywordParam =
+    readCombinedQueryParam(flowQuery, 'keyword') ||
+    readCombinedQueryParam(flowQuery, 'supplier') ||
+    readCombinedQueryParam(flowQuery, 'supplier_code')
+  const supIdRaw = readCombinedQueryParam(flowQuery, 'supplier_id')
+  const supIdNum = supIdRaw ? Number(supIdRaw) : NaN
+
+  if (keywordParam) {
+    filters.keyword = keywordParam
+    incidentInitialKeyword.value = keywordParam
+  }
+
   if (tabParam === 'incidents' || !canReadProfile.value) {
     activeTab.value = 'incidents'
-    const supIdRaw = readUrlQueryParam('supplier_id')
-    const supIdNum = supIdRaw ? Number(supIdRaw) : NaN
-    const supCode = readUrlQueryParam('supplier_code')
-    const spuCode = readUrlQueryParam('spu_code')
-    const poNo = readUrlQueryParam('po_no')
-    const incTypeRaw = readUrlQueryParam('incident_type')
+    const supCode = readCombinedQueryParam(flowQuery, 'supplier_code')
+    const spuCode = readCombinedQueryParam(flowQuery, 'spu_code')
+    const poNo = readCombinedQueryParam(flowQuery, 'po_no')
+    const incTypeRaw = readCombinedQueryParam(flowQuery, 'incident_type')
     const incType = VALID_INCIDENT_TYPES.has(incTypeRaw)
       ? (incTypeRaw as SupplierIncidentType)
       : undefined
@@ -500,8 +568,16 @@ onMounted(() => {
       }
     }
   }
+
   if (canReadProfile.value) {
-    void fetchSupplierList()
+    await fetchSupplierList()
+    if (Number.isFinite(supIdNum) && supIdNum > 0 && activeTab.value === 'profiles') {
+      const matched = supplierRows.value.find((s) => s.id === supIdNum)
+      if (matched) {
+        filters.keyword = matched.supplier_code
+        await openEditDrawer(matched)
+      }
+    }
   }
 })
 
@@ -514,21 +590,18 @@ defineExpose({
   editForm,
   editDrawerVisible,
   patrolResult,
+  filters,
 })
 </script>
 
 <template>
   <section class="aj-page supplier-page" data-testid="supplier-profile-view">
-    <AjPageHeader
-      title="供应商档案与重大事项双签台账"
-      page-id="PAGE-006"
-      :subtitle="headerSubtitle"
-    >
+    <AjPageHeader title="供应商管理" :subtitle="headerSubtitle">
       <template #meta>
         <StatusBadge
           v-if="authStore.maskCostPrice"
           status="warning"
-          label="RULE-036：成本与结算条款已物理脱敏"
+          label="成本与结算条款已按权限隐藏"
           data-testid="supplier-cost-masked-tag"
         />
       </template>
@@ -538,23 +611,21 @@ defineExpose({
           <el-button
             v-perm="'supplier:profile:write'"
             plain
-            size="small"
             :icon="Refresh"
             :loading="runningPatrol"
             data-testid="run-supplier-patrol-btn"
             @click="handleRunWeeklyPatrol"
           >
-            周一资料完整性巡检 (CHK-NEW1)
+            资质完整性巡检
           </el-button>
           <el-button
             v-perm="'supplier:profile:write'"
             type="primary"
-            size="small"
             :icon="Plus"
             data-testid="create-supplier-btn"
             @click="openCreateDrawer"
           >
-            新增供应商档案
+            新增供应商
           </el-button>
         </template>
       </template>
@@ -570,9 +641,8 @@ defineExpose({
       />
     </div>
 
-    <!-- Tab 1: 供应商 7 项准入档案与巡检 -->
+    <!-- Tab 1: 供应商档案准入 -->
     <div v-if="canReadProfile && activeTab === 'profiles'" class="tab-stack">
-      <!-- 周一巡检结果预警卡片 (CHK-NEW1) -->
       <div
         v-if="patrolResult"
         class="aj-panel patrol-panel"
@@ -582,12 +652,12 @@ defineExpose({
           <div class="patrol-panel__title">
             <el-icon class="patrol-panel__icon"><WarningFilled /></el-icon>
             <span class="aj-num">
-              供应商准入巡检结果：核查 {{ patrolResult.checked_count }} 家 · 正常合作
+              资质巡检结果：核查 {{ patrolResult.checked_count }} 家 · 正常合作
               {{ patrolResult.active_count }} 家 · 缺失/过期预警
               {{ patrolResult.warning_items.length }} 家
             </span>
           </div>
-          <el-button size="small" text @click="patrolResult = null">收起</el-button>
+          <el-button text @click="patrolResult = null">收起</el-button>
         </div>
 
         <div v-if="patrolResult.warning_items.length > 0" class="patrol-warning-list">
@@ -598,13 +668,13 @@ defineExpose({
             :data-testid="`patrol-warning-${item.supplier_code}`"
           >
             <div class="patrol-warning-item__top">
-              <span class="aj-num fw-bold">{{ item.supplier_code }}</span>
+              <span class="aj-num supplier-warn-code">{{ item.supplier_code }}</span>
               <span>{{ item.supplier_name }}</span>
               <StatusBadge status="warning" :label="`完整率 ${item.completeness_rate}%`" />
               <StatusBadge
                 status="danger"
                 pulse
-                :label="`CHK-NEW1 · ${item.alert_ticket_no}`"
+                :label="`督办 ${item.alert_ticket_no}`"
               />
             </div>
             <div class="patrol-warning-item__missing">
@@ -614,7 +684,7 @@ defineExpose({
                 class="aj-pill aj-pill--danger"
               >
                 <span class="aj-pill__dot" aria-hidden="true" />
-                {{ miss }}
+                {{ cleanMissingFieldLabel(miss) }}
               </span>
             </div>
           </div>
@@ -630,50 +700,71 @@ defineExpose({
 
       <el-alert v-if="listError" type="error" show-icon :closable="false" :title="listError" />
 
-      <!-- 供应商台账主表白卡（复用 SmartBizTable 自动按 RULE-036 物理移除 settlement_terms_json 列） -->
       <div class="aj-panel sp-main-panel">
-        <div class="sp-filters">
-          <el-input
-            v-model="filters.keyword"
-            clearable
-            size="small"
-            placeholder="搜索供应商编码 / 名称 / 信用代码"
-            :prefix-icon="Search"
-            style="width: 260px"
-            @keyup.enter="handleSearch"
-          />
+        <div class="aj-toolbar-inline">
+          <div class="sp-search-group">
+            <el-input
+              v-model="filters.keyword"
+              clearable
+              placeholder="搜索供应商编码 / 名称 / 信用代码"
+              :prefix-icon="Search"
+              style="width: 280px"
+              data-testid="sp-keyword-input"
+              @keyup.enter="handleSearch"
+              @clear="handleSearch"
+            />
 
-          <el-select
-            v-model="filters.profile_status"
-            clearable
-            size="small"
-            placeholder="合作状态"
-            style="width: 170px"
-            @change="handleSearch"
-          >
-            <el-option label="在合作 (ACTIVE)" value="ACTIVE" />
-            <el-option label="资料缺失预警 (INCOMPLETE_WARNING)" value="INCOMPLETE_WARNING" />
-            <el-option label="草稿 (DRAFT)" value="DRAFT" />
-            <el-option label="暂停合作 (PAUSED)" value="PAUSED" />
-            <el-option label="已淘汰 (ELIMINATED)" value="ELIMINATED" />
-          </el-select>
+            <el-popover placement="bottom-start" :width="280" trigger="click" :teleported="false">
+              <template #reference>
+                <el-button plain data-testid="sp-filter-popover-btn">
+                  <el-icon><Filter /></el-icon>
+                  <span>
+                    筛选{{ activeExtraFilterCount > 0 ? ` · ${activeExtraFilterCount}` : '' }}
+                  </span>
+                  <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                </el-button>
+              </template>
+              <div class="filter-popover">
+                <div class="form-field">
+                  <label class="form-label">合作状态</label>
+                  <el-select
+                    v-model="filters.profile_status"
+                    clearable
+                    placeholder="全部合作状态"
+                    style="width: 100%"
+                    @change="handleSearch"
+                  >
+                    <el-option label="在合作" value="ACTIVE" />
+                    <el-option label="资料缺失预警" value="INCOMPLETE_WARNING" />
+                    <el-option label="草稿" value="DRAFT" />
+                    <el-option label="暂停合作" value="PAUSED" />
+                    <el-option label="已淘汰" value="ELIMINATED" />
+                  </el-select>
+                </div>
 
-          <el-select
-            v-model="filters.supplier_type"
-            clearable
-            size="small"
-            placeholder="新/老供应商"
-            style="width: 135px"
-            @change="handleSearch"
-          >
-            <el-option label="新供应商 (NEW)" value="NEW" />
-            <el-option label="老供应商 (EXISTING)" value="EXISTING" />
-          </el-select>
+                <div class="form-field">
+                  <label class="form-label">供应商类型</label>
+                  <el-select
+                    v-model="filters.supplier_type"
+                    clearable
+                    placeholder="全部类型"
+                    style="width: 100%"
+                    @change="handleSearch"
+                  >
+                    <el-option label="新供应商" value="NEW" />
+                    <el-option label="老供应商" value="EXISTING" />
+                  </el-select>
+                </div>
 
-          <el-button size="small" type="primary" @click="handleSearch">查询</el-button>
-          <el-button v-if="hasActiveFilters" size="small" plain @click="handleResetFilters">
-            一键清空筛选
-          </el-button>
+                <div class="filter-popover__foot">
+                  <el-button v-if="hasActiveFilters" text @click="handleResetFilters">
+                    清空筛选
+                  </el-button>
+                  <el-button type="primary" @click="handleSearch">应用</el-button>
+                </div>
+              </div>
+            </el-popover>
+          </div>
         </div>
 
         <SmartBizTable
@@ -683,7 +774,7 @@ defineExpose({
           :loading="loadingList"
           :show-mask-notice="true"
           :has-active-filters="hasActiveFilters"
-          empty-text="暂无供应商档案，请点击右上角【新增供应商档案】建档"
+          empty-text="暂无供应商档案，请点击右上角「新增供应商」建档"
           @reset-filters="handleResetFilters"
         >
           <template #supplierInfo="{ row }">
@@ -693,33 +784,35 @@ defineExpose({
                 <span class="aj-num">{{ row.supplier_code }}</span>
                 <span class="supplier-type-dot">·</span>
                 <span>{{ row.supplier_type === 'NEW' ? '新供应商' : '老供应商' }}</span>
+                <template v-if="row.main_category">
+                  <span class="supplier-type-dot">·</span>
+                  <span>{{ row.main_category }}</span>
+                </template>
               </div>
             </div>
           </template>
 
           <template #completeness="{ row }">
-            <div
-              class="completeness-ring-cell"
-              :data-testid="`completeness-ring-${row.supplier_code}`"
-            >
-              <svg class="ring-svg" viewBox="0 0 32 32" aria-hidden="true">
-                <circle cx="16" cy="16" r="13" class="ring-track" />
-                <circle
-                  cx="16"
-                  cy="16"
-                  r="13"
-                  class="ring-arc"
-                  :stroke="progressColor(Number(row.completeness_rate ?? 0))"
-                  :stroke-dasharray="2 * Math.PI * 13"
-                  :stroke-dashoffset="ringDashOffset(Number(row.completeness_rate ?? 0))"
-                />
-              </svg>
-              <span class="aj-num ring-pct">{{ Number(row.completeness_rate ?? 0) }}%</span>
-            </div>
-          </template>
+            <div class="completeness-cell">
+              <div
+                class="completeness-ring-cell"
+                :data-testid="`completeness-ring-${row.supplier_code}`"
+              >
+                <svg class="ring-svg" viewBox="0 0 32 32" aria-hidden="true">
+                  <circle cx="16" cy="16" r="13" class="ring-track" />
+                  <circle
+                    cx="16"
+                    cy="16"
+                    r="13"
+                    class="ring-arc"
+                    :stroke="progressColor(Number(row.completeness_rate ?? 0))"
+                    :stroke-dasharray="2 * Math.PI * 13"
+                    :stroke-dashoffset="ringDashOffset(Number(row.completeness_rate ?? 0))"
+                  />
+                </svg>
+                <span class="aj-num ring-pct">{{ Number(row.completeness_rate ?? 0) }}%</span>
+              </div>
 
-          <template #missingFields="{ row }">
-            <div class="missing-tags-cell">
               <StatusBadge
                 v-if="row.license_expired === true"
                 status="danger"
@@ -727,24 +820,39 @@ defineExpose({
                 label="营业执照已过期"
                 data-testid="license-expired-tag"
               />
-              <template
-                v-if="Array.isArray(row.missing_fields) && row.missing_fields.length > 0"
+              <el-popover
+                v-else-if="Array.isArray(row.missing_fields) && row.missing_fields.length > 0"
+                placement="top"
+                :width="240"
+                trigger="hover"
               >
-                <span
-                  v-for="field in row.missing_fields"
-                  :key="String(field)"
-                  class="aj-pill aj-pill--warning"
-                >
-                  <span class="aj-pill__dot" aria-hidden="true" />
-                  {{ field }}
-                </span>
-              </template>
-              <StatusBadge v-else status="success" label="7项准入资料齐全" />
+                <template #reference>
+                  <span>
+                    <StatusBadge
+                      status="warning"
+                      :label="`待补齐 ${row.missing_fields.length} 项`"
+                    />
+                  </span>
+                </template>
+                <ul class="missing-popover-list">
+                  <li v-for="field in row.missing_fields" :key="String(field)">
+                    {{ cleanMissingFieldLabel(String(field)) }}
+                  </li>
+                </ul>
+              </el-popover>
+              <StatusBadge v-else status="success" label="7项资料齐全" />
+            </div>
+          </template>
+
+          <template #capacityLead="{ row }">
+            <div class="cap-lead-cell aj-num">
+              <span class="cap-lead-main">{{ row.weekly_capacity_qty ?? 0 }} 件/周</span>
+              <span class="cap-lead-sub">交期 {{ row.standard_lead_days ?? 7 }} 天</span>
             </div>
           </template>
 
           <template #settlementTerms="{ value }">
-            <span class="aj-mono settlement-val">{{ value ? JSON.stringify(value) : '-' }}</span>
+            <span class="settlement-val">{{ formatHumanSettlement(value) }}</span>
           </template>
 
           <template #profileStatus="{ value }">
@@ -755,17 +863,27 @@ defineExpose({
           </template>
 
           <template #actions>
-            <el-table-column label="操作" width="110" fixed="right">
+            <el-table-column label="流转与操作" width="205" align="right">
               <template #default="{ row }">
-                <el-button
-                  size="small"
-                  text
-                  :icon="Edit"
-                  :data-testid="`edit-supplier-${row.supplier_code}`"
-                  @click="openEditDrawer(row as SupplierProfileItem)"
-                >
-                  {{ canWriteSupplier ? '维护档案' : '查看' }}
-                </el-button>
+                <div class="row-actions">
+                  <button
+                    type="button"
+                    class="aj-flow-link"
+                    :data-testid="`flow-po-sup-${row.supplier_code}`"
+                    @click.stop="
+                      goToFlow('/procurement/workbench', { supplier: String(row.supplier_code) })
+                    "
+                  >
+                    关联采购单 ↗
+                  </button>
+                  <el-button
+                    text
+                    :data-testid="`edit-supplier-${row.supplier_code}`"
+                    @click="openEditDrawer(row as SupplierProfileItem)"
+                  >
+                    {{ canWriteSupplier ? '维护档案' : '查看' }}
+                  </el-button>
+                </div>
               </template>
             </el-table-column>
           </template>
@@ -785,21 +903,22 @@ defineExpose({
       </div>
     </div>
 
-    <!-- Tab 2: 7 类履约异常与 5 大重大事项双签 -->
+    <!-- Tab 2: 重大事项双签与履约异常 -->
     <SupplierIncidentPanel
       v-if="canAccessIncidents && activeTab === 'incidents'"
       :suppliers="supplierRows"
       :prefill="incidentPrefill"
+      :initial-keyword="incidentInitialKeyword"
       @supplier-updated="handleSupplierUpdatedFromIncident"
     />
 
-    <!-- 供应商档案维护抽屉 (SAVE_ONE) -->
+    <!-- 供应商档案维护抽屉 -->
     <el-drawer
       v-model="editDrawerVisible"
       :title="
         editForm.supplier_id
-          ? `维护供应商档案 · ${editForm.supplier_code}`
-          : '新增供应商档案 (API-013)'
+          ? `${editForm.supplier_name || '维护供应商'} · ${editForm.supplier_code}`
+          : '新增供应商档案'
       "
       size="680px"
       data-testid="supplier-edit-drawer"
@@ -814,7 +933,6 @@ defineExpose({
             :title="editFormError"
           />
 
-          <!-- 7 项准入完整度进度环与清单 -->
           <div class="seven-item-card">
             <div class="seven-ring-box">
               <svg class="ring-svg ring-svg--lg" viewBox="0 0 32 32" aria-hidden="true">
@@ -833,7 +951,7 @@ defineExpose({
             </div>
             <div class="seven-item-card__info">
               <div class="seven-item-card__head">
-                <strong>7 项必填准入资料核查</strong>
+                <span class="seven-item-card__title">7 项必填准入资料核查</span>
                 <StatusBadge
                   :status="profileBadgeStatus(editForm.status)"
                   :label="profileStatusLabel(editForm.status)"
@@ -857,13 +975,12 @@ defineExpose({
             </div>
           </div>
 
-          <el-row :gutter="12">
+          <el-row :gutter="16">
             <el-col :xs="24" :sm="12">
               <div class="form-field">
-                <label class="form-label is-required">供应商编码 (supplier_code)</label>
+                <label class="form-label is-required">供应商编码</label>
                 <el-input
                   v-model="editForm.supplier_code"
-                  size="small"
                   :disabled="!canWriteSupplier || editForm.supplier_id !== null"
                   placeholder="如 SUP-HZ-019"
                   @input="markDirty"
@@ -875,7 +992,6 @@ defineExpose({
                 <label class="form-label is-required">供应商名称</label>
                 <el-input
                   v-model="editForm.supplier_name"
-                  size="small"
                   :disabled="!canWriteSupplier"
                   placeholder="如 杭州锦绣服饰有限公司"
                   @input="markDirty"
@@ -884,44 +1000,41 @@ defineExpose({
             </el-col>
           </el-row>
 
-          <el-row :gutter="12">
+          <el-row :gutter="16">
             <el-col :xs="24" :sm="8">
               <div class="form-field">
                 <label class="form-label">供应商类型</label>
                 <el-select
                   v-model="editForm.supplier_type"
-                  size="small"
                   :disabled="!canWriteSupplier"
                   @change="markDirty"
                 >
-                  <el-option label="新供应商 (NEW)" value="NEW" />
-                  <el-option label="老供应商 (EXISTING)" value="EXISTING" />
+                  <el-option label="新供应商" value="NEW" />
+                  <el-option label="老供应商" value="EXISTING" />
                 </el-select>
               </div>
             </el-col>
             <el-col :xs="24" :sm="16">
               <div class="form-field">
-                <label class="form-label">18 位统一社会信用代码 (credit_code)</label>
+                <label class="form-label">18 位统一社会信用代码</label>
                 <el-input
                   v-model="editForm.credit_code"
-                  size="small"
                   :disabled="!canWriteSupplier"
-                  placeholder="18位大写字母/数字，全库查重 (40903)"
+                  placeholder="18位大写字母或数字，全库自动查重"
                   @input="markDirty"
                 />
               </div>
             </el-col>
           </el-row>
 
-          <el-row :gutter="12">
+          <el-row :gutter="16">
             <el-col :xs="24" :sm="14">
               <div class="form-field">
-                <label class="form-label">营业执照附件 URL（每行一个）</label>
+                <label class="form-label">营业执照附件链接（每行一个）</label>
                 <el-input
                   v-model="editForm.license_urls_text"
                   type="textarea"
                   :rows="2"
-                  size="small"
                   :disabled="!canWriteSupplier"
                   placeholder="https://oss.local/biz-assets/license-019.pdf"
                   @input="markDirty"
@@ -930,11 +1043,10 @@ defineExpose({
             </el-col>
             <el-col :xs="24" :sm="10">
               <div class="form-field">
-                <label class="form-label">营业执照到期日 (YYYY-MM-DD)</label>
+                <label class="form-label">营业执照到期日</label>
                 <el-input
                   v-model="editForm.license_expire_date"
                   type="date"
-                  size="small"
                   :disabled="!canWriteSupplier"
                   @input="markDirty"
                 />
@@ -942,13 +1054,12 @@ defineExpose({
             </el-col>
           </el-row>
 
-          <el-row :gutter="12">
+          <el-row :gutter="16">
             <el-col :xs="24" :sm="8">
               <div class="form-field">
                 <label class="form-label">主营品类</label>
                 <el-input
                   v-model="editForm.main_category"
-                  size="small"
                   :disabled="!canWriteSupplier"
                   placeholder="如 女装双面呢大衣"
                   @input="markDirty"
@@ -960,7 +1071,6 @@ defineExpose({
                 <label class="form-label">周标准产能 (件)</label>
                 <el-input-number
                   v-model="editForm.weekly_capacity_qty"
-                  size="small"
                   :min="0"
                   :disabled="!canWriteSupplier"
                   controls-position="right"
@@ -974,7 +1084,6 @@ defineExpose({
                 <label class="form-label">标准交期 (天)</label>
                 <el-input-number
                   v-model="editForm.standard_lead_days"
-                  size="small"
                   :min="1"
                   :disabled="!canWriteSupplier"
                   controls-position="right"
@@ -986,35 +1095,62 @@ defineExpose({
           </el-row>
 
           <div class="form-field">
-            <label class="form-label">质检联系人与联系方式 (qc_contact_info)</label>
+            <label class="form-label">质检联系人与联系方式</label>
             <el-input
               v-model="editForm.qc_contact_info"
-              size="small"
               :disabled="!canWriteSupplier"
               placeholder="如 张质检 / 企微号"
               @input="markDirty"
             />
           </div>
 
-          <!-- RULE-036：仅成本授权角色可见并编辑 settlement_terms_json -->
+          <!-- 仅成本授权角色可见并编辑结算条款 -->
           <div
             v-if="!authStore.maskCostPrice"
-            class="form-field"
+            class="settlement-edit-box"
             data-testid="supplier-settlement-terms-section"
           >
-            <label class="form-label">
-              结算方式与商业条款 JSON (settlement_terms_json · 仅总经理与采购负责人可见)
-            </label>
-            <el-input
-              v-model="editForm.settlement_terms_text"
-              type="textarea"
-              :rows="3"
-              size="small"
-              :disabled="!canWriteSupplier"
-              :placeholder="settlementTermsPlaceholder"
-              data-testid="supplier-settlement-terms-input"
-              @input="markDirty"
-            />
+            <div class="settlement-edit-box__title">
+              结算方式与商业条款（仅总经理与采购负责人可见）
+            </div>
+            <el-row :gutter="16">
+              <el-col :xs="24" :sm="14">
+                <div class="form-field">
+                  <label class="form-label">结算周期</label>
+                  <el-select
+                    v-model="editForm.settlement_cycle"
+                    filterable
+                    allow-create
+                    default-first-option
+                    :disabled="!canWriteSupplier"
+                    placeholder="如 月结 30 天"
+                    style="width: 100%"
+                    data-testid="supplier-settlement-terms-input"
+                    @change="markDirty"
+                  >
+                    <el-option label="月结 30 天" value="月结30天" />
+                    <el-option label="月结 45 天" value="月结45天" />
+                    <el-option label="月结 60 天" value="月结60天" />
+                    <el-option label="货到 15 天结" value="货到15天结" />
+                    <el-option label="款到发货" value="款到发货" />
+                  </el-select>
+                </div>
+              </el-col>
+              <el-col :xs="24" :sm="10">
+                <div class="form-field">
+                  <label class="form-label">定金比例 (%)</label>
+                  <el-input-number
+                    v-model="editForm.settlement_deposit_pct"
+                    :min="0"
+                    :max="100"
+                    :disabled="!canWriteSupplier"
+                    controls-position="right"
+                    style="width: 100%"
+                    @change="markDirty"
+                  />
+                </div>
+              </el-col>
+            </el-row>
           </div>
           <el-alert
             v-else
@@ -1022,23 +1158,36 @@ defineExpose({
             show-icon
             :closable="false"
             data-testid="supplier-settlement-masked-notice"
-            title="结算方式与条款 (settlement_terms_json) 受 RULE-036 权限保护已隐藏；保存其他资料时系统将自动保留库中原条款不被清空。"
+            title="结算方式与商业条款已按岗位权限隐藏；保存其他资料时系统自动保留原条款。"
           />
         </div>
       </el-skeleton>
 
       <template #footer>
         <div class="drawer-footer">
-          <el-button @click="editDrawerVisible = false">关闭</el-button>
-          <el-button
-            v-if="canWriteSupplier"
-            type="primary"
-            :loading="savingSupplier"
-            data-testid="save-supplier-btn"
-            @click="handleSaveSupplier"
-          >
-            保存并计算 7 项完整率 (API-013)
-          </el-button>
+          <div>
+            <button
+              v-if="editForm.supplier_code"
+              type="button"
+              class="aj-flow-link"
+              data-testid="supplier-drawer-flow-po"
+              @click="goToFlow('/procurement/workbench', { supplier: editForm.supplier_code })"
+            >
+              关联采购单 ↗
+            </button>
+          </div>
+          <div class="drawer-footer__btns">
+            <el-button @click="editDrawerVisible = false">关闭</el-button>
+            <el-button
+              v-if="canWriteSupplier"
+              type="primary"
+              :loading="savingSupplier"
+              data-testid="save-supplier-btn"
+              @click="handleSaveSupplier"
+            >
+              保存并核验资质完整率
+            </el-button>
+          </div>
         </div>
       </template>
     </el-drawer>
@@ -1054,7 +1203,7 @@ defineExpose({
 .tab-stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 }
 
 .patrol-panel {
@@ -1062,7 +1211,7 @@ defineExpose({
   background-color: var(--aj-sun-tint, #fff6db);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .patrol-panel__head {
@@ -1074,8 +1223,8 @@ defineExpose({
 .patrol-panel__title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  gap: 8px;
+  font-size: var(--aj-fs-body, 14px);
   font-weight: 600;
   color: var(--aj-sun-ink, #8a6100);
 }
@@ -1088,17 +1237,17 @@ defineExpose({
 .patrol-warning-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .patrol-warning-item {
-  padding: 10px 14px;
-  border-radius: 12px;
+  padding: 12px 16px;
+  border-radius: var(--aj-r-lg, 16px);
   background-color: var(--aj-surface, #ffffff);
   border: 1px solid var(--aj-line, #e6e3de);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .patrol-warning-item__top {
@@ -1106,7 +1255,11 @@ defineExpose({
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: var(--aj-fs-body, 14px);
+}
+
+.supplier-warn-code {
+  font-weight: 600;
 }
 
 .patrol-warning-item__missing {
@@ -1118,14 +1271,27 @@ defineExpose({
 .sp-main-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 20px;
 }
 
-.sp-filters {
+.sp-search-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
+}
+
+.filter-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px;
+}
+
+.filter-popover__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .supplier-cell {
@@ -1135,21 +1301,28 @@ defineExpose({
 }
 
 .supplier-cell__name {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--aj-fs-body, 14px);
+  font-weight: 400;
   color: var(--aj-ink, #1f1f1f);
 }
 
 .supplier-cell__sub {
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
+  gap: 6px;
+  font-size: var(--aj-fs-caption, 12px);
   color: var(--aj-ink-3, #78736b);
 }
 
 .supplier-type-dot {
   color: var(--aj-line-strong, #d6d2cb);
+}
+
+.completeness-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .completeness-ring-cell {
@@ -1184,25 +1357,50 @@ defineExpose({
 }
 
 .ring-pct {
-  font-size: 13px;
+  font-size: var(--aj-fs-body, 14px);
   font-weight: 600;
   color: var(--aj-ink, #1f1f1f);
 }
 
-.missing-tags-cell {
+.missing-popover-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: var(--aj-fs-caption, 12px);
+  color: var(--aj-ink, #1f1f1f);
+  line-height: 1.6;
+}
+
+.cap-lead-cell {
   display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cap-lead-main {
+  font-size: var(--aj-fs-body, 14px);
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.cap-lead-sub {
+  font-size: var(--aj-fs-caption, 12px);
+  color: var(--aj-ink-3, #78736b);
 }
 
 .settlement-val {
-  font-size: 12px;
-  color: var(--aj-ink-2, #5f5a53);
+  font-size: var(--aj-fs-body, 14px);
+  font-weight: 400;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .sp-pagination {
-  margin-top: 6px;
+  margin-top: 4px;
   display: flex;
   justify-content: flex-end;
 }
@@ -1210,15 +1408,15 @@ defineExpose({
 .edit-body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .seven-item-card {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 14px 16px;
-  border-radius: 12px;
+  padding: 16px 20px;
+  border-radius: var(--aj-r-lg, 16px);
   background-color: var(--aj-surface-sunken, #f6f5f2);
   border: 1px solid var(--aj-line, #e6e3de);
 }
@@ -1235,7 +1433,7 @@ defineExpose({
 
 .seven-ring-val {
   position: absolute;
-  font-size: 13px;
+  font-size: var(--aj-fs-body, 14px);
   font-weight: 600;
   color: var(--aj-ink, #1f1f1f);
 }
@@ -1250,8 +1448,13 @@ defineExpose({
 .seven-item-card__head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: 10px;
+}
+
+.seven-item-card__title {
+  font-size: var(--aj-fs-card, 15px);
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .seven-item-tags {
@@ -1260,14 +1463,30 @@ defineExpose({
   flex-wrap: wrap;
 }
 
+.settlement-edit-box {
+  padding: 16px 18px;
+  border-radius: var(--aj-r-lg, 16px);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  border: 1px solid var(--aj-line, #e6e3de);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settlement-edit-box__title {
+  font-size: var(--aj-fs-body, 14px);
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
 .form-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .form-label {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
   font-weight: 500;
   color: var(--aj-ink-2, #5f5a53);
 }
@@ -1279,11 +1498,15 @@ defineExpose({
 
 .drawer-footer {
   display: flex;
-  justify-content: flex-end;
-  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
-.fw-bold {
-  font-weight: 600;
+.drawer-footer__btns {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 </style>

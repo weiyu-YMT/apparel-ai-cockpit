@@ -193,10 +193,13 @@ describe('DEV-013 PAGE-005 直播排期资料提报与准入审核台', () => {
       expect(wrapper.html()).toContain('SPU-2026AW-092')
     })
 
-    // 1. 矩阵正确展示准入通过、产能同步与 CHK-054 退回原因
+    // 1. 主从分栏渲染正确：已准入行展示「播后追单 →」，退回行展示「去主档补齐 ↗」
+    expect(wrapper.find('.aj-master-detail').exists()).toBe(true)
     expect(wrapper.find('[data-testid="capacity-synced-SPU-2026AW-088"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="audit-status-SPU-2026AW-088"]').text()).toContain('准入通过')
+    expect(wrapper.find('[data-testid="flow-reorder-SPU-2026AW-088"]').text()).toContain('播后追单')
     expect(wrapper.find('[data-testid="audit-status-SPU-2026AW-092"]').text()).toContain('退回补齐')
+    expect(wrapper.find('[data-testid="flow-fix-spu-SPU-2026AW-092"]').text()).toContain('去主档补齐')
     expect(wrapper.find('[data-testid="chk054-ticket-SPU-2026AW-092"]').text()).toContain(
       'TKT-CHK054-20261225',
     )

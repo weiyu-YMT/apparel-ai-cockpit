@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { Check, Close, Delete, Plus, Promotion, WarningFilled } from '@element-plus/icons-vue'
+import { Check, Close, Delete, Plus, Promotion } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import {
   extractDualLoopCloseError,
@@ -16,11 +16,19 @@ import {
   type AlertWorkflowAction,
 } from '@/api/alerts'
 import AjChannelChip from '@/components/AjChannelChip.vue'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import SlaCountdownBadge from '@/components/SlaCountdownBadge.vue'
 import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import { isSensitiveCostProp } from '@/utils/costMasking'
+import {
+  formatHumanTime,
+  resolveAlertSourceRoute,
+  useCrossPageFlow,
+} from '@/utils/crossPageFlows'
+
+type ActionStageKey = 'supervise' | 'rectify' | 'review'
 
 const props = withDefaults(
   defineProps<{
@@ -39,6 +47,7 @@ const emit = defineEmits<{
 }>()
 
 const authStore = useAuthStore()
+const { goToFlow } = useCrossPageFlow()
 
 const drawerVisible = computed<boolean>({
   get: () => props.modelValue,
@@ -48,8 +57,10 @@ const drawerVisible = computed<boolean>({
 const loading = ref<boolean>(false)
 const loadError = ref<string>('')
 const ticket = ref<AlertTicketItem | null>(null)
+const historyExpanded = ref<boolean>(false)
+const activeActionStage = ref<ActionStageKey>('supervise')
 
-// 1. 督办表单 (API-004)
+// 1. 督办表单
 const superviseSubmitting = ref<boolean>(false)
 const supervise42201Error = ref<string>('')
 const superviseError = ref<string>('')
@@ -60,7 +71,7 @@ const superviseForm = reactive({
   sla_deadline: '',
 })
 
-// 2. 整改提交表单 (API-008 SUBMIT_RECTIFY)
+// 2. 整改提交表单
 const rectifySubmitting = ref<boolean>(false)
 const rectifyDirty = ref<boolean>(false)
 const rectify42206Error = ref<string>('')
@@ -72,7 +83,7 @@ const rectifyForm = reactive({
   linked_script_id: null as number | null,
 })
 
-// 3. 复核与双签闭环表单 (API-008 APPROVE_CLOSE / REJECT_REOPEN / ARCHIVE_FALSE_POSITIVE)
+// 3. 复核与双签闭环表单
 const reviewSubmitting = ref<boolean>(false)
 const review40303Error = ref<string>('')
 const review40304Error = ref<string>('')
@@ -100,6 +111,10 @@ const isTerminalTicket = computed<boolean>(() => {
   const st = ticket.value?.ticket_status ?? ''
   return st === 'CLOSED' || st === 'FALSE_POSITIVE_ARCHIVED'
 })
+
+const canSupervise = computed<boolean>(
+  () => !isTerminalTicket.value && authStore.hasPerm('cockpit:alerts:supervise'),
+)
 
 const canSubmitRectify = computed<boolean>(() => {
   const st = ticket.value?.ticket_status ?? ''
@@ -135,7 +150,7 @@ const minRequiredScreenshots = computed<number>(() => {
 })
 
 /**
- * RULE-001 / TC-004 前端严格防自审拦截：当前登录人 == 工单整改责任人时禁用复核按钮并亮红提示
+ * 防自审职责分离：提交整改责任人本人禁用复核闭环按钮
  */
 const isSelfAssignee = computed<boolean>(() => {
   const uid = authStore.user?.user_id
@@ -151,13 +166,104 @@ const hasAnyReviewPerm = computed<boolean>(() =>
   ]),
 )
 
-const safeEvidenceEntries = computed<Array<{ key: string; value: string }>>(() => {
+const canReview = computed<boolean>(() => !isTerminalTicket.value && hasAnyReviewPerm.value)
+
+const availableStageOptions = computed<AjSegmentedOption[]>(() => {
+  const list: AjSegmentedOption[] = []
+  if (canSupervise.value) {
+    list.push({ value: 'supervise', label: '下发督办', testId: 'stage-tab-supervise' })
+  }
+  if (canSubmitRectify.value) {
+    list.push({ value: 'rectify', label: '提交整改', testId: 'stage-tab-rectify' })
+  }
+  if (canReview.value) {
+    list.push({ value: 'review', label: '复核消警', testId: 'stage-tab-review' })
+  }
+  return list
+})
+
+function resolveDefaultActionStage(t: AlertTicketItem | null): ActionStageKey {
+  const st = t?.ticket_status ?? ''
+  if (st === 'PENDING_REVIEW' && canReview.value) {
+    return 'review'
+  }
+  if (canSupervise.value) {
+    return 'supervise'
+  }
+  if (canSubmitRectify.value) {
+    return 'rectify'
+  }
+  if (canReview.value) {
+    return 'review'
+  }
+  return 'supervise'
+}
+
+const sourceFlowTarget = computed(() => {
+  const t = ticket.value
+  if (!t) return null
+  return resolveAlertSourceRoute(t.rule_code, t.target_entity_type, t.target_entity_key)
+})
+
+const EVIDENCE_KEY_LABELS: Record<string, string> = {
+  channel: '所属渠道',
+  channel_code: '所属渠道',
+  platform: '投放渠道',
+  tag_composition: '吊牌标准成分',
+  claimed: '线上页面文案',
+  standard: '基线标准',
+  expected: '基线标准',
+  actual: '线上实采快照',
+  online: '线上页面快照',
+  price: '当前标价',
+  floor_price: '控价底线',
+  spu_code: '款号',
+}
+
+interface VisualDiffPair {
+  baselineLabel: string
+  baselineValue: string
+  onlineLabel: string
+  onlineValue: string
+}
+
+const visualDiffPair = computed<VisualDiffPair | null>(() => {
+  const snap = ticket.value?.ai_evidence_snapshot_json
+  if (!snap || typeof snap !== 'object') {
+    return null
+  }
+  const obj = snap as Record<string, unknown>
+  const baselineKey = ['tag_composition', 'standard', 'expected', 'floor_price'].find(
+    (k) => k in obj && !(authStore.maskCostPrice && isSensitiveCostProp(k)),
+  )
+  const onlineKey = ['claimed', 'actual', 'online', 'price'].find(
+    (k) => k in obj && !(authStore.maskCostPrice && isSensitiveCostProp(k)),
+  )
+  if (!baselineKey || !onlineKey) {
+    return null
+  }
+  return {
+    baselineLabel: EVIDENCE_KEY_LABELS[baselineKey] ?? '基线标准',
+    baselineValue: String(obj[baselineKey] ?? '—'),
+    onlineLabel: EVIDENCE_KEY_LABELS[onlineKey] ?? '线上快照',
+    onlineValue: String(obj[onlineKey] ?? '—'),
+  }
+})
+
+const safeEvidenceEntries = computed<Array<{ key: string; label: string; value: string }>>(() => {
   const snap = ticket.value?.ai_evidence_snapshot_json
   if (!snap || typeof snap !== 'object') {
     return []
   }
-  const out: Array<{ key: string; value: string }> = []
+  const hiddenPairKeys = visualDiffPair.value
+    ? new Set(['tag_composition', 'standard', 'expected', 'floor_price', 'claimed', 'actual', 'online', 'price', 'channel', 'channel_code'])
+    : new Set(['channel', 'channel_code'])
+
+  const out: Array<{ key: string; label: string; value: string }> = []
   for (const [key, val] of Object.entries(snap)) {
+    if (hiddenPairKeys.has(key)) {
+      continue
+    }
     if (authStore.maskCostPrice && isSensitiveCostProp(key)) {
       continue
     }
@@ -167,7 +273,7 @@ const safeEvidenceEntries = computed<Array<{ key: string; value: string }>>(() =
         : typeof val === 'object'
           ? JSON.stringify(val)
           : String(val)
-    out.push({ key, value: text })
+    out.push({ key, label: EVIDENCE_KEY_LABELS[key] ?? key, value: text })
   }
   return out
 })
@@ -216,17 +322,17 @@ const timelineRows = computed<TimelineRow[]>(() => {
   const list: TimelineRow[] = [
     {
       avatar: '系',
-      time: (t.created_at || '').slice(5, 16).replace('T', ' ') || '已触发',
+      time: formatHumanTime(t.created_at),
       actor: '风控巡检',
-      action: `${t.rule_code} 触发异常告警（聚合 ×${t.hit_count}）`,
+      action: `触发异常预警${t.hit_count > 1 ? `（累计命中 ${t.hit_count} 次）` : ''}`,
       tone: t.severity_level === 'HIGH' ? 'danger' : 'neutral',
     },
   ]
   if (t.gm_supervised_flag) {
     list.push({
       avatar: '督',
-      time: (t.updated_at || '').slice(5, 16).replace('T', ' ') || '已督办',
-      actor: '总经理/主管',
+      time: formatHumanTime(t.updated_at),
+      actor: '管理层督办',
       action: t.supervise_instruction || '已下发企微督办指令',
       tone: 'danger',
     })
@@ -234,8 +340,8 @@ const timelineRows = computed<TimelineRow[]>(() => {
   if (t.rectify_summary) {
     list.push({
       avatar: (t.resp_user_name || '责').slice(0, 1),
-      time: (t.updated_at || '').slice(5, 16).replace('T', ' ') || '已整改',
-      actor: t.resp_user_name || `UID#${t.assignee_user_id}`,
+      time: formatHumanTime(t.updated_at),
+      actor: t.resp_user_name || '责任人',
       action: `已提交整改（凭证 ${t.rectify_attachments_json.length} 张）`,
       tone: 'success',
     })
@@ -243,17 +349,17 @@ const timelineRows = computed<TimelineRow[]>(() => {
   if (t.reviewer_user_id) {
     list.push({
       avatar: '审',
-      time: (t.updated_at || '').slice(5, 16).replace('T', ' ') || '已初审',
-      actor: `主管 UID#${t.reviewer_user_id}`,
-      action: '第 1 棒部门主管初审已签章',
+      time: formatHumanTime(t.updated_at),
+      actor: '部门主管',
+      action: '第 1 棒初审已签章',
       tone: 'success',
     })
   }
   if (t.compliance_reviewer_id || t.closed_at) {
     list.push({
       avatar: '合',
-      time: (t.closed_at || t.updated_at || '').slice(5, 16).replace('T', ' ') || '已闭环',
-      actor: t.compliance_reviewer_id ? `合规 UID#${t.compliance_reviewer_id}` : '复核人',
+      time: formatHumanTime(t.closed_at || t.updated_at),
+      actor: t.compliance_reviewer_id ? '合规专员' : '复核人',
       action: '复核通过并完成消警闭环',
       tone: 'success',
     })
@@ -290,6 +396,7 @@ function resetErrorsAndForms(): void {
   review42207Error.value = ''
   reviewError.value = ''
   dualSignPendingNotice.value = ''
+  historyExpanded.value = false
   superviseForm.supervise_comment = ''
   superviseForm.assignee_user_id = null
   superviseForm.sla_deadline = ''
@@ -299,6 +406,7 @@ function resetErrorsAndForms(): void {
   rectifyDirty.value = false
   reviewForm.comment = ''
   reviewForm.linked_script_id = null
+  activeActionStage.value = resolveDefaultActionStage(ticket.value)
 }
 
 async function refreshTicketDetail(targetNo: string): Promise<void> {
@@ -309,6 +417,10 @@ async function refreshTicketDetail(targetNo: string): Promise<void> {
     ticket.value = latest
     if (latest.rule_code === 'CHK-021' && rectifyForm.attachment_urls.length < 2) {
       rectifyForm.attachment_urls = ['', '']
+    }
+    const availableKeys = availableStageOptions.value.map((o) => o.value)
+    if (availableKeys.length > 0 && !availableKeys.includes(activeActionStage.value)) {
+      activeActionStage.value = resolveDefaultActionStage(latest)
     }
   } catch (err: unknown) {
     loadError.value = err instanceof Error ? err.message : '加载工单详情失败'
@@ -345,6 +457,14 @@ function removeAttachmentSlot(idx: number): void {
   rectifyDirty.value = true
 }
 
+function handleJumpSource(): void {
+  if (!sourceFlowTarget.value) {
+    return
+  }
+  drawerVisible.value = false
+  void goToFlow(sourceFlowTarget.value.path, sourceFlowTarget.value.query)
+}
+
 async function handleSuperviseSubmit(): Promise<void> {
   if (!ticket.value) {
     return
@@ -355,7 +475,7 @@ async function handleSuperviseSubmit(): Promise<void> {
 
   const comment = superviseForm.supervise_comment.trim()
   if (comment.length < 2) {
-    superviseError.value = '请填写不少于 2 个字的督办指令说明'
+    superviseError.value = '请填写不少于 2 个字的督办说明'
     return
   }
 
@@ -379,9 +499,9 @@ async function handleSuperviseSubmit(): Promise<void> {
         },
       },
     )
-    superviseSuccessMsg.value = `督办指令已生效（责任人：${res.assignee_name} · 企微推送：${res.im_push_status} · 截止：${res.sla_deadline}）`
+    superviseSuccessMsg.value = `督办已下发给 ${res.assignee_name}（企微通知：${res.im_push_status} · 截止 ${formatHumanTime(res.sla_deadline)}）`
     superviseForm.supervise_comment = ''
-    ElMessage.success(`工单 ${currentNo} 督办成功，企微实时卡片已触发`)
+    ElMessage.success('督办指令已下发并同步企微通知')
     await refreshTicketDetail(currentNo)
     if (ticket.value) {
       emit('updated', ticket.value)
@@ -431,7 +551,7 @@ async function handleSubmitRectify(): Promise<void> {
     )
     rectifyDirty.value = false
     rectifyUnsavedGuard.clearSavedDraft()
-    ElMessage.success(`工单 ${currentNo} 已提交整改留痕，进入待复核队列`)
+    ElMessage.success('整改凭证已提交，进入待复核队列')
     await refreshTicketDetail(currentNo)
     if (ticket.value) {
       emit('updated', ticket.value)
@@ -447,7 +567,7 @@ async function handleSubmitRectify(): Promise<void> {
       rectify42207Error.value = dualLoopErr
       return
     }
-    rectifyError.value = err instanceof Error ? err.message : '提交整改复核失败'
+    rectifyError.value = err instanceof Error ? err.message : '提交整改失败'
   } finally {
     rectifySubmitting.value = false
   }
@@ -467,7 +587,7 @@ async function handleReviewAction(
   dualSignPendingNotice.value = ''
 
   if (isSelfAssignee.value) {
-    review40303Error.value = '职责分离 (RULE-001 / 40303)：提交整改人禁止本人自审复核或归档'
+    review40303Error.value = '职责分离要求：整改提交人不可自审复核或归档'
     return
   }
 
@@ -494,11 +614,10 @@ async function handleReviewAction(
     )
     if (res.dual_sign_pending) {
       dualSignPendingNotice.value =
-        res.note ||
-        `第 1 棒部门主管初审已签章，待合规专员 (${res.pending_role || 'ROLE_COMPLIANCE'}) 完成第 2 棒双签消警！`
+        res.note || '第 1 棒部门主管初审已签章，待合规专员完成第 2 棒复核消警。'
       ElMessage.warning(dualSignPendingNotice.value)
     } else {
-      ElMessage.success(`工单 ${currentNo} 复核动作 (${action}) 已生效 -> ${res.current_status}`)
+      ElMessage.success('工单复核已生效')
     }
     reviewForm.comment = ''
     await refreshTicketDetail(currentNo)
@@ -536,62 +655,68 @@ async function handleReviewAction(
 <template>
   <el-drawer
     v-model="drawerVisible"
-    :title="`${ticket?.ticket_no || ticketNo || ''} · ${ticket?.rule_code || 'PAGE-003'} 督办双签`"
-    size="720px"
+    :title="ticket?.check_title || '异常工单处理'"
+    size="680px"
     data-testid="alert-supervise-drawer"
   >
     <div v-if="loading && !ticket" class="loading-tip">正在加载异常工单详情...</div>
-    <el-alert v-if="loadError" :title="loadError" type="error" show-icon style="margin-bottom: 12px" />
+    <el-alert v-if="loadError" :title="loadError" type="error" show-icon style="margin-bottom: 14px" />
 
     <div v-if="ticket" class="drawer-body" data-testid="alert-drawer-content">
-      <!-- 顶部工单抬头与 4 步炭黑闭环步进条 -->
+      <!-- 顶部简洁摘要卡：风险胶囊 + SLA + 源单据跨页直达 + 4 步进度条（合一吸收双签状态） -->
       <section class="ticket-header-card">
         <div class="header-top-row">
           <div class="code-line">
-            <strong class="aj-mono drawer-ticket-no" data-testid="drawer-ticket-no">
-              {{ ticket.ticket_no }}
-            </strong>
-            <span class="aj-pill aj-pill--muted aj-num">
-              {{ ticket.rule_code }}<template v-if="ticket.orig_no"> / {{ ticket.orig_no }}</template>
-            </span>
+            <SlaCountdownBadge
+              :severity-level="ticket.severity_level"
+              :sla-deadline="ticket.sla_deadline"
+              :is-overdue="ticket.is_overdue"
+              :ticket-status="ticket.ticket_status"
+              compact
+            />
             <AjChannelChip v-if="evidenceChannel" :channel="evidenceChannel" size="sm" />
-            <span class="aj-pill aj-pill--muted">{{ ticket.dept_name }}</span>
-            <span
-              v-if="ticket.hit_count > 1"
-              class="aj-pill aj-pill--warning aj-num"
-              data-testid="drawer-hit-count-badge"
-            >
-              防风暴聚合 ×{{ ticket.hit_count }}
-            </span>
+            <StatusBadge
+              :status="statusToBadge(ticket.ticket_status)"
+              :label="formatAlertStatusLabel(ticket.ticket_status)"
+              data-testid="drawer-ticket-status"
+            />
           </div>
-          <StatusBadge
-            :status="statusToBadge(ticket.ticket_status)"
-            :label="formatAlertStatusLabel(ticket.ticket_status)"
-            data-testid="drawer-ticket-status"
-          />
+
+          <button
+            v-if="sourceFlowTarget"
+            type="button"
+            class="aj-flow-link aj-flow-link--accent"
+            data-testid="drawer-source-flow-btn"
+            @click="handleJumpSource"
+          >
+            {{ sourceFlowTarget.label }} ↗
+          </button>
         </div>
 
-        <div class="sla-row">
-          <SlaCountdownBadge
-            :severity-level="ticket.severity_level"
-            :sla-deadline="ticket.sla_deadline"
-            :is-overdue="ticket.is_overdue"
-            :ticket-status="ticket.ticket_status"
-          />
-          <span class="aj-section-sub">
-            责任人：<strong>{{ ticket.resp_user_name || `UID#${ticket.assignee_user_id}` }}</strong>
-            · 对象：<code class="aj-mono">{{ ticket.target_entity_key }}</code> · v{{ ticket.version }}
-          </span>
+        <p class="error-summary-text">{{ ticket.error_summary }}</p>
+
+        <div class="meta-line">
+          <span class="aj-mono" data-testid="drawer-ticket-no">{{ ticket.ticket_no }}</span>
+          <span>·</span>
+          <span>{{ ticket.dept_name }}</span>
+          <span>·</span>
+          <span>责任人 {{ ticket.resp_user_name || '待指派' }}</span>
+          <span>·</span>
+          <span class="aj-mono">{{ ticket.target_entity_key }}</span>
         </div>
 
-        <!-- 4-Step Horizontal Charcoal Stepper -->
-        <div class="aj-flow-stepper" aria-label="工单闭环进度">
+        <!-- 4 步水平进度条（双签规则时直接承载第 1 棒初审与第 2 棒合规二签进度） -->
+        <div
+          class="aj-flow-stepper"
+          :data-testid="requiresDualSign ? 'dual-sign-progress' : 'ticket-flow-stepper'"
+          aria-label="工单闭环进度"
+        >
           <div
             class="aj-flow-step"
             :class="{ 'is-done': activeFlowStep > 1, 'is-active': activeFlowStep === 1 }"
           >
             <span class="step-mark">{{ activeFlowStep > 1 ? '✓' : '1' }}</span>
-            <span>1. 红灯触发</span>
+            <span>触发</span>
           </div>
           <span class="step-arrow" aria-hidden="true">→</span>
           <div
@@ -599,47 +724,62 @@ async function handleReviewAction(
             :class="{ 'is-done': activeFlowStep > 2, 'is-active': activeFlowStep === 2 }"
           >
             <span class="step-mark">{{ activeFlowStep > 2 ? '✓' : '2' }}</span>
-            <span>2. 责任人整改</span>
+            <span>整改</span>
           </div>
           <span class="step-arrow" aria-hidden="true">→</span>
           <div
             class="aj-flow-step"
-            :class="{ 'is-done': activeFlowStep > 3, 'is-active': activeFlowStep === 3 }"
+            :class="{ 'is-done': dualSignStep1Done || activeFlowStep > 3, 'is-active': activeFlowStep === 3 }"
+            data-testid="dual-step-1"
           >
-            <span class="step-mark">{{ activeFlowStep > 3 ? '✓' : '3' }}</span>
-            <span>3. 主管初审</span>
+            <span class="step-mark">{{ dualSignStep1Done || activeFlowStep > 3 ? '✓' : '3' }}</span>
+            <span>主管初审</span>
           </div>
           <span class="step-arrow" aria-hidden="true">→</span>
           <div
             class="aj-flow-step"
-            :class="{ 'is-done': activeFlowStep > 4, 'is-active': activeFlowStep === 4 }"
+            :class="{ 'is-done': dualSignStep2Done || activeFlowStep > 4, 'is-active': activeFlowStep === 4 }"
+            data-testid="dual-step-2"
           >
-            <span class="step-mark">{{ activeFlowStep > 4 ? '✓' : '4' }}</span>
-            <span>{{ requiresDualSign ? '4. 合规二签消警' : '4. 复核闭环' }}</span>
+            <span class="step-mark">{{ dualSignStep2Done || activeFlowStep > 4 ? '✓' : '4' }}</span>
+            <span>{{ requiresDualSign ? '合规二签消警' : '复核闭环' }}</span>
           </div>
         </div>
 
-        <p class="error-summary-text">{{ ticket.error_summary }}</p>
-        <p v-if="ticket.error_detail" class="aj-section-sub">{{ ticket.error_detail }}</p>
+        <div v-if="dualSignPendingNotice" class="warn-banner" data-testid="dual-sign-pending-banner">
+          {{ dualSignPendingNotice }}
+        </div>
 
         <div
           v-if="ticket.gm_supervised_flag && ticket.supervise_instruction"
           class="gm-directive-box"
           data-testid="drawer-gm-instruction"
         >
-          <strong>总经理/主管督办指令：</strong>{{ ticket.supervise_instruction }}
+          <span>督办指令：{{ ticket.supervise_instruction }}</span>
         </div>
       </section>
 
-      <!-- AI 预检证据快照（纯文本安全渲染，0 成本字段） -->
-      <section v-if="safeEvidenceEntries.length > 0" class="section-card">
+      <!-- 双卡直观对比（吊牌/基线标准 vs 线上当前快照） -->
+      <section v-if="visualDiffPair || safeEvidenceEntries.length > 0" class="section-card">
         <div class="section-head-row">
-          <strong class="section-title-text">AI 预检证据快照</strong>
-          <span class="aj-pill aj-pill--violet">AI 预检</span>
+          <span class="section-title-text">异常比对核验</span>
+          <span class="aj-pill aj-pill--violet">AI 预检对照</span>
         </div>
-        <div class="evidence-grid">
+
+        <div v-if="visualDiffPair" class="diff-pair-grid">
+          <div class="diff-tile diff-tile--baseline">
+            <span class="diff-tile__label">{{ visualDiffPair.baselineLabel }}</span>
+            <span class="diff-tile__val">{{ visualDiffPair.baselineValue }}</span>
+          </div>
+          <div class="diff-tile diff-tile--online">
+            <span class="diff-tile__label">{{ visualDiffPair.onlineLabel }}</span>
+            <span class="diff-tile__val">{{ visualDiffPair.onlineValue }}</span>
+          </div>
+        </div>
+
+        <div v-if="safeEvidenceEntries.length > 0" class="evidence-grid">
           <div v-for="entry in safeEvidenceEntries" :key="entry.key" class="evidence-item">
-            <span class="evidence-key aj-mono">{{ entry.key }}</span>
+            <span class="evidence-key">{{ entry.label }}</span>
             <span class="evidence-val">{{ entry.value }}</span>
           </div>
         </div>
@@ -651,10 +791,10 @@ async function handleReviewAction(
         class="section-card"
       >
         <div class="section-head-row">
-          <strong class="section-title-text">整改前后凭证留痕</strong>
+          <span class="section-title-text">整改前后凭证</span>
           <StatusBadge
             status="success"
-            :label="`已校验 ${ticket.rectify_attachments_json.length} 张凭证`"
+            :label="`已上传 ${ticket.rectify_attachments_json.length} 张`"
           />
         </div>
         <p v-if="ticket.rectify_summary" class="rectify-summary-text">
@@ -667,278 +807,267 @@ async function handleReviewAction(
             class="evidence-shot-card"
           >
             <span class="aj-pill aj-pill--muted">
-              {{ idx === 0 ? '整改前凭证' : idx === 1 ? '整改后凭证' : `补充凭证 #${idx + 1}` }}
+              {{ idx === 0 ? '整改前' : idx === 1 ? '整改后' : `补充 #${idx + 1}` }}
             </span>
             <span class="evidence-shot-url aj-mono">{{ url }}</span>
           </div>
         </div>
       </section>
 
-      <!-- CHK-021 / CHK-011 两步双签进度卡 -->
-      <section v-if="requiresDualSign" class="section-card" data-testid="dual-sign-progress">
-        <div class="section-head-row">
-          <span class="section-title-with-ic">
-            <el-icon class="warn-ic"><WarningFilled /></el-icon>
-            <strong class="section-title-text">
-              高风险双签消警进度 ({{ ticket.rule_code }} · 主管初审 + 合规专员双签缺一不可)
-            </strong>
-          </span>
-        </div>
-        <div class="dual-sign-steps">
-          <div class="dual-step" :class="{ 'is-done': dualSignStep1Done }" data-testid="dual-step-1">
-            <span class="step-num">第 1 棒</span>
-            <strong>部门主管初审</strong>
-            <span class="step-state">
-              {{ dualSignStep1Done ? `已签章 (UID#${ticket.reviewer_user_id})` : '待部门主管初审' }}
-            </span>
-          </div>
-          <span class="step-arrow" aria-hidden="true">→</span>
-          <div class="dual-step" :class="{ 'is-done': dualSignStep2Done }" data-testid="dual-step-2">
-            <span class="step-num">第 2 棒</span>
-            <strong>合规专员复核消警</strong>
-            <span class="step-state">
-              {{ dualSignStep2Done ? `已双签 (UID#${ticket.compliance_reviewer_id})` : '待合规专员双签' }}
-            </span>
-          </div>
-        </div>
-        <div v-if="dualSignPendingNotice" class="warn-banner" data-testid="dual-sign-pending-banner">
-          {{ dualSignPendingNotice }}
-        </div>
-      </section>
+      <!-- 单行可折叠流转记录（默认收起，保持抽屉清爽） -->
+      <section v-if="timelineRows.length > 0" class="history-collapse-wrap">
+        <button
+          type="button"
+          class="aj-collapsible-bar aj-collapsible-bar--sunken history-toggle-btn"
+          data-testid="drawer-history-toggle"
+          @click="historyExpanded = !historyExpanded"
+        >
+          <span class="history-toggle-label">流转记录 ({{ timelineRows.length }})</span>
+          <span class="history-toggle-caret">{{ historyExpanded ? '收起 ▾' : '展开 ▸' }}</span>
+        </button>
 
-      <!-- 过程与双签时间线 -->
-      <section v-if="timelineRows.length > 0" class="section-card">
-        <strong class="section-title-text">过程与双签时间线</strong>
-        <div class="aj-timeline">
+        <div v-if="historyExpanded" class="history-list" data-testid="drawer-history-list">
           <div v-for="(item, idx) in timelineRows" :key="idx" class="aj-timeline-row">
             <span class="aj-timeline-avatar" :class="`is-${item.tone}`">{{ item.avatar }}</span>
             <span class="aj-timeline-time aj-num">{{ item.time }}</span>
-            <strong class="aj-timeline-actor">{{ item.actor }}</strong>
+            <span class="aj-timeline-actor">{{ item.actor }}</span>
             <span class="aj-timeline-action">{{ item.action }}</span>
           </div>
         </div>
       </section>
 
-      <!-- Section 1: 总经理 / 部门主管一键督办 (API-004) -->
+      <!-- 单步聚焦审批区：每次仅渲染当前选中的唯一操作表单 -->
       <section
-        v-if="!isTerminalTicket"
-        v-perm="'cockpit:alerts:supervise'"
-        class="section-card"
-        data-testid="drawer-supervise-section"
+        v-if="!isTerminalTicket && availableStageOptions.length > 0"
+        class="section-card action-focus-card"
+        data-testid="drawer-focused-action-card"
       >
         <div class="section-head-row">
-          <span class="section-title-with-ic">
-            <el-icon><Promotion /></el-icon>
-            <strong class="section-title-text">总经理 / 部门主管一键督办 (API-004 · 同步推企微)</strong>
-          </span>
-        </div>
-        <div v-if="supervise42201Error" class="error-banner-red" data-testid="alert-42201-banner">
-          <strong>42201 红灯当日窗口拦截：</strong>{{ supervise42201Error }}
-        </div>
-        <el-alert v-if="superviseError" :title="superviseError" type="error" show-icon />
-        <div v-if="superviseSuccessMsg" class="success-banner" data-testid="supervise-success-banner">
-          {{ superviseSuccessMsg }}
+          <span class="section-title-text">当前处理节点</span>
+          <AjSegmented
+            v-if="availableStageOptions.length > 1"
+            v-model="activeActionStage"
+            :options="availableStageOptions"
+            size="sm"
+            aria-label="切换工单处理阶段"
+            data-testid="drawer-stage-tabs"
+          />
         </div>
 
-        <el-form label-position="top" size="small">
-          <el-form-item label="督办指令说明（2~500 字，必填）" required>
-            <el-input
-              v-model="superviseForm.supervise_comment"
-              type="textarea"
-              :rows="2"
-              placeholder="例如：请视觉组今日 18:00 前完成详情页吊牌成分整改并提交双图，合规专员复核消警"
-              data-testid="supervise-comment-input"
-            />
-          </el-form-item>
-          <div class="two-col">
-            <el-form-item label="转派责任人 ID (可选)">
+        <!-- Stage A: 督办表单 -->
+        <div
+          v-if="activeActionStage === 'supervise' && canSupervise"
+          class="stage-form-body"
+          data-testid="drawer-supervise-section"
+        >
+          <div v-if="supervise42201Error" class="error-banner-red" data-testid="alert-42201-banner">
+            {{ supervise42201Error }}
+          </div>
+          <el-alert v-if="superviseError" :title="superviseError" type="error" show-icon />
+          <div v-if="superviseSuccessMsg" class="success-banner" data-testid="supervise-success-banner">
+            {{ superviseSuccessMsg }}
+          </div>
+
+          <el-form label-position="top">
+            <el-form-item label="督办指令（必填，将同步推送企微提醒）" required>
+              <el-input
+                v-model="superviseForm.supervise_comment"
+                type="textarea"
+                :rows="3"
+                placeholder="请输入具体整改要求与完成时限..."
+                data-testid="supervise-comment-input"
+              />
+            </el-form-item>
+            <div class="two-col">
+              <el-form-item label="转派责任人编号（可选）">
+                <el-input-number
+                  v-model="superviseForm.assignee_user_id"
+                  :min="1"
+                  :controls="false"
+                  placeholder="留空沿用当前责任人"
+                  style="width: 100%"
+                />
+              </el-form-item>
+              <el-form-item label="调整截止时限（可选）">
+                <el-input
+                  v-model="superviseForm.sla_deadline"
+                  placeholder="如 2026-12-25T21:00:00+08:00"
+                  data-testid="supervise-sla-input"
+                />
+              </el-form-item>
+            </div>
+            <el-button
+              type="primary"
+              :icon="Promotion"
+              :loading="superviseSubmitting"
+              data-testid="submit-supervise-btn"
+              @click="handleSuperviseSubmit"
+            >
+              下发督办并通知企微
+            </el-button>
+          </el-form>
+        </div>
+
+        <!-- Stage B: 责任人提交整改 -->
+        <div
+          v-else-if="activeActionStage === 'rectify' && canSubmitRectify"
+          class="stage-form-body"
+          data-testid="drawer-rectify-section"
+        >
+          <div v-if="minRequiredScreenshots > 0" class="warn-banner" data-testid="rectify-evidence-hint">
+            <span v-if="isChk021">
+              高风险成分核对项需上传改前与改后至少 2 张截图凭证，缺图将无法提交。
+            </span>
+            <span v-else>
+              高风险预警项需上传至少 1 张整改留痕截图凭证。
+            </span>
+          </div>
+          <div v-if="rectify42206Error" class="error-banner-red" data-testid="alert-42206-banner">
+            {{ rectify42206Error }}
+          </div>
+          <div v-if="rectify42207Error" class="error-banner-red" data-testid="alert-42207-rectify-banner">
+            {{ rectify42207Error }}
+          </div>
+          <el-alert v-if="rectifyError" :title="rectifyError" type="error" show-icon />
+
+          <el-form label-position="top">
+            <el-form-item label="整改说明（简述改前问题与修改结果）" required>
+              <el-input
+                v-model="rectifyForm.comment"
+                type="textarea"
+                :rows="3"
+                placeholder="请填写整改动作与核验结果（建议不少于 10 字）"
+                data-testid="rectify-comment-input"
+                @input="rectifyDirty = true"
+              />
+            </el-form-item>
+
+            <el-form-item label="整改留痕截图链接">
+              <div class="attachment-list">
+                <div
+                  v-for="(_, idx) in rectifyForm.attachment_urls"
+                  :key="idx"
+                  class="attachment-row"
+                >
+                  <el-input
+                    v-model="rectifyForm.attachment_urls[idx]"
+                    :placeholder="idx === 0 ? '整改前截图链接' : '整改后截图链接'"
+                    :data-testid="`rectify-attachment-${idx}`"
+                    @input="rectifyDirty = true"
+                  />
+                  <el-button
+                    :icon="Delete"
+                    circle
+                    plain
+                    type="danger"
+                    :disabled="rectifyForm.attachment_urls.length <= 1"
+                    @click="removeAttachmentSlot(idx)"
+                  />
+                </div>
+                <el-button plain :icon="Plus" @click="addAttachmentSlot">
+                  追加凭证
+                </el-button>
+              </div>
+            </el-form-item>
+
+            <el-form-item v-if="isChk036" label="关联客服标准话术编号（可选）">
               <el-input-number
-                v-model="superviseForm.assignee_user_id"
+                v-model="rectifyForm.linked_script_id"
                 :min="1"
                 :controls="false"
-                placeholder="留空沿用当前责任人"
-                style="width: 100%"
+                data-testid="chk036-rectify-script-input"
+                @change="rectifyDirty = true"
               />
             </el-form-item>
-            <el-form-item label="调整 SLA 截止时间 ISO (红灯严禁跨当日窗口)">
-              <el-input
-                v-model="superviseForm.sla_deadline"
-                placeholder="如 2026-12-25T21:00:00+08:00"
-                data-testid="supervise-sla-input"
-              />
-            </el-form-item>
-          </div>
-          <el-button
-            type="primary"
-            :icon="Promotion"
-            :loading="superviseSubmitting"
-            data-testid="submit-supervise-btn"
-            @click="handleSuperviseSubmit"
-          >
-            下发督办指令并推送企微
-          </el-button>
-        </el-form>
-      </section>
 
-      <!-- Section 2: 责任人整改留痕提交 (API-008 SUBMIT_RECTIFY) -->
-      <section v-if="canSubmitRectify" class="section-card" data-testid="drawer-rectify-section">
-        <strong class="section-title-text">责任人提交整改凭证 (API-008 SUBMIT_RECTIFY)</strong>
-        <div v-if="minRequiredScreenshots > 0" class="warn-banner" data-testid="rectify-evidence-hint">
-          <strong v-if="isChk021">
-            防打假高风险项 (CHK-021)：必须上传改前 + 改后至少 2 张截图凭证，缺图将被 42206 硬拦截！
-          </strong>
-          <strong v-else>
-            红灯高风险项：必须上传至少 1 张整改留痕截图凭证 (42206)！
-          </strong>
-        </div>
-        <div v-if="rectify42206Error" class="error-banner-red" data-testid="alert-42206-banner">
-          <strong>42206 整改凭证缺失拦截：</strong>{{ rectify42206Error }}
-        </div>
-        <div v-if="rectify42207Error" class="error-banner-red" data-testid="alert-42207-rectify-banner">
-          <strong>42207 CHK-036 双闭环前置校验：</strong>{{ rectify42207Error }}
-        </div>
-        <el-alert v-if="rectifyError" :title="rectifyError" type="error" show-icon />
-
-        <el-form label-position="top" size="small">
-          <el-form-item label="整改说明（须详述改前/改后动作，建议 >= 10 字）" required>
-            <el-input
-              v-model="rectifyForm.comment"
-              type="textarea"
-              :rows="2"
-              placeholder="请填写整改动作与复检结果（不少于 10 字）"
-              data-testid="rectify-comment-input"
-              @input="rectifyDirty = true"
-            />
-          </el-form-item>
-
-          <el-form-item label="整改留痕截图 URL（改前 / 改后凭证）">
-            <div class="attachment-list">
-              <div
-                v-for="(_, idx) in rectifyForm.attachment_urls"
-                :key="idx"
-                class="attachment-row"
-              >
-                <el-input
-                  v-model="rectifyForm.attachment_urls[idx]"
-                  :placeholder="idx === 0 ? '改前截图 URL (https://...)' : '改后截图 URL (https://...)'"
-                  :data-testid="`rectify-attachment-${idx}`"
-                  @input="rectifyDirty = true"
-                />
-                <el-button
-                  :icon="Delete"
-                  circle
-                  plain
-                  type="danger"
-                  :disabled="rectifyForm.attachment_urls.length <= 1"
-                  @click="removeAttachmentSlot(idx)"
-                />
-              </div>
-              <el-button size="small" plain :icon="Plus" @click="addAttachmentSlot">
-                追加截图凭证
-              </el-button>
-            </div>
-          </el-form-item>
-
-          <el-form-item v-if="isChk036" label="CHK-036 关联已审核标准话术 ID (可选)">
-            <el-input-number
-              v-model="rectifyForm.linked_script_id"
-              :min="1"
-              :controls="false"
-              data-testid="chk036-rectify-script-input"
-              @change="rectifyDirty = true"
-            />
-          </el-form-item>
-
-          <el-button
-            type="primary"
-            :icon="Check"
-            :loading="rectifySubmitting"
-            data-testid="submit-rectify-btn"
-            @click="handleSubmitRectify"
-          >
-            提交整改并送主管复核
-          </el-button>
-        </el-form>
-      </section>
-
-      <!-- Section 3: 主管 / 合规专员 / 总经理复核与双签闭环 (API-008) -->
-      <section
-        v-if="!isTerminalTicket && hasAnyReviewPerm"
-        class="section-card"
-        data-testid="drawer-review-section"
-      >
-        <strong class="section-title-text">主管 / 合规专员复核与闭环销号 (RULE-001 防自审)</strong>
-
-        <div v-if="isSelfAssignee" class="error-banner-red" data-testid="self-review-block-banner">
-          <strong>职责分离 (RULE-001 / 40303)：</strong>
-          提交整改人禁止本人自审复核或误报归档，已自动禁用复核按钮！请由部门主管或合规专员登录复核。
-        </div>
-
-        <div v-if="review40303Error" class="error-banner-red" data-testid="alert-40303-banner">
-          <strong>40303 防自审拦截：</strong>{{ review40303Error }}
-        </div>
-        <div v-if="review40304Error" class="error-banner-red" data-testid="alert-40304-banner">
-          <strong>40304 合规双签拦截：</strong>{{ review40304Error }}
-        </div>
-        <div v-if="review42206Error" class="error-banner-red" data-testid="alert-42206-review-banner">
-          <strong>42206 整改凭证校验失败：</strong>{{ review42206Error }}
-        </div>
-        <div v-if="review42207Error" class="error-banner-red" data-testid="alert-42207-banner">
-          <strong>42207 CHK-036 双闭环未满足（须生效标准话术 + 后道仓管已签收）：</strong>
-          {{ review42207Error }}
-        </div>
-        <el-alert v-if="reviewError" :title="reviewError" type="error" show-icon />
-
-        <el-form label-position="top" size="small">
-          <el-form-item v-if="isChk036" label="CHK-036 关联已审核标准话术 ID (双闭环必填)">
-            <el-input-number
-              v-model="reviewForm.linked_script_id"
-              :min="1"
-              :controls="false"
-              data-testid="chk036-review-script-input"
-            />
-          </el-form-item>
-          <el-form-item label="复核意见 / 驳回原因 / 误报归档说明">
-            <el-input
-              v-model="reviewForm.comment"
-              type="textarea"
-              :rows="2"
-              placeholder="复核通过意见；驳回或误报归档时请填写具体原因"
-              data-testid="review-comment-input"
-            />
-          </el-form-item>
-          <div class="review-btn-row">
-            <el-button
-              plain
-              :icon="Close"
-              :disabled="isSelfAssignee"
-              :loading="reviewSubmitting"
-              data-testid="reject-reopen-btn"
-              @click="handleReviewAction('REJECT_REOPEN')"
-            >
-              驳回重改
-            </el-button>
-            <el-button
-              plain
-              :disabled="isSelfAssignee"
-              :loading="reviewSubmitting"
-              data-testid="archive-fp-btn"
-              @click="handleReviewAction('ARCHIVE_FALSE_POSITIVE')"
-            >
-              误报归档
-            </el-button>
             <el-button
               type="primary"
               :icon="Check"
-              :disabled="isSelfAssignee"
-              :loading="reviewSubmitting"
-              data-testid="approve-close-btn"
-              @click="handleReviewAction('APPROVE_CLOSE')"
+              :loading="rectifySubmitting"
+              data-testid="submit-rectify-btn"
+              @click="handleSubmitRectify"
             >
-              {{ requiresDualSign ? '合规二签通过并消警' : '复核通过闭环' }}
+              提交整改送审
             </el-button>
+          </el-form>
+        </div>
+
+        <!-- Stage C: 主管 / 合规复核消警 -->
+        <div
+          v-else-if="activeActionStage === 'review' && canReview"
+          class="stage-form-body"
+          data-testid="drawer-review-section"
+        >
+          <div v-if="isSelfAssignee" class="error-banner-red" data-testid="self-review-block-banner">
+            职责分离保护：提交整改人不可本人自审，请由部门主管或合规专员复核消警。
           </div>
-        </el-form>
+          <div v-if="review40303Error" class="error-banner-red" data-testid="alert-40303-banner">
+            {{ review40303Error }}
+          </div>
+          <div v-if="review40304Error" class="error-banner-red" data-testid="alert-40304-banner">
+            {{ review40304Error }}
+          </div>
+          <div v-if="review42206Error" class="error-banner-red" data-testid="alert-42206-review-banner">
+            {{ review42206Error }}
+          </div>
+          <div v-if="review42207Error" class="error-banner-red" data-testid="alert-42207-banner">
+            {{ review42207Error }}
+          </div>
+          <el-alert v-if="reviewError" :title="reviewError" type="error" show-icon />
+
+          <el-form label-position="top">
+            <el-form-item v-if="isChk036" label="关联客服标准话术编号（次品闭环必填）">
+              <el-input-number
+                v-model="reviewForm.linked_script_id"
+                :min="1"
+                :controls="false"
+                data-testid="chk036-review-script-input"
+              />
+            </el-form-item>
+
+            <el-form-item label="复核意见">
+              <el-input
+                v-model="reviewForm.comment"
+                type="textarea"
+                :rows="3"
+                placeholder="填写复核通过意见、驳回重改原因或误报说明..."
+                data-testid="review-comment-input"
+              />
+            </el-form-item>
+
+            <div class="review-btn-row">
+              <el-button
+                plain
+                :icon="Close"
+                :disabled="isSelfAssignee"
+                :loading="reviewSubmitting"
+                data-testid="reject-reopen-btn"
+                @click="handleReviewAction('REJECT_REOPEN')"
+              >
+                驳回重改
+              </el-button>
+              <el-button
+                plain
+                :disabled="isSelfAssignee"
+                :loading="reviewSubmitting"
+                data-testid="archive-fp-btn"
+                @click="handleReviewAction('ARCHIVE_FALSE_POSITIVE')"
+              >
+                误报归档
+              </el-button>
+              <el-button
+                type="primary"
+                :icon="Check"
+                :disabled="isSelfAssignee"
+                :loading="reviewSubmitting"
+                data-testid="approve-close-btn"
+                @click="handleReviewAction('APPROVE_CLOSE')"
+              >
+                {{ requiresDualSign ? '签章通过并消警' : '复核通过闭环' }}
+              </el-button>
+            </div>
+          </el-form>
+        </div>
       </section>
     </div>
   </el-drawer>
@@ -947,25 +1076,25 @@ async function handleReviewAction(
 <style scoped>
 .loading-tip {
   color: var(--aj-ink-3);
-  font-size: 13px;
-  padding: 12px 0;
+  font-size: 14px;
+  padding: 16px 0;
 }
 
 .drawer-body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 20px;
 }
 
 .ticket-header-card,
 .section-card {
-  padding: 16px 18px;
+  padding: 20px 24px;
   border-radius: var(--aj-r-lg);
   border: 1px solid var(--aj-line);
   background-color: var(--aj-surface);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .ticket-header-card {
@@ -973,36 +1102,42 @@ async function handleReviewAction(
 }
 
 .header-top-row,
-.section-head-row,
-.sla-row {
+.section-head-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
-.code-line,
-.section-title-with-ic {
+.code-line {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.drawer-ticket-no {
-  font-size: 14px;
+.error-summary-text {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
   color: var(--aj-ink);
+  line-height: 1.55;
+}
+
+.meta-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--aj-ink-3);
 }
 
 .section-title-text {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--aj-ink);
-}
-
-.warn-ic {
-  color: var(--aj-sun-ink);
 }
 
 .aj-flow-stepper {
@@ -1010,7 +1145,7 @@ async function handleReviewAction(
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  padding: 8px 10px;
+  padding: 10px 12px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-surface);
   border: 1px solid var(--aj-line);
@@ -1019,7 +1154,7 @@ async function handleReviewAction(
 .aj-flow-step {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 28px;
   padding: 0 10px;
   border-radius: var(--aj-r-full);
@@ -1039,8 +1174,8 @@ async function handleReviewAction(
 }
 
 .step-mark {
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .step-arrow {
@@ -1048,31 +1183,65 @@ async function handleReviewAction(
   font-size: 12px;
 }
 
-.error-summary-text {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--aj-ink);
-  line-height: 1.55;
-}
-
 .gm-directive-box {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-risk-high-tint);
   border: 1px solid rgba(229, 72, 77, 0.24);
   color: var(--aj-risk-high-ink);
   font-size: 13px;
+  line-height: 1.55;
+}
+
+.diff-pair-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.diff-tile {
+  padding: 14px 16px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diff-tile--baseline {
+  background-color: var(--aj-surface-sunken);
+}
+
+.diff-tile--online {
+  background-color: var(--aj-risk-high-tint);
+  border-color: rgba(229, 72, 77, 0.24);
+}
+
+.diff-tile__label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--aj-ink-3);
+}
+
+.diff-tile--online .diff-tile__label {
+  color: var(--aj-risk-high-ink);
+}
+
+.diff-tile__val {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--aj-ink);
+  line-height: 1.5;
 }
 
 .evidence-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 8px;
+  gap: 10px;
 }
 
 .evidence-item {
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-surface-sunken);
   border: 1px solid var(--aj-line);
@@ -1082,22 +1251,22 @@ async function handleReviewAction(
 }
 
 .evidence-key {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--aj-ink-3);
 }
 
 .evidence-val {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 400;
   color: var(--aj-ink);
   word-break: break-word;
 }
 
 .rectify-summary-text {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--aj-ink-2);
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .evidence-cards-grid {
@@ -1107,7 +1276,7 @@ async function handleReviewAction(
 }
 
 .evidence-shot-card {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-surface-sunken);
   border: 1px solid var(--aj-line);
@@ -1118,64 +1287,49 @@ async function handleReviewAction(
 }
 
 .evidence-shot-url {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--aj-ink-2);
   word-break: break-all;
 }
 
-.dual-sign-steps {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.dual-step {
-  flex: 1;
-  min-width: 180px;
-  padding: 12px 14px;
-  border-radius: var(--aj-r-md);
-  border: 1px solid var(--aj-line);
-  background-color: var(--aj-surface-sunken);
+.history-collapse-wrap {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 10px;
+}
+
+.history-toggle-btn {
+  width: 100%;
+  text-align: left;
+}
+
+.history-toggle-label {
   font-size: 13px;
+  font-weight: 500;
   color: var(--aj-ink);
 }
 
-.dual-step.is-done {
-  border-color: rgba(0, 166, 126, 0.32);
-  background-color: var(--aj-emerald-tint);
-  color: var(--aj-emerald-ink);
-}
-
-.step-num {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--aj-ink-3);
-}
-
-.dual-step.is-done .step-num {
-  color: var(--aj-emerald-ink);
-}
-
-.step-state {
+.history-toggle-caret {
   font-size: 12px;
+  font-weight: 500;
   color: var(--aj-ink-2);
 }
 
-.aj-timeline {
+.history-list {
+  padding: 14px 16px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .aj-timeline-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--aj-ink-2);
 }
 
@@ -1189,8 +1343,8 @@ async function handleReviewAction(
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   flex-shrink: 0;
 }
 
@@ -1207,70 +1361,80 @@ async function handleReviewAction(
 }
 
 .aj-timeline-time {
-  color: var(--aj-ink-3);
   font-size: 12px;
-  white-space: nowrap;
+  color: var(--aj-ink-3);
+  min-width: 82px;
 }
 
 .aj-timeline-actor {
+  font-weight: 500;
   color: var(--aj-ink);
-  white-space: nowrap;
 }
 
 .aj-timeline-action {
   color: var(--aj-ink-2);
 }
 
-.warn-banner {
-  padding: 10px 12px;
-  border-radius: var(--aj-r-md);
-  background-color: var(--aj-sun-tint);
-  color: var(--aj-sun-ink);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
-.error-banner-red {
-  padding: 10px 12px;
-  border-radius: var(--aj-r-md);
-  background-color: var(--aj-risk-high-tint);
-  color: var(--aj-risk-high-ink);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
-.success-banner {
-  padding: 10px 12px;
-  border-radius: var(--aj-r-md);
-  background-color: var(--aj-emerald-tint);
-  color: var(--aj-emerald-ink);
-  font-size: 12.5px;
-  line-height: 1.5;
+.stage-form-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .two-col {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .attachment-list {
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: 100%;
+  gap: 10px;
 }
 
 .attachment-row {
   display: flex;
+  align-items: center;
   gap: 8px;
-  width: 100%;
 }
 
 .review-btn-row {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
+}
+
+.warn-banner {
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-sun-tint);
+  border: 1px solid rgba(255, 184, 0, 0.3);
+  color: var(--aj-sun-ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.error-banner-red {
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-risk-high-tint);
+  border: 1px solid rgba(229, 72, 77, 0.24);
+  color: var(--aj-risk-high-ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.success-banner {
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  background-color: var(--aj-emerald-tint);
+  border: 1px solid rgba(0, 166, 126, 0.26);
+  color: var(--aj-emerald-ink);
+  font-size: 13px;
+  line-height: 1.5;
 }
 </style>

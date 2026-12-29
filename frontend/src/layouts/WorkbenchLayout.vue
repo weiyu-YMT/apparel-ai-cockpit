@@ -11,6 +11,7 @@ import {
   Goods,
   Grid,
   Headset,
+  InfoFilled,
   Lock,
   Monitor,
   Odometer,
@@ -55,9 +56,14 @@ const draftStore = useDraftRecoveryStore()
 const appTitle = import.meta.env.VITE_APP_TITLE || 'Atelier Jewel · 服装多渠道 AI 协同驾驶舱'
 const quickJumpVisible = ref<boolean>(false)
 const quickJumpKeyword = ref<string>('')
+const alertPopoverVisible = ref<boolean>(false)
 const devAutoLoginOn = computed<boolean>(() => isDevAutoLoginEnabled())
 const quickRoleOptions = ref<DevQuickRoleOption[]>([...DEFAULT_DEV_QUICK_ROLES])
 const switchingRole = ref<string>('')
+
+const totalOpenAlerts = computed<number>(
+  () => alertStore.redCount + alertStore.yellowCount + alertStore.blueCount,
+)
 
 const COST_VISIBLE_ROLES = new Set(['ROLE_GM', 'ROLE_PROC_SPEC', 'ROLE_DEPT_HEAD'])
 
@@ -160,6 +166,13 @@ const currentNavItem = computed<NavMenuItem | null>(
   () => visibleNavItems.value.find((item) => item.path === route.path) ?? null,
 )
 
+const currentPageTitle = computed<string>(
+  () =>
+    currentNavItem.value?.title ||
+    (typeof route.meta.title === 'string' && route.meta.title.trim() ? route.meta.title : '') ||
+    'Atelier Jewel',
+)
+
 const NAV_ICON_MAP: Record<string, Component> = {
   cockpit: Grid,
   'alerts-center': Warning,
@@ -197,6 +210,7 @@ function handleSwitchTier(tier: WorkbenchTier): void {
 
 function handleNavigate(path: string): void {
   quickJumpVisible.value = false
+  alertPopoverVisible.value = false
   if (route.path !== path) {
     void router.push(path)
   }
@@ -268,7 +282,7 @@ onBeforeUnmount(() => {
         <el-tooltip
           v-for="item in visibleNavItems"
           :key="item.key"
-          :content="`${item.title} (${item.pageId})`"
+          :content="item.title"
           placement="right"
           :show-after="120"
         >
@@ -289,8 +303,28 @@ onBeforeUnmount(() => {
         </el-tooltip>
       </nav>
 
-      <!-- Bottom Circular Surname Avatar Popover -->
+      <!-- Bottom Subtle Compliance Info + Circular Surname Avatar -->
       <div class="aj-rail__footer">
+        <el-popover placement="right-end" :width="268" trigger="click">
+          <template #reference>
+            <button
+              type="button"
+              class="aj-rail__info"
+              aria-label="隐私与协同说明"
+              title="隐私与协同说明"
+              data-testid="rail-info-trigger"
+            >
+              <el-icon><InfoFilled /></el-icon>
+            </button>
+          </template>
+          <div class="aj-rail-info-card" data-testid="rail-info-popover">
+            <div class="aj-rail-info-card__title">隐私与协同说明</div>
+            <p class="aj-rail-info-card__desc">
+              采购成本按岗位自动物理隔离 · AI 建议仅供辅助决策，合规与定价判定权归平台及人工复核。
+            </p>
+          </div>
+        </el-popover>
+
         <el-dropdown trigger="click" placement="right-end">
           <button
             type="button"
@@ -316,7 +350,7 @@ onBeforeUnmount(() => {
                       <Unlock v-else />
                     </el-icon>
                     <span>
-                      {{ authStore.maskCostPrice ? 'RULE-036：采购成本已脱敏' : 'RULE-036：已授权查看成本' }}
+                      {{ authStore.maskCostPrice ? '成本隔离：采购成本已按岗位隐藏' : '成本隔离：已授权查看采购成本' }}
                     </span>
                   </div>
                 </div>
@@ -367,7 +401,7 @@ onBeforeUnmount(() => {
       </div>
     </aside>
 
-    <!-- Main Right Shell (Top Utility Bar + Limestone Canvas + Calm Footer) -->
+    <!-- Main Right Shell (Calm 3-Anchor 64px Header + Breathing Limestone Canvas) -->
     <div class="aj-shell__body">
       <header class="aj-topbar">
         <div class="aj-topbar__left">
@@ -380,87 +414,14 @@ onBeforeUnmount(() => {
               )
             "
           >
-            <span class="aj-brand-crumb__mark">Atelier Jewel</span>
-            <span v-if="currentNavItem" class="aj-brand-crumb__sep">/</span>
-            <span v-if="currentNavItem" class="aj-brand-crumb__page">{{ currentNavItem.title }}</span>
+            <span class="aj-brand-crumb__page">{{ currentPageTitle }}</span>
           </button>
 
-          <span
-            v-if="authStore.isAuthenticated && authStore.user"
-            class="wb-tier-badge"
-            data-testid="active-tier-badge"
-            :style="{
-              color: activeProfile.accentColor,
-              backgroundColor: activeProfile.softBg,
-              borderColor: activeProfile.borderColor,
-            }"
-          >
-            {{ activeProfile.badgeText }}
-          </span>
-          <span v-else class="aj-pill aj-pill--muted">访客诊断模式</span>
+          <span v-if="!authStore.isAuthenticated" class="aj-pill aj-pill--muted">访客诊断模式</span>
         </div>
 
         <div class="aj-topbar__right">
-          <!-- 跨层级多角色切换器 -->
-          <div
-            v-if="authStore.isAuthenticated && authStore.isMultiTier"
-            class="wb-tier-switcher"
-            role="group"
-            aria-label="工作台视角切换"
-            data-testid="tier-switcher"
-          >
-            <button
-              v-for="tier in authStore.availableTiers"
-              :key="tier"
-              type="button"
-              class="wb-tier-switcher__btn"
-              :class="{ 'is-active': tier === authStore.activeTier }"
-              :data-testid="`tier-switch-${tier}`"
-              @click="handleSwitchTier(tier)"
-            >
-              {{ TIER_PROFILES[tier].shortLabel }}
-            </button>
-          </div>
-
-          <!-- ⌘K 快速跳转搜索框 -->
-          <button
-            v-if="authStore.isAuthenticated"
-            type="button"
-            class="aj-cmdk-btn"
-            data-testid="cmd-k-trigger"
-            @click="openQuickJump"
-          >
-            <el-icon><Search /></el-icon>
-            <span class="aj-cmdk-btn__placeholder">搜索模块、页面</span>
-            <kbd class="aj-cmdk-btn__kbd">⌘K</kbd>
-          </button>
-
-          <!-- 红黄蓝异常提示计数壳（点击直达 PAGE-003） -->
-          <button
-            v-if="authStore.isAuthenticated"
-            type="button"
-            class="wb-alert-pills"
-            data-testid="cockpit-alert-pills"
-            title="红/黄/蓝未闭环风险工单实时计数"
-            @click="handleNavigate('/alerts')"
-          >
-            <el-icon class="wb-alert-pills__icon"><Bell /></el-icon>
-            <span
-              class="alert-pill is-red aj-num"
-              :class="{ 'has-active': alertStore.redCount > 0 }"
-              data-testid="alert-count-red"
-            >
-              红 {{ alertStore.redCount }}
-            </span>
-            <span class="alert-pill is-yellow aj-num" data-testid="alert-count-yellow">
-              黄 {{ alertStore.yellowCount }}
-            </span>
-            <span class="alert-pill is-blue aj-num" data-testid="alert-count-blue">
-              蓝 {{ alertStore.blueCount }}
-            </span>
-          </button>
-
-          <!-- 离线或草稿暂存微标 -->
+          <!-- 离线或草稿暂存微标（仅触发时出现） -->
           <span
             v-if="draftStore.isOffline"
             class="aj-pill aj-pill--danger"
@@ -478,20 +439,114 @@ onBeforeUnmount(() => {
             暂存草稿 {{ draftStore.allDraftList.length }}
           </span>
 
-          <!-- 已登录用户菜单 -->
-          <el-dropdown v-if="authStore.isAuthenticated && authStore.user" trigger="click">
+          <!-- Anchor 1: ⌘K 搜索 -->
+          <button
+            v-if="authStore.isAuthenticated"
+            type="button"
+            class="aj-cmdk-btn"
+            data-testid="cmd-k-trigger"
+            @click="openQuickJump"
+          >
+            <el-icon><Search /></el-icon>
+            <span class="aj-cmdk-btn__placeholder">搜索</span>
+            <kbd class="aj-cmdk-btn__kbd">⌘K</kbd>
+          </button>
+
+          <!-- Anchor 2: 紧凑异常铃铛 Popover -->
+          <el-popover
+            v-if="authStore.isAuthenticated"
+            v-model:visible="alertPopoverVisible"
+            placement="bottom-end"
+            :width="248"
+            trigger="click"
+          >
+            <template #reference>
+              <button
+                type="button"
+                class="wb-alert-bell"
+                data-testid="cockpit-alert-pills"
+                aria-label="未闭环预警提醒"
+                title="未闭环预警提醒"
+              >
+                <el-icon class="wb-alert-bell__icon"><Bell /></el-icon>
+                <span
+                  v-if="alertStore.redCount > 0"
+                  class="wb-alert-bell__dot is-red aj-breathe-dot"
+                  aria-hidden="true"
+                />
+                <span
+                  v-else-if="totalOpenAlerts > 0"
+                  class="wb-alert-bell__dot is-muted"
+                  aria-hidden="true"
+                />
+              </button>
+            </template>
+
+            <div class="wb-alert-popover">
+              <div class="wb-alert-popover__head">
+                <span class="wb-alert-popover__title">未闭环预警</span>
+                <span class="wb-alert-popover__total aj-num">{{ totalOpenAlerts }} 条</span>
+              </div>
+              <div class="wb-alert-popover__rows">
+                <div class="wb-alert-popover__row" data-testid="alert-count-red">
+                  <span class="wb-alert-popover__label">
+                    <span class="wb-alert-popover__dot is-red" aria-hidden="true" />
+                    红灯紧急
+                  </span>
+                  <span class="wb-alert-popover__val is-red aj-num">{{ alertStore.redCount }}</span>
+                </div>
+                <div class="wb-alert-popover__row" data-testid="alert-count-yellow">
+                  <span class="wb-alert-popover__label">
+                    <span class="wb-alert-popover__dot is-yellow" aria-hidden="true" />
+                    黄灯关注
+                  </span>
+                  <span class="wb-alert-popover__val aj-num">{{ alertStore.yellowCount }}</span>
+                </div>
+                <div class="wb-alert-popover__row" data-testid="alert-count-blue">
+                  <span class="wb-alert-popover__label">
+                    <span class="wb-alert-popover__dot is-blue" aria-hidden="true" />
+                    蓝灯提示
+                  </span>
+                  <span class="wb-alert-popover__val aj-num">{{ alertStore.blueCount }}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="aj-flow-link aj-flow-link--accent wb-alert-popover__cta"
+                data-testid="alert-popover-goto"
+                @click="handleNavigate('/alerts')"
+              >
+                前往异常督办 →
+              </button>
+            </div>
+          </el-popover>
+
+          <!-- Anchor 3: 用户与工作台视角切换菜单（层级徽标与多视角切换器收纳在此，顶栏保持零堆砌） -->
+          <el-dropdown
+            v-if="authStore.isAuthenticated && authStore.user"
+            trigger="click"
+            :teleported="false"
+          >
             <button type="button" class="wb-user-trigger" data-testid="user-menu-trigger">
               <span class="wb-user-avatar">{{ authStore.user.name.slice(0, 1) }}</span>
-              <span class="wb-user-meta">
-                <span class="wb-user-name">{{ authStore.user.name }}</span>
-                <span class="wb-user-dept">{{ authStore.user.dept_name }}</span>
-              </span>
+              <span class="wb-user-name">{{ authStore.user.name }}</span>
               <el-icon class="wb-user-caret"><ArrowDown /></el-icon>
             </button>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item disabled>
                   <div class="wb-user-dropdown-info">
+                    <div class="wb-user-dropdown-name">
+                      {{ authStore.user.name }} · {{ authStore.user.dept_name }}
+                    </div>
+                    <span class="wb-tier-badge" data-testid="active-tier-badge">
+                      <span
+                        class="wb-tier-badge__dot"
+                        :style="{ backgroundColor: activeProfile.accentColor }"
+                        aria-hidden="true"
+                      />
+                      <span>{{ activeProfile.badgeText }}</span>
+                    </span>
                     <div>账号：{{ authStore.user.username }}</div>
                     <div>角色：{{ authStore.user.roles.join(' / ') || '-' }}</div>
                     <div class="wb-cost-indicator">
@@ -500,11 +555,31 @@ onBeforeUnmount(() => {
                         <Unlock v-else />
                       </el-icon>
                       <span>
-                        {{ authStore.maskCostPrice ? 'RULE-036：采购成本已脱敏' : 'RULE-036：已授权查看成本' }}
+                        {{ authStore.maskCostPrice ? '成本隔离：采购成本已按岗位隐藏' : '成本隔离：已授权查看采购成本' }}
                       </span>
                     </div>
                   </div>
                 </el-dropdown-item>
+                <div v-if="authStore.isMultiTier" class="wb-dropdown-tier-wrap">
+                  <div
+                    class="wb-tier-switcher"
+                    role="group"
+                    aria-label="工作台视角切换"
+                    data-testid="tier-switcher"
+                  >
+                    <button
+                      v-for="tier in authStore.availableTiers"
+                      :key="tier"
+                      type="button"
+                      class="wb-tier-switcher__btn"
+                      :class="{ 'is-active': tier === authStore.activeTier }"
+                      :data-testid="`tier-switch-${tier}`"
+                      @click.stop="handleSwitchTier(tier)"
+                    >
+                      {{ TIER_PROFILES[tier].shortLabel }}
+                    </button>
+                  </div>
+                </div>
                 <template v-if="devAutoLoginOn">
                   <el-dropdown-item divided disabled>
                     <span class="wb-role-switch-heading">免密切换角色（本地预览）</span>
@@ -557,23 +632,19 @@ onBeforeUnmount(() => {
           <router-view />
         </div>
       </main>
-
-      <footer class="aj-footer">
-        说明：AI 仅做预检与提示，违规/价格/合规类判定权在平台与人工复核；采购成本与供应商结算条款受 RULE-036 全链路物理脱敏保护。
-      </footer>
     </div>
 
     <!-- ⌘K Quick-Jump Navigation Dialog -->
     <el-dialog
       v-model="quickJumpVisible"
-      title="快速跳转工作台模块 (⌘K)"
-      width="540px"
+      title="快速跳转工作台"
+      width="520px"
       :close-on-click-modal="true"
       data-testid="cmd-k-dialog"
     >
       <el-input
         v-model="quickJumpKeyword"
-        placeholder="输入页面名称、PAGE-ID 或业务关键词..."
+        placeholder="搜索模块、页面或业务关键词..."
         :prefix-icon="Search"
         clearable
         autofocus
@@ -595,7 +666,6 @@ onBeforeUnmount(() => {
           <div class="cmdk-item__text">
             <div class="cmdk-item__title">
               <span>{{ item.title }}</span>
-              <span class="cmdk-item__pid aj-num">{{ item.pageId }}</span>
             </div>
             <div class="cmdk-item__desc">{{ item.description }}</div>
           </div>
@@ -641,7 +711,7 @@ onBeforeUnmount(() => {
   color: var(--aj-hero, #1c1d1f);
   font-family: Georgia, 'Times New Roman', serif;
   font-size: 19px;
-  font-weight: 700;
+  font-weight: 600;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -721,11 +791,53 @@ onBeforeUnmount(() => {
 }
 
 .aj-rail__footer {
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   width: 44px;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.aj-rail__info {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.48);
+  font-size: 16px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    color var(--aj-dur-hover, 160ms) var(--aj-ease-standard),
+    background-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard);
+}
+
+.aj-rail__info:hover {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.aj-rail-info-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aj-rail-info-card__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.aj-rail-info-card__desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--aj-ink-2, #5f5a53);
 }
 
 .aj-rail__avatar {
@@ -762,14 +874,14 @@ onBeforeUnmount(() => {
   position: sticky;
   top: 0;
   z-index: 30;
-  min-height: 58px;
-  padding: 10px var(--aj-page-pad, 32px);
+  min-height: var(--aj-topbar-h, 64px);
+  padding: 10px 36px;
   background-color: var(--aj-canvas, #eceae6);
   border-bottom: 1px solid var(--aj-line, #e6e3de);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
@@ -777,14 +889,13 @@ onBeforeUnmount(() => {
 .aj-topbar__right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
 .aj-brand-crumb {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
   border: 0;
   background: transparent;
   padding: 0;
@@ -792,32 +903,40 @@ onBeforeUnmount(() => {
   color: var(--aj-ink, #1f1f1f);
 }
 
-.aj-brand-crumb__mark {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-
-.aj-brand-crumb__sep {
-  color: var(--aj-ink-3, #78736b);
-}
-
 .aj-brand-crumb__page {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--aj-ink-2, #5f5a53);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .wb-tier-badge {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   height: 24px;
   padding: 0 10px;
   border-radius: var(--aj-r-full, 9999px);
-  border: 1px solid transparent;
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface-sunken, #f6f5f2);
+  color: var(--aj-ink-2, #5f5a53);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
+}
+
+.wb-tier-badge__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.wb-dropdown-tier-wrap {
+  padding: 8px 12px;
+  border-top: 1px solid var(--aj-line, #e6e3de);
+  display: flex;
+  justify-content: center;
 }
 
 .wb-tier-switcher {
@@ -861,10 +980,10 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
-  min-width: 190px;
-  padding: 0 10px 0 12px;
-  border-radius: var(--aj-r-md, 10px);
+  height: 36px;
+  min-width: 156px;
+  padding: 0 10px 0 14px;
+  border-radius: var(--aj-r-full, 9999px);
   border: 1px solid var(--aj-line, #e6e3de);
   background-color: var(--aj-surface, #ffffff);
   color: var(--aj-ink-3, #78736b);
@@ -887,65 +1006,142 @@ onBeforeUnmount(() => {
 .aj-cmdk-btn__kbd {
   margin-left: auto;
   font-family: var(--aj-font-sans);
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: 6px;
   background-color: var(--aj-surface-sunken, #f6f5f2);
   border: 1px solid var(--aj-line, #e6e3de);
   color: var(--aj-ink-2, #5f5a53);
 }
 
-.wb-alert-pills {
+.wb-alert-bell {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--aj-r-full, 9999px);
+  border: 1px solid var(--aj-line, #e6e3de);
+  background-color: var(--aj-surface, #ffffff);
+  color: var(--aj-ink-2, #5f5a53);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: var(--aj-r-full, 9999px);
-  background-color: var(--aj-surface, #ffffff);
-  border: 1px solid var(--aj-line, #e6e3de);
-  font-size: 12px;
+  justify-content: center;
   cursor: pointer;
-  transition: border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard);
+  transition:
+    border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard),
+    color var(--aj-dur-hover, 160ms) var(--aj-ease-standard);
 }
 
-.wb-alert-pills:hover {
+.wb-alert-bell:hover {
   border-color: var(--aj-line-strong, #d6d2cb);
+  color: var(--aj-ink, #1f1f1f);
 }
 
-.wb-alert-pills__icon {
-  color: var(--aj-ink-2, #5f5a53);
-  font-size: 14px;
+.wb-alert-bell__icon {
+  font-size: 16px;
 }
 
-.alert-pill {
+.wb-alert-bell__dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--aj-surface, #ffffff);
+}
+
+.wb-alert-bell__dot.is-red {
+  background-color: var(--aj-risk-high, #d92d20);
+}
+
+.wb-alert-bell__dot.is-muted {
+  background-color: var(--aj-sun, #d89b00);
+}
+
+.wb-alert-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wb-alert-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wb-alert-popover__title {
+  font-size: 13px;
   font-weight: 600;
-  padding: 2px 7px;
-  border-radius: var(--aj-r-full, 9999px);
-  line-height: 1.2;
+  color: var(--aj-ink, #1f1f1f);
 }
 
-.alert-pill.is-red {
+.wb-alert-popover__total {
+  font-size: 12px;
+  color: var(--aj-ink-3, #78736b);
+}
+
+.wb-alert-popover__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-alert-popover__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--aj-ink-2, #5f5a53);
+}
+
+.wb-alert-popover__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wb-alert-popover__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.wb-alert-popover__dot.is-red {
+  background-color: var(--aj-risk-high, #d92d20);
+}
+
+.wb-alert-popover__dot.is-yellow {
+  background-color: var(--aj-sun, #d89b00);
+}
+
+.wb-alert-popover__dot.is-blue {
+  background-color: var(--aj-cobalt, #2d5bff);
+}
+
+.wb-alert-popover__val {
+  font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
+}
+
+.wb-alert-popover__val.is-red {
   color: var(--aj-risk-high-ink, #b42318);
-  background-color: var(--aj-risk-high-tint, #fdecec);
 }
 
-.alert-pill.is-yellow {
-  color: var(--aj-sun-ink, #8a6100);
-  background-color: var(--aj-sun-tint, #fff6db);
-}
-
-.alert-pill.is-blue {
-  color: var(--aj-cobalt-ink, #1f45d6);
-  background-color: var(--aj-cobalt-tint, #e8eeff);
+.wb-alert-popover__cta {
+  width: 100%;
+  justify-content: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--aj-line, #e6e3de);
+  border-radius: 0;
 }
 
 .wb-user-trigger {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
-  padding: 0 10px 0 5px;
+  height: 36px;
+  padding: 0 12px 0 5px;
   border-radius: var(--aj-r-full, 9999px);
   border: 1px solid var(--aj-line, #e6e3de);
   background-color: var(--aj-surface, #ffffff);
@@ -958,8 +1154,8 @@ onBeforeUnmount(() => {
 }
 
 .wb-user-avatar {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background-color: #e9e5de;
   color: var(--aj-ink-2, #5f5a53);
@@ -970,22 +1166,10 @@ onBeforeUnmount(() => {
   justify-content: center;
 }
 
-.wb-user-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  line-height: 1.15;
-}
-
 .wb-user-name {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--aj-ink, #1f1f1f);
-}
-
-.wb-user-dept {
-  font-size: 10.5px;
-  color: var(--aj-ink-3, #78736b);
 }
 
 .wb-user-caret {
@@ -1017,7 +1201,7 @@ onBeforeUnmount(() => {
 
 .aj-main {
   flex: 1;
-  padding: 22px var(--aj-page-pad, 32px) 48px;
+  padding: var(--aj-page-pad, 32px 36px 44px);
   min-width: 0;
 }
 
@@ -1027,17 +1211,9 @@ onBeforeUnmount(() => {
   margin: 0 auto;
 }
 
-.aj-footer {
-  padding: 14px var(--aj-page-pad, 32px);
-  border-top: 1px solid var(--aj-line, #e6e3de);
-  color: var(--aj-ink-3, #78736b);
-  font-size: 12px;
-  text-align: center;
-}
-
 /* ⌘K Quick Jump List */
 .cmdk-list {
-  margin-top: 12px;
+  margin-top: 14px;
   max-height: 360px;
   overflow-y: auto;
   display: flex;
@@ -1079,15 +1255,9 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--aj-ink, #1f1f1f);
-}
-
-.cmdk-item__pid {
-  font-size: 11px;
-  color: var(--aj-ink-3, #78736b);
-  font-weight: 500;
 }
 
 .cmdk-item__desc {
@@ -1107,7 +1277,7 @@ onBeforeUnmount(() => {
 }
 
 .wb-role-switch-heading {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--aj-ink-3, #78736b);
   letter-spacing: 0.02em;
@@ -1119,7 +1289,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 12px;
   min-width: 196px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .wb-role-active-dot {
@@ -1134,7 +1304,7 @@ onBeforeUnmount(() => {
 
 .wb-role-code {
   margin-left: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--aj-ink-3, #78736b);
 }
 
@@ -1143,16 +1313,18 @@ onBeforeUnmount(() => {
   border-radius: 9999px;
   background-color: var(--aj-sun-tint, #fff6db);
   color: var(--aj-sun-ink, #8a6100);
-  font-size: 10.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 @media (max-width: 1440px) {
-  .aj-topbar,
-  .aj-main,
-  .aj-footer {
+  .aj-topbar {
     padding-left: 24px;
     padding-right: 24px;
+  }
+
+  .aj-main {
+    padding: 24px 24px 36px;
   }
 }
 
@@ -1160,6 +1332,7 @@ onBeforeUnmount(() => {
   .aj-cmdk-btn {
     min-width: auto;
   }
+
   .aj-cmdk-btn__placeholder {
     display: none;
   }

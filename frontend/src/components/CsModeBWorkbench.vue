@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
+  ArrowDown,
   Check,
   Close,
   Download,
+  Filter,
   Lock,
   Plus,
   Refresh,
@@ -41,6 +43,7 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import { buildAjBarGradient, buildAjTooltip } from '@/utils/ajCharts'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
+import { useCrossPageFlow } from '@/utils/crossPageFlows'
 
 const props = withDefaults(
   defineProps<{
@@ -54,12 +57,15 @@ const props = withDefaults(
 )
 
 const MODE_B_TAB_OPTIONS: AjSegmentedOption[] = [
-  { value: 'qa', label: '商品专业问答协同 (REQ-014)', testId: 'modeb-tab-qa' },
-  { value: 'scripts', label: '客诉脱敏与话术审批 (REQ-056)', testId: 'modeb-tab-scripts' },
-  { value: 'defects', label: '次品 CHK-036 双闭环与复盘 (REQ-057)', testId: 'modeb-tab-defects' },
+  { value: 'qa', label: '商品问答协同', testId: 'modeb-tab-qa' },
+  { value: 'scripts', label: '客诉脱敏与话术审批', testId: 'modeb-tab-scripts' },
+  { value: 'defects', label: '次品双闭环复盘', testId: 'modeb-tab-defects' },
 ]
 
 const authStore = useAuthStore()
+const { readFlowQuery } = useCrossPageFlow()
+const flowQuery = readFlowQuery()
+const resolvedInitialSpu = props.initialSpuCode || flowQuery.spu || flowQuery.spu_code || ''
 
 // RBAC 显式计算
 const canUseAssistant = computed<boolean>(() => authStore.hasPerm('cs:assistant:use'))
@@ -86,13 +92,13 @@ watch(
 )
 
 // =========================================================================
-// Sub-Tab 1: 商品客服专业问答协同 (REQ-014)
+// Sub-Tab 1: 商品客服专业问答协同
 // =========================================================================
 const qaLoading = ref<boolean>(false)
 const qaError = ref<string>('')
 const qaItems = ref<CsQaScriptItem[]>([])
 const qaFilters = reactive({
-  spu_code: props.initialSpuCode || '',
+  spu_code: resolvedInitialSpu,
   keyword: '',
   approval_status: '' as '' | 'DRAFT' | 'APPROVED' | 'REJECTED',
 })
@@ -102,7 +108,7 @@ const askSubmitting = ref<boolean>(false)
 const askDirty = ref<boolean>(false)
 const askError = ref<string>('')
 const askForm = reactive({
-  spu_code: props.initialSpuCode || '',
+  spu_code: resolvedInitialSpu,
   issue_theme_tag: '',
   question_text: '',
 })
@@ -204,11 +210,11 @@ async function handleGenerateQaDraft(item: CsQaScriptItem): Promise<void> {
     const updated = res.qa_item ?? item
     openQaPublishDrawer(updated)
     if (res.degraded_to_manual || updated.degraded_to_manual) {
-      ElMessage.warning('AI 响应超时已安全降级为结构化草稿，请人工核对后采纳沉淀')
+      ElMessage.warning('响应超时已安全降级为结构化草稿，请人工核对后采纳沉淀')
     }
     await fetchQaList()
   } catch (err: unknown) {
-    ElMessage.error(err instanceof Error ? err.message : '生成 AI 专业答复草稿失败')
+    ElMessage.error(err instanceof Error ? err.message : '生成专业答复草稿失败')
   } finally {
     qaDraftingId.value = null
   }
@@ -260,7 +266,7 @@ async function handlePublishQa(): Promise<void> {
     )
     qaPublishDirty.value = false
     qaPublishDrawerVisible.value = false
-    ElMessage.success('已采纳并沉淀至客服知识库（Redis 一线热点缓存已实时刷新）')
+    ElMessage.success('已采纳并沉淀至客服知识库（一线秒查热点缓存已同步刷新）')
     await fetchQaList()
   } catch (err: unknown) {
     const fw = extractForbiddenWordsError(err)
@@ -275,13 +281,13 @@ async function handlePublishQa(): Promise<void> {
 }
 
 // =========================================================================
-// Sub-Tab 2: 周度客诉脱敏与三段式话术审批 (REQ-056)
+// Sub-Tab 2: 周度客诉脱敏与三段式话术审批
 // =========================================================================
 const scriptsLoading = ref<boolean>(false)
 const scriptsError = ref<string>('')
 const scriptItems = ref<CsQaScriptItem[]>([])
 const scriptFilters = reactive({
-  spu_code: '',
+  spu_code: resolvedInitialSpu,
   approval_status: '' as '' | 'DRAFT' | 'APPROVED' | 'REJECTED',
   keyword: '',
 })
@@ -291,7 +297,7 @@ const polishSubmitting = ref<boolean>(false)
 const polishDirty = ref<boolean>(false)
 const polishError = ref<string>('')
 const polishForm = reactive({
-  spu_code: '',
+  spu_code: resolvedInitialSpu,
   issue_theme_tag: '',
   raw_complaint_text: '',
 })
@@ -354,8 +360,8 @@ async function handleSubmitPolish(): Promise<void> {
     polishForm.raw_complaint_text = ''
     ElMessage.success(
       res.degraded_to_manual
-        ? '已完成 PII 脱敏与规则三段式草稿（未核准·一线不可见），待客服主管审核上线'
-        : '已完成 PII 脱敏与 AI 三段式润色（未核准·一线不可见），待客服主管审核上线',
+        ? '已完成隐私脱敏与规则三段式草稿（未核准·一线不可见），待客服主管审核上线'
+        : '已完成隐私脱敏与三段式润色（未核准·一线不可见），待客服主管审核上线',
     )
     await fetchScripts()
   } catch (err: unknown) {
@@ -393,7 +399,7 @@ async function handleAuditScript(
     )
     ElMessage.success(
       decision === 'APPROVE'
-        ? `话术 ${item.entry_code} 已核准上线，一线秒查立即可见！`
+        ? `话术 ${item.entry_code} 已核准上线，一线秒查立即可见`
         : `话术 ${item.entry_code} 已驳回修改`,
     )
     await fetchScripts()
@@ -432,7 +438,7 @@ async function uploadComplaintsExcel(file: File): Promise<ExcelImportOutcome> {
 }
 
 // =========================================================================
-// Sub-Tab 3: 次品表高频款 CHK-036 双闭环与月度品控复盘 (REQ-057)
+// Sub-Tab 3: 次品高频款双闭环与月度品控复盘
 // =========================================================================
 const defectsLoading = ref<boolean>(false)
 const defectsError = ref<string>('')
@@ -444,9 +450,10 @@ const defectSummary = ref({
   unsigned_warn_cnt: 0,
 })
 const monthlyComparison = ref<CsMonthlyComparisonResponse | null>(null)
+const showMonthlyTrend = ref<boolean>(false)
 const defectFilters = reactive({
   review_month: '2026-12',
-  keyword: '',
+  keyword: resolvedInitialSpu,
 })
 const defectImportVisible = ref<boolean>(false)
 const defect42223Error = ref<string>('')
@@ -475,13 +482,13 @@ const closeLoopForm = reactive({
   version: 1,
 })
 
+// 6 列呼吸版次品双闭环台账表（5 个核心数据列 + 1 个操作列）
 const defectColumns: SmartBizTableColumn[] = [
-  { prop: 'spu_code', label: '高频次品款 / 主题', width: 205, fixed: 'left', slotName: 'spuCol' },
-  { prop: 'curr_defect_rate_pct', label: '次品数 / 次品率', width: 145, align: 'center', slotName: 'rateCol' },
-  { prop: 'chk036_ticket_no', label: 'CHK-036 工单', width: 155, align: 'center', slotName: 'ticketCol' },
-  { prop: 'linked_script_approved', label: '① 生效标准话术', width: 170, slotName: 'scriptGateCol' },
-  { prop: 'warehouse_sign_status', label: '② 后道仓管签收', width: 185, slotName: 'warehouseGateCol' },
-  { prop: 'approval_status', label: '双闭环状态', width: 150, align: 'center', slotName: 'loopStatusCol' },
+  { prop: 'spu_code', label: '高频次品款与工单', minWidth: 225, fixed: 'left', slotName: 'spuCol' },
+  { prop: 'curr_defect_rate_pct', label: '次品率与件数', width: 145, align: 'center', slotName: 'rateCol' },
+  { prop: 'linked_script_approved', label: '① 生效标准话术', minWidth: 175, slotName: 'scriptGateCol' },
+  { prop: 'warehouse_sign_status', label: '② 后道仓管签收', minWidth: 185, slotName: 'warehouseGateCol' },
+  { prop: 'approval_status', label: '闭环状态', width: 145, align: 'center', slotName: 'loopStatusCol' },
   { prop: 'actions', label: '操作', width: 185, fixed: 'right', slotName: 'rowActions' },
 ]
 
@@ -491,6 +498,12 @@ const defectTableRows = computed<Record<string, unknown>[]>(
 
 function asDefectRow(row: Record<string, unknown>): CsDefectReviewItem {
   return row as unknown as CsDefectReviewItem
+}
+
+function trendLabel(trend: string): string {
+  if (trend === 'IMPROVED') return '改善'
+  if (trend === 'WORSENED') return '恶化'
+  return '持平'
 }
 
 const approvedScriptChoices = ref<CsQaScriptItem[]>([])
@@ -512,7 +525,7 @@ const monthlyChartOption = computed<ECBasicOption | null>(() => {
   return {
     tooltip: buildAjTooltip(),
     legend: {
-      data: ['上月次品率(%)', '本月次品率(%)'],
+      data: ['上月次品率 (%)', '本月次品率 (%)'],
       top: 0,
       right: 4,
       icon: 'circle',
@@ -537,7 +550,7 @@ const monthlyChartOption = computed<ECBasicOption | null>(() => {
     },
     series: [
       {
-        name: '上月次品率(%)',
+        name: '上月次品率 (%)',
         type: 'bar',
         barMaxWidth: 26,
         data: items.map((i) => Number(i.prev_month_defect_rate ?? 0)),
@@ -547,7 +560,7 @@ const monthlyChartOption = computed<ECBasicOption | null>(() => {
         },
       },
       {
-        name: '本月次品率(%)',
+        name: '本月次品率 (%)',
         type: 'bar',
         barMaxWidth: 26,
         data: items.map((i) => Number(i.curr_defect_rate ?? 0)),
@@ -669,7 +682,7 @@ async function handleSubmitCloseLoop(): Promise<void> {
       },
     )
     closeLoopDrawerVisible.value = false
-    ElMessage.success('CHK-036 品控双闭环核验通过，已正式结案 (DUAL_LOOP_CLOSED)')
+    ElMessage.success('品控双闭环核验通过，已正式结案')
     await fetchDefectsAndComparison()
   } catch (err: unknown) {
     const err42207 = extractDualLoopUnmetError(err)
@@ -689,7 +702,7 @@ async function uploadDefectsExcel(file: File): Promise<ExcelImportOutcome> {
     const res = await importDefectsExcel(file, defectFilters.review_month || undefined)
     await fetchDefectsAndComparison()
     return {
-      successSummary: `成功导入 ${res.imported_cnt} 条次品记录，命中高频次品 ${res.high_freq_cnt} 款（派发 CHK-036: ${res.chk036_tickets.length} 张）`,
+      successSummary: `成功导入 ${res.imported_cnt} 条次品记录，命中高频次品 ${res.high_freq_cnt} 款（派发工单 ${res.chk036_tickets.length} 张）`,
       errors: [],
     }
   } catch (err: unknown) {
@@ -749,6 +762,19 @@ function loadActiveSubTab(): void {
   }
 }
 
+watch(
+  () => props.initialSpuCode,
+  (spu) => {
+    if (spu) {
+      qaFilters.spu_code = spu
+      scriptFilters.spu_code = spu
+      defectFilters.keyword = spu
+      askForm.spu_code = spu
+      polishForm.spu_code = spu
+    }
+  },
+)
+
 watch(subTab, () => {
   loadActiveSubTab()
 })
@@ -759,6 +785,7 @@ onMounted(() => {
 
 defineExpose({
   subTab,
+  showMonthlyTrend,
   qaFilters,
   askForm,
   qaPublishForm,
@@ -783,39 +810,50 @@ defineExpose({
       <AjSegmented
         v-model="subTab"
         :options="MODE_B_TAB_OPTIONS"
-        aria-label="Mode B 协同子模块切换"
+        aria-label="话术与次品闭环子模块切换"
         data-testid="cs-mode-b-tabs"
       />
     </div>
 
-    <!-- ==================== Sub-Tab 1: 商品客服专业问答协同 (REQ-014) ==================== -->
+    <!-- ==================== Sub-Tab 1: 商品问答协同 ==================== -->
     <div v-if="subTab === 'qa'" class="aj-panel tab-stack">
-      <div class="toolbar-row">
+      <div class="aj-toolbar-inline">
         <div class="filter-group">
           <el-input
             v-model="qaFilters.spu_code"
-            size="small"
             clearable
-            placeholder="按 SPU 货号筛选"
-            style="width: 185px"
+            placeholder="搜索 SPU 货号"
+            style="width: 210px"
             @keyup.enter="fetchQaList"
           >
             <template #prefix>
               <el-icon><Search /></el-icon>
             </template>
           </el-input>
-          <el-select
-            v-model="qaFilters.approval_status"
-            size="small"
-            clearable
-            placeholder="全部状态"
-            style="width: 145px"
-            @change="fetchQaList"
-          >
-            <el-option label="待答复/草稿" value="DRAFT" />
-            <el-option label="已沉淀上线" value="APPROVED" />
-          </el-select>
-          <el-button size="small" plain :icon="Refresh" :loading="qaLoading" @click="fetchQaList">
+
+          <el-popover placement="bottom-start" :width="240" trigger="click">
+            <template #reference>
+              <el-button plain :icon="Filter">
+                <span>筛选{{ qaFilters.approval_status ? ' (1)' : '' }}</span>
+                <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+              </el-button>
+            </template>
+            <div class="popover-filter-box">
+              <span class="sub-line">问答处理状态</span>
+              <el-select
+                v-model="qaFilters.approval_status"
+                clearable
+                placeholder="全部状态"
+                :teleported="false"
+                @change="fetchQaList"
+              >
+                <el-option label="待商品专员答复" value="DRAFT" />
+                <el-option label="已沉淀上线" value="APPROVED" />
+              </el-select>
+            </div>
+          </el-popover>
+
+          <el-button plain :icon="Refresh" :loading="qaLoading" @click="fetchQaList">
             刷新
           </el-button>
         </div>
@@ -823,7 +861,6 @@ defineExpose({
         <div class="btn-group">
           <el-button
             v-if="canUseAssistant"
-            size="small"
             type="primary"
             :icon="Plus"
             data-testid="open-qa-ask-btn"
@@ -840,7 +877,7 @@ defineExpose({
         <article v-for="item in qaItems" :key="item.id" class="item-card">
           <div class="item-head">
             <div class="title-cluster">
-              <strong class="aj-num">{{ item.entry_code }}</strong>
+              <span class="cell-code aj-num">{{ item.entry_code }}</span>
               <span v-if="item.spu_code" class="aj-pill aj-pill--muted aj-num">{{ item.spu_code }}</span>
               <span class="aj-pill aj-pill--info">{{ item.issue_theme_tag }}</span>
               <StatusBadge
@@ -851,22 +888,20 @@ defineExpose({
               <StatusBadge
                 v-if="item.degraded_to_manual"
                 status="warning"
-                label="AI 超时降级人工草稿"
+                label="结构化降级草稿"
                 data-testid="qa-degraded-badge"
               />
             </div>
             <div v-if="canAnswerQa" class="btn-group">
               <el-button
-                size="small"
                 plain
                 :loading="qaDraftingId === item.id"
                 :data-testid="`qa-draft-btn-${item.id}`"
                 @click="handleGenerateQaDraft(item)"
               >
-                AI 生成专业草稿
+                生成专业草稿
               </el-button>
               <el-button
-                size="small"
                 type="primary"
                 :data-testid="`qa-open-publish-btn-${item.id}`"
                 @click="openQaPublishDrawer(item)"
@@ -875,9 +910,9 @@ defineExpose({
               </el-button>
             </div>
           </div>
-          <p class="body-line"><strong>一线提问：</strong>{{ item.question_text }}</p>
+          <p class="body-line"><span class="cell-title">一线提问：</span>{{ item.question_text }}</p>
           <p v-if="item.approved_standard_text || item.ai_draft_text" class="body-line answer-box">
-            <strong>{{ item.approval_status === 'APPROVED' ? '已生效标准答复：' : 'AI 预检专业草稿：' }}</strong>
+            <span class="cell-title">{{ item.approval_status === 'APPROVED' ? '已生效标准答复：' : '专业答复建议：' }}</span>
             {{ item.approved_standard_text || item.ai_draft_text }}
           </p>
         </article>
@@ -885,67 +920,80 @@ defineExpose({
       <div v-else class="empty-hint">暂无商品客服协同问答记录。</div>
     </div>
 
-    <!-- ==================== Sub-Tab 2: 周度客诉脱敏与三段式话术审批 (REQ-056) ==================== -->
+    <!-- ==================== Sub-Tab 2: 客诉脱敏与话术审批 ==================== -->
     <div v-else-if="subTab === 'scripts'" class="aj-panel tab-stack">
-      <div class="toolbar-row">
+      <div class="aj-toolbar-inline">
         <div class="filter-group">
           <el-input
             v-model="scriptFilters.spu_code"
-            size="small"
             clearable
-            placeholder="按 SPU 货号筛选"
-            style="width: 175px"
+            placeholder="搜索 SPU 货号"
+            style="width: 210px"
             @keyup.enter="fetchScripts"
-          />
-          <el-select
-            v-model="scriptFilters.approval_status"
-            size="small"
-            clearable
-            placeholder="全部审核态"
-            style="width: 155px"
-            @change="fetchScripts"
           >
-            <el-option label="待核准 (一线不可见)" value="DRAFT" />
-            <el-option label="已生效上线 (APPROVED)" value="APPROVED" />
-            <el-option label="已驳回 (REJECTED)" value="REJECTED" />
-          </el-select>
-          <el-button size="small" plain :icon="Refresh" :loading="scriptsLoading" @click="fetchScripts">
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+
+          <el-popover placement="bottom-start" :width="250" trigger="click">
+            <template #reference>
+              <el-button plain :icon="Filter">
+                <span>筛选{{ scriptFilters.approval_status ? ' (1)' : '' }}</span>
+                <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+              </el-button>
+            </template>
+            <div class="popover-filter-box">
+              <span class="sub-line">话术审核状态</span>
+              <el-select
+                v-model="scriptFilters.approval_status"
+                clearable
+                placeholder="全部审核态"
+                :teleported="false"
+                @change="fetchScripts"
+              >
+                <el-option label="待核准（一线不可见）" value="DRAFT" />
+                <el-option label="已生效上线" value="APPROVED" />
+                <el-option label="已驳回" value="REJECTED" />
+              </el-select>
+            </div>
+          </el-popover>
+
+          <el-button plain :icon="Refresh" :loading="scriptsLoading" @click="fetchScripts">
             刷新
           </el-button>
         </div>
 
         <div class="btn-group">
-          <el-button size="small" plain :icon="Download" @click="handleDownloadComplaintsTemplate">
-            下载客诉模板
+          <el-button plain :icon="Download" @click="handleDownloadComplaintsTemplate">
+            下载模板
           </el-button>
           <el-button
             v-if="canUseAssistant"
-            size="small"
             plain
             :icon="Upload"
             data-testid="open-complaints-import-btn"
             @click="complaintImportVisible = true"
           >
-            导入周度客诉 (.xlsx)
+            导入周度客诉
           </el-button>
           <el-button
             v-if="canUseAssistant"
-            size="small"
             type="primary"
             :icon="Plus"
             data-testid="open-complaint-polish-btn"
             @click="polishDrawerVisible = true"
           >
-            粘贴客诉 AI 脱敏润色
+            粘贴客诉脱敏润色
           </el-button>
         </div>
       </div>
 
       <div v-if="script40303Error" class="error-banner-red" data-testid="script-40303-banner">
-        <strong>40303 防自审拦截：</strong>{{ script40303Error }}
+        <span>40303 防自审拦截：{{ script40303Error }}</span>
       </div>
       <div v-if="script40001Error" class="error-banner-red" data-testid="script-40001-banner">
-        <strong>绝对化违禁词拦截：</strong>{{ script40001Error.message }}
+        <span>绝对化违禁词拦截：{{ script40001Error.message }}</span>
       </div>
       <el-alert v-if="scriptsError" :title="scriptsError" type="error" show-icon />
 
@@ -953,7 +1001,7 @@ defineExpose({
         <article v-for="item in scriptItems" :key="item.id" class="item-card">
           <div class="item-head">
             <div class="title-cluster">
-              <strong class="aj-num">{{ item.entry_code }}</strong>
+              <span class="cell-code aj-num">{{ item.entry_code }}</span>
               <span v-if="item.spu_code" class="aj-pill aj-pill--muted aj-num">{{ item.spu_code }}</span>
               <span class="aj-pill aj-pill--info">{{ item.issue_theme_tag }}</span>
 
@@ -981,7 +1029,7 @@ defineExpose({
               <StatusBadge
                 v-if="item.degraded_to_manual"
                 status="warning"
-                label="AI 降级规则三段式"
+                label="规则三段式草稿"
                 data-testid="script-degraded-badge"
               />
             </div>
@@ -991,7 +1039,6 @@ defineExpose({
               class="btn-group"
             >
               <el-button
-                size="small"
                 type="primary"
                 :icon="Check"
                 :disabled="isSelfCreatedScript(item)"
@@ -1002,7 +1049,6 @@ defineExpose({
                 核准上线
               </el-button>
               <el-button
-                size="small"
                 type="danger"
                 plain
                 :icon="Close"
@@ -1017,7 +1063,7 @@ defineExpose({
           </div>
 
           <div v-if="item.masked_complaint_excerpt" class="pii-preview-box">
-            <strong>脱敏客诉摘录 (0 明文手机号/地址)：</strong>
+            <span class="cell-title">脱敏客诉摘录：</span>
             <span>{{ item.masked_complaint_excerpt }}</span>
           </div>
 
@@ -1040,28 +1086,29 @@ defineExpose({
       <div v-else class="empty-hint">暂无客诉三段式话术记录，可导入周度客诉表或粘贴客诉原文润色。</div>
     </div>
 
-    <!-- ==================== Sub-Tab 3: 次品表高频款 CHK-036 双闭环与月度品控复盘 (REQ-057) ==================== -->
+    <!-- ==================== Sub-Tab 3: 次品双闭环复盘 ==================== -->
     <div v-else class="tab-stack">
       <section class="aj-panel tab-stack">
-        <div class="toolbar-row">
+        <div class="aj-toolbar-inline">
           <div class="filter-group">
             <el-input
               v-model="defectFilters.review_month"
-              size="small"
               placeholder="复盘月份 (YYYY-MM)"
-              style="width: 145px"
+              style="width: 155px"
               @keyup.enter="fetchDefectsAndComparison"
             />
             <el-input
               v-model="defectFilters.keyword"
-              size="small"
               clearable
-              placeholder="按 SPU 货号/次品主题检索"
-              style="width: 195px"
+              placeholder="搜索 SPU 或次品主题"
+              style="width: 215px"
               @keyup.enter="fetchDefectsAndComparison"
-            />
+            >
+              <template #prefix>
+                <el-icon><Search /></el-icon>
+              </template>
+            </el-input>
             <el-button
-              size="small"
               plain
               :icon="Refresh"
               :loading="defectsLoading"
@@ -1072,27 +1119,26 @@ defineExpose({
           </div>
 
           <div class="btn-group">
-            <el-button size="small" plain :icon="Download" @click="handleDownloadDefectsTemplate">
-              下载《次品表》模板
+            <el-button plain :icon="Download" @click="handleDownloadDefectsTemplate">
+              下载模板
             </el-button>
             <el-button
               v-if="canImportDefects"
-              size="small"
               type="primary"
               :icon="Upload"
               data-testid="open-defects-import-btn"
               @click="defectImportVisible = true"
             >
-              导入《次品表》(.xlsx)
+              导入《次品表》
             </el-button>
           </div>
         </div>
 
         <div class="summary-pills">
-          <span class="aj-pill aj-pill--muted aj-num">次品复盘记录：{{ defectSummary.total_cnt }}</span>
+          <span class="aj-pill aj-pill--muted aj-num">复盘记录：{{ defectSummary.total_cnt }}</span>
           <StatusBadge
             status="danger"
-            :label="`双闭环待结案 (CHK-036)：${defectSummary.dual_loop_open_cnt}`"
+            :label="`待双闭环：${defectSummary.dual_loop_open_cnt}`"
             :pulse="defectSummary.dual_loop_open_cnt > 0"
           />
           <StatusBadge
@@ -1101,12 +1147,12 @@ defineExpose({
           />
           <StatusBadge
             status="success"
-            :label="`已双闭环结案：${defectSummary.dual_loop_closed_cnt}`"
+            :label="`已结案：${defectSummary.dual_loop_closed_cnt}`"
           />
         </div>
 
         <div v-if="defect42223Error" class="error-banner-red" data-testid="defect-42223-banner">
-          <strong>42223 次品表缺列拦截：</strong>{{ defect42223Error }}
+          <span>42223 次品表缺列拦截：{{ defect42223Error }}</span>
         </div>
         <el-alert v-if="defectsError" :title="defectsError" type="error" show-icon />
 
@@ -1114,13 +1160,21 @@ defineExpose({
           :data="defectTableRows"
           :columns="defectColumns"
           :loading="defectsLoading"
-          density="compact"
           row-key="id"
           data-testid="cs-defects-table"
         >
           <template #spuCol="{ row }">
             <div class="cell-stack">
-              <strong class="aj-num">{{ asDefectRow(row).spu_code }}</strong>
+              <div class="title-cluster">
+                <span class="cell-code aj-num">{{ asDefectRow(row).spu_code }}</span>
+                <StatusBadge
+                  v-if="asDefectRow(row).chk036_ticket_no"
+                  status="danger"
+                  :label="`CHK-036 · ${asDefectRow(row).chk036_ticket_no}`"
+                  :pulse="asDefectRow(row).approval_status !== 'DUAL_LOOP_CLOSED'"
+                  :data-testid="`chk036-ticket-badge-${asDefectRow(row).id}`"
+                />
+              </div>
               <span class="sub-line">
                 {{ asDefectRow(row).spu_name }} · {{ asDefectRow(row).issue_theme_tag }}
               </span>
@@ -1129,22 +1183,11 @@ defineExpose({
 
           <template #rateCol="{ row }">
             <div class="cell-stack">
-              <strong class="aj-num text-danger">{{ asDefectRow(row).curr_defect_rate_pct }}%</strong>
+              <span class="cell-code aj-num text-danger">{{ asDefectRow(row).curr_defect_rate_pct }}%</span>
               <span class="sub-line aj-num">
                 {{ asDefectRow(row).defect_qty }} / {{ asDefectRow(row).shipped_qty }} 件
               </span>
             </div>
-          </template>
-
-          <template #ticketCol="{ row }">
-            <StatusBadge
-              v-if="asDefectRow(row).chk036_ticket_no"
-              status="danger"
-              :label="`CHK-036 · ${asDefectRow(row).chk036_ticket_no}`"
-              :pulse="asDefectRow(row).approval_status !== 'DUAL_LOOP_CLOSED'"
-              :data-testid="`chk036-ticket-badge-${asDefectRow(row).id}`"
-            />
-            <span v-else class="sub-line">—</span>
           </template>
 
           <template #scriptGateCol="{ row }">
@@ -1175,10 +1218,15 @@ defineExpose({
             <StatusBadge
               v-if="asDefectRow(row).approval_status === 'DUAL_LOOP_CLOSED'"
               status="success"
-              label="DUAL_LOOP_CLOSED"
+              label="已结案"
               :data-testid="`dual-loop-closed-badge-${asDefectRow(row).id}`"
             />
-            <StatusBadge v-else status="warning" label="DUAL_LOOP_OPEN" />
+            <StatusBadge
+              v-else
+              status="warning"
+              label="待双闭环"
+              :data-testid="`dual-loop-open-badge-${asDefectRow(row).id}`"
+            />
           </template>
 
           <template #rowActions="{ row }">
@@ -1190,11 +1238,10 @@ defineExpose({
                 "
                 link
                 type="warning"
-                size="small"
                 :data-testid="`warehouse-sign-btn-${asDefectRow(row).id}`"
                 @click="openWarehouseSignDrawer(asDefectRow(row))"
               >
-                后道仓管签收
+                仓管签收
               </el-button>
               <el-button
                 v-if="
@@ -1203,67 +1250,76 @@ defineExpose({
                 "
                 link
                 type="primary"
-                size="small"
                 :data-testid="`close-defect-loop-btn-${asDefectRow(row).id}`"
                 @click="openCloseLoopDrawer(asDefectRow(row))"
               >
-                闭环关单 (CHK-036)
+                闭环关单
               </el-button>
             </div>
           </template>
         </SmartBizTable>
       </section>
 
-      <!-- 月度次品率改善对比表与 ECharts 柱状图 -->
-      <section
-        v-if="monthlyComparison"
-        class="aj-panel tab-stack"
-        data-testid="monthly-defect-comparison-card"
-      >
-        <div class="aj-section-head">
-          <h3 class="aj-section-title aj-num">
-            月度次品率改善对比 ({{ monthlyComparison.prev_month }} → {{ monthlyComparison.review_month }})
-          </h3>
+      <!-- 单行折叠条：月度次品率改善对比（避免图表常驻挤压主表） -->
+      <template v-if="monthlyComparison">
+        <div class="aj-collapsible-bar" data-testid="toggle-monthly-trend-bar">
           <div class="summary-pills">
+            <span class="cell-title aj-num">
+              月度次品率改善对比 ({{ monthlyComparison.prev_month }} → {{ monthlyComparison.review_month }})
+            </span>
             <StatusBadge status="success" :label="`改善 ${monthlyComparison.summary.improved_cnt} 款`" />
             <StatusBadge status="danger" :label="`恶化 ${monthlyComparison.summary.worsened_cnt} 款`" />
             <span class="aj-pill aj-pill--muted aj-num">
               均值变动：{{ monthlyComparison.summary.avg_delta_pp }} pp
             </span>
           </div>
-        </div>
-
-        <EChartPanel
-          :option="monthlyChartOption"
-          height="230px"
-          test-id="monthly-defect-mom-chart"
-        />
-
-        <div v-if="monthlyComparison.items.length > 0" class="mom-list">
-          <div
-            v-for="m in monthlyComparison.items"
-            :key="m.id"
-            class="mom-row"
-            :data-testid="`mom-row-${m.spu_code}`"
+          <button
+            type="button"
+            class="aj-flow-link aj-flow-link--accent"
+            data-testid="toggle-monthly-trend-btn"
+            @click="showMonthlyTrend = !showMonthlyTrend"
           >
-            <strong class="aj-num">{{ m.spu_code }}</strong>
-            <span>{{ m.issue_theme_tag }}</span>
-            <span class="aj-num">
-              上月 {{ m.prev_month_defect_rate ?? '—' }}% → 本月 {{ m.curr_defect_rate }}%
-            </span>
-            <StatusBadge
-              :status="m.trend === 'IMPROVED' ? 'success' : m.trend === 'WORSENED' ? 'danger' : 'muted'"
-              :label="m.delta_pp ? `${m.delta_pp} pp` : m.trend"
-            />
-          </div>
+            {{ showMonthlyTrend ? '收起月度改善趋势 ▴' : '查看月度改善趋势 ▸' }}
+          </button>
         </div>
-      </section>
+
+        <section
+          v-if="showMonthlyTrend"
+          class="aj-panel tab-stack"
+          data-testid="monthly-defect-comparison-card"
+        >
+          <EChartPanel
+            :option="monthlyChartOption"
+            height="230px"
+            test-id="monthly-defect-mom-chart"
+          />
+
+          <div v-if="monthlyComparison.items.length > 0" class="mom-list">
+            <div
+              v-for="m in monthlyComparison.items"
+              :key="m.id"
+              class="mom-row"
+              :data-testid="`mom-row-${m.spu_code}`"
+            >
+              <span class="cell-code aj-num">{{ m.spu_code }}</span>
+              <span>{{ m.issue_theme_tag }}</span>
+              <span class="aj-num">
+                上月 {{ m.prev_month_defect_rate ?? '—' }}% → 本月 {{ m.curr_defect_rate }}%
+              </span>
+              <StatusBadge
+                :status="m.trend === 'IMPROVED' ? 'success' : m.trend === 'WORSENED' ? 'danger' : 'muted'"
+                :label="m.delta_pp ? `${m.delta_pp} pp` : trendLabel(m.trend)"
+              />
+            </div>
+          </div>
+        </section>
+      </template>
     </div>
 
     <!-- 发起一线商品提问抽屉 -->
-    <el-drawer v-model="askDrawerVisible" title="向商品专员发起专业答疑 (REQ-014)" size="460px">
-      <el-alert v-if="askError" :title="askError" type="error" show-icon style="margin-bottom: 10px" />
-      <el-form label-position="top" size="small">
+    <el-drawer v-model="askDrawerVisible" title="向商品专员发起专业答疑" size="460px">
+      <el-alert v-if="askError" :title="askError" type="error" show-icon style="margin-bottom: 12px" />
+      <el-form label-position="top">
         <el-form-item label="标准货号 SPU" required>
           <el-input v-model="askForm.spu_code" placeholder="如 SPU-2026AW-088" @input="askDirty = true" />
         </el-form-item>
@@ -1287,25 +1343,25 @@ defineExpose({
     <!-- 商品专业问答采纳沉淀抽屉 -->
     <el-drawer
       v-model="qaPublishDrawerVisible"
-      :title="`商品专业答复与一键沉淀：${qaPublishForm.entry_code}`"
+      :title="`商品专业答复与沉淀：${qaPublishForm.entry_code}`"
       size="520px"
       data-testid="qa-publish-drawer"
     >
       <div v-if="qaForbiddenErr" class="error-banner-red" data-testid="qa-40001-banner">
-        <strong>绝对化违禁词拦截：</strong>{{ qaForbiddenErr.message }}
+        <span>绝对化违禁词拦截：{{ qaForbiddenErr.message }}</span>
       </div>
       <el-alert
         v-if="qaPublishError"
         :title="qaPublishError"
         type="error"
         show-icon
-        style="margin-bottom: 10px"
+        style="margin-bottom: 12px"
       />
-      <el-form label-position="top" size="small">
+      <el-form label-position="top">
         <el-form-item label="一线提问原文">
           <el-input :model-value="qaPublishForm.question_text" type="textarea" :rows="2" disabled />
         </el-form-item>
-        <el-form-item label="标准答复话术（禁止绝对化承诺词，如“绝对不缩水/永不起球”）" required>
+        <el-form-item label="标准答复话术（禁止绝对化承诺词，如“绝对不缩水”或“永不起球”）" required>
           <el-input
             v-model="qaPublishForm.approved_standard_text"
             type="textarea"
@@ -1330,17 +1386,17 @@ defineExpose({
       </template>
     </el-drawer>
 
-    <!-- 粘贴客诉 AI 脱敏润色抽屉 -->
-    <el-drawer v-model="polishDrawerVisible" title="客诉脱敏与三段式话术润色 (REQ-056)" size="500px">
-      <el-alert v-if="polishError" :title="polishError" type="error" show-icon style="margin-bottom: 10px" />
-      <el-form label-position="top" size="small">
-        <el-form-item label="关联标准货号 SPU (可选)">
+    <!-- 粘贴客诉脱敏润色抽屉 -->
+    <el-drawer v-model="polishDrawerVisible" title="客诉脱敏与三段式话术润色" size="500px">
+      <el-alert v-if="polishError" :title="polishError" type="error" show-icon style="margin-bottom: 12px" />
+      <el-form label-position="top">
+        <el-form-item label="关联标准货号 SPU（可选）">
           <el-input v-model="polishForm.spu_code" placeholder="如 SPU-2026AW-088" @input="polishDirty = true" />
         </el-form-item>
         <el-form-item label="客诉高频主题标签">
           <el-input v-model="polishForm.issue_theme_tag" placeholder="如 起球与袖口线头客诉" @input="polishDirty = true" />
         </el-form-item>
-        <el-form-item label="客诉原文（系统入库前自动 100% 脱敏手机号/地址/昵称）" required>
+        <el-form-item label="客诉原文（系统入库前自动脱敏手机号、地址与昵称）" required>
           <el-input
             v-model="polishForm.raw_complaint_text"
             type="textarea"
@@ -1377,15 +1433,15 @@ defineExpose({
         :title="warehouseSignError"
         type="error"
         show-icon
-        style="margin-bottom: 10px"
+        style="margin-bottom: 12px"
       />
-      <el-form label-position="top" size="small">
+      <el-form label-position="top">
         <el-form-item label="后道全检返修与拦截执行方案" required>
           <el-input
             v-model="warehouseSignForm.rework_plan"
             type="textarea"
             :rows="3"
-            placeholder="例如：该款剩余现货 280 件全部开箱二次质检剪线头并隔离次品"
+            placeholder="例如：该款剩余现货全部开箱二次质检剪线头并隔离次品"
             data-testid="warehouse-rework-plan-input"
           />
         </el-form-item>
@@ -1405,15 +1461,15 @@ defineExpose({
       </template>
     </el-drawer>
 
-    <!-- CHK-036 双闭环关单抽屉 (42207 铁闸) -->
+    <!-- 双闭环关单抽屉 (42207 铁闸) -->
     <el-drawer
       v-model="closeLoopDrawerVisible"
-      :title="`CHK-036 品控双闭环关单核验：${closeLoopForm.spu_code}`"
+      :title="`品控双闭环关单核验：${closeLoopForm.spu_code}`"
       size="500px"
       data-testid="close-defect-loop-drawer"
     >
       <div v-if="closeLoop42207Err" class="error-banner-red" data-testid="defect-42207-banner">
-        <strong>42207 双闭环条件未满足，禁止关单：</strong>{{ closeLoop42207Err.message }}
+        <span>42207 双闭环条件未满足，禁止关单：{{ closeLoop42207Err.message }}</span>
         <ul v-if="closeLoop42207Err.missing_conditions.length > 0" class="missing-ul">
           <li v-for="(cond, idx) in closeLoop42207Err.missing_conditions" :key="idx">{{ cond }}</li>
         </ul>
@@ -1423,14 +1479,14 @@ defineExpose({
         :title="closeLoopError"
         type="error"
         show-icon
-        style="margin-bottom: 10px"
+        style="margin-bottom: 12px"
       />
-      <el-form label-position="top" size="small">
-        <el-form-item label="关联已核准标准话术 (可选补绑)">
+      <el-form label-position="top">
+        <el-form-item label="关联已核准标准话术（可选补绑）">
           <el-select
             v-model="closeLoopForm.linked_script_id"
             clearable
-            placeholder="选择已核准 (APPROVED) 标准话术"
+            placeholder="选择已生效标准话术"
             style="width: 100%"
           >
             <el-option
@@ -1463,7 +1519,7 @@ defineExpose({
     <ExcelImportDrawer
       v-model="complaintImportVisible"
       title="批量导入周度客诉记录 (.xlsx / .csv)"
-      description="入库前 100% 自动脱敏手机号、昵称与地址，AI 生成三段式草稿后进入待核准队列（客服主管核准前一线不可见）。"
+      description="入库前自动脱敏手机号、昵称与地址，生成三段式草稿后进入待核准队列（客服主管核准前一线不可见）。"
       accept=".xlsx,.csv"
       :template-columns="['spu_code', 'issue_theme_tag', 'raw_complaint_text']"
       :download-template-handler="downloadComplaintsTemplate"
@@ -1474,7 +1530,7 @@ defineExpose({
     <ExcelImportDrawer
       v-model="defectImportVisible"
       title="批量导入月度《次品表》 (.xlsx / .csv)"
-      description="必填列：spu_code, issue_theme_tag, defect_qty, shipped_qty（缺列触发 42223，异常行触发 42202）。"
+      description="必填列：spu_code, issue_theme_tag, defect_qty, shipped_qty。"
       accept=".xlsx,.csv"
       :template-columns="['spu_code', 'issue_theme_tag', 'defect_qty', 'shipped_qty', 'prev_month_defect_rate']"
       :download-template-handler="downloadDefectsTemplate"
@@ -1492,7 +1548,7 @@ defineExpose({
 .mom-list {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--aj-gap);
 }
 
 .mode-b-nav {
@@ -1500,14 +1556,13 @@ defineExpose({
   align-items: center;
 }
 
-.toolbar-row,
 .item-head,
 .mom-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 
 .filter-group,
@@ -1520,25 +1575,44 @@ defineExpose({
   gap: 8px;
 }
 
+.popover-filter-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px;
+}
+
 .item-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
+  gap: 12px;
+  padding: 18px 20px;
   border-radius: var(--aj-r-md);
   border: 1px solid var(--aj-line);
   background-color: var(--aj-surface-sunken);
 }
 
+.cell-code {
+  font-size: var(--aj-fs-body);
+  font-weight: 600;
+  color: var(--aj-ink);
+}
+
+.cell-title {
+  font-size: var(--aj-fs-body);
+  font-weight: 500;
+  color: var(--aj-ink);
+}
+
 .body-line {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--aj-fs-body);
   color: var(--aj-ink);
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 .answer-box {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-emerald-tint);
   border: 1px solid rgba(0, 166, 126, 0.25);
@@ -1546,32 +1620,32 @@ defineExpose({
 }
 
 .pii-preview-box {
-  padding: 8px 12px;
+  padding: 10px 14px;
   border-radius: var(--aj-r-sm);
   background-color: var(--aj-surface);
   border: 1px solid var(--aj-line);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
   color: var(--aj-ink-2);
 }
 
 .three-part-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .part-box {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-surface);
   border: 1px solid var(--aj-line);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
 }
 
 .part-box p {
-  margin: 4px 0 0;
+  margin: 6px 0 0;
   color: var(--aj-ink);
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 .part-label {
@@ -1580,20 +1654,20 @@ defineExpose({
 }
 
 .mom-row {
-  padding: 10px 12px;
+  padding: 12px 16px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-surface-sunken);
   border: 1px solid var(--aj-line);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
 }
 
 .error-banner-red {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-risk-high-tint);
   border: 1px solid rgba(229, 72, 77, 0.3);
   color: var(--aj-risk-high-ink);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
 }
 
 .missing-ul {
@@ -1603,7 +1677,7 @@ defineExpose({
 
 .sub-line,
 .empty-hint {
-  font-size: 12.5px;
+  font-size: var(--aj-fs-caption);
   color: var(--aj-ink-3);
 }
 
@@ -1614,7 +1688,7 @@ defineExpose({
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 12px;
 }
 
 @media (max-width: 960px) {

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
+  ArrowDown,
   Check,
   Close,
   Delete,
   Edit,
+  Filter,
   Plus,
   Refresh,
   Search,
@@ -30,18 +32,28 @@ import SmartBizTable from '@/components/SmartBizTable.vue'
 import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
+import { formatHumanTime } from '@/utils/crossPageFlows'
+
+const props = withDefaults(
+  defineProps<{
+    initialKeyword?: string
+  }>(),
+  {
+    initialKeyword: '',
+  },
+)
 
 const CHANNELS: { code: ProgressChannelCode; label: string }[] = [
   { code: 'ALL_CHANNELS', label: '全渠道汇总' },
-  { code: 'DOUYIN', label: '抖音渠道' },
   { code: 'TMALL', label: '天猫渠道' },
+  { code: 'DOUYIN', label: '抖音渠道' },
   { code: 'WECHAT_VIDEO', label: '视频号渠道' },
   { code: 'XIAOHONGSHU', label: '小红书渠道' },
 ]
 
 const PERIOD_SEG_OPTIONS: AjSegmentedOption[] = [
-  { value: 'WEEKLY', label: '周报 (WEEKLY)' },
-  { value: 'MONTHLY', label: '月报 (MONTHLY)' },
+  { value: 'WEEKLY', label: '周报' },
+  { value: 'MONTHLY', label: '月报' },
   { value: '', label: '全部' },
 ]
 
@@ -62,9 +74,16 @@ const filters = reactive({
   period_type: 'WEEKLY' as '' | ProgressPeriodType,
   channel_code: '' as '' | ProgressChannelCode,
   status: '' as '' | WorkProgressStatus,
-  keyword: '',
+  keyword: props.initialKeyword || '',
   page: 1,
   page_size: 20,
+})
+
+const activeFilterCount = computed<number>(() => {
+  let cnt = 0
+  if (filters.channel_code) cnt += 1
+  if (filters.status) cnt += 1
+  return cnt
 })
 
 const patrolling = ref<boolean>(false)
@@ -112,7 +131,7 @@ const editorForm = reactive({
 
 const progressUnsavedGuard = useUnsavedGuard({
   formKey: 'page012:work-progress-editor',
-  label: '渠道周/月工作进度结果汇报草稿',
+  label: '渠道周月工作进度汇报草稿',
   isDirty: () => drawerVisible.value && editorDirty.value,
   getDraftPayload: () => ({
     record_id: editorForm.record_id,
@@ -123,14 +142,14 @@ const progressUnsavedGuard = useUnsavedGuard({
   }),
 })
 
-// 0 成本字段台账列
+// 6 列呼吸版台账表（0 成本字段）
 const tableColumns: SmartBizTableColumn[] = [
-  { prop: 'period_code', label: '周期 / 渠道', width: 175, fixed: 'left', slotName: 'periodCol' },
-  { prop: 'title', label: '汇报标题与责任人', minWidth: 225, slotName: 'titleCol' },
-  { prop: 'completion_rate', label: '完成率', width: 120, align: 'right', slotName: 'rateCol' },
-  { prop: 'status', label: '汇报状态 / CHK-013', width: 220, align: 'center', slotName: 'statusCol' },
-  { prop: 'updated_at', label: '更新时间', width: 165 },
-  { prop: 'actions', label: '操作', width: 115, fixed: 'right', slotName: 'rowActions' },
+  { prop: 'period_code', label: '周期与渠道', width: 185, fixed: 'left', slotName: 'periodCol' },
+  { prop: 'title', label: '汇报标题与责任人', minWidth: 235, slotName: 'titleCol' },
+  { prop: 'completion_rate', label: '任务完成率', width: 135, align: 'right', slotName: 'rateCol' },
+  { prop: 'status', label: '审核与督办状态', width: 225, align: 'center', slotName: 'statusCol' },
+  { prop: 'updated_at', label: '最近更新', width: 145, slotName: 'updatedCol' },
+  { prop: 'actions', label: '操作', width: 130, fixed: 'right', slotName: 'rowActions' },
 ]
 
 const tableRows = computed<Record<string, unknown>[]>(
@@ -141,7 +160,10 @@ function asRecordRow(row: Record<string, unknown>): WorkProgressRecordItem {
   return row as unknown as WorkProgressRecordItem
 }
 
-/** 严格匹配后端非空白字符计数规则 (CHK-013) */
+function periodTypeLabel(type: string): string {
+  return type === 'MONTHLY' ? '月报' : '周报'
+}
+
 function countNonWhitespaceChars(text: string): number {
   return text.replace(/\s+/g, '').length
 }
@@ -169,10 +191,10 @@ function statusBadgeType(s: WorkProgressStatus): BadgeStatus {
 
 function statusLabel(s: WorkProgressStatus): string {
   if (s === 'ABNORMAL_UNEXPLAINED') {
-    return '未完成缺原因(CHK-013)'
+    return '未完成缺原因'
   }
   if (s === 'SUBMITTED') {
-    return '已按期合规提交'
+    return '已合规提交'
   }
   if (s === 'PUBLISHED') {
     return '已发布'
@@ -197,7 +219,7 @@ async function fetchProgressList(): Promise<void> {
     minReasonLen.value = res.min_reason_len || 10
     summary.value = res.summary
   } catch (err: unknown) {
-    listError.value = err instanceof Error ? err.message : '加载周/月工作进度汇报列表失败'
+    listError.value = err instanceof Error ? err.message : '加载周月工作进度汇报列表失败'
   } finally {
     loadingList.value = false
   }
@@ -343,10 +365,10 @@ async function handleSubmitProgress(action: 'SAVE_DRAFT' | 'SUBMIT'): Promise<vo
     drawerVisible.value = false
     if (res.generated_tickets.length > 0) {
       lastChk013Tickets.value = res.generated_tickets
-      lastPatrolMsg.value = `提交完成但存在 ${res.unexplained_unfinished_cnt} 项未完成计划说明不足 ${res.min_reason_len} 字，已生成 CHK-013 黄灯推运营主管+总经理`
+      lastPatrolMsg.value = `提交完成，存在 ${res.unexplained_unfinished_cnt} 项未完成计划说明不足 ${res.min_reason_len} 字，已生成督办工单`
       ElMessage.warning(lastPatrolMsg.value)
     } else {
-      ElMessage.success(action === 'SAVE_DRAFT' ? '进度汇报草稿已保存' : '工作进度结果汇报已合规提交')
+      ElMessage.success(action === 'SAVE_DRAFT' ? '进度汇报草稿已保存' : '工作进度汇报已合规提交')
     }
     await fetchProgressList()
   } catch (err: unknown) {
@@ -374,7 +396,7 @@ async function handleRunChk013Patrol(): Promise<void> {
     })
     lastChk013Tickets.value = res.generated_tickets ?? []
     if (lastChk013Tickets.value.length > 0) {
-      lastPatrolMsg.value = `截止点巡检捕获 ${lastChk013Tickets.value.length} 条未完成缺原因记录，已派发 CHK-013 黄灯工单至运营主管+总经理`
+      lastPatrolMsg.value = `截止点巡检捕获 ${lastChk013Tickets.value.length} 条未完成缺原因记录，已派发督办工单至运营主管与总经理`
       ElMessage.warning(lastPatrolMsg.value)
     } else {
       lastPatrolMsg.value = `截止点巡检通过：全部未完成项原因说明均不少于 ${res.min_reason_len} 字`
@@ -382,7 +404,7 @@ async function handleRunChk013Patrol(): Promise<void> {
     }
     await fetchProgressList()
   } catch (err: unknown) {
-    ElMessage.error(err instanceof Error ? err.message : '执行 CHK-013 未说明巡检失败')
+    ElMessage.error(err instanceof Error ? err.message : '执行未说明巡检失败')
   } finally {
     patrolling.value = false
   }
@@ -413,7 +435,7 @@ defineExpose({
         label="累计进度汇报"
         :value="summary.total_reports"
         unit="份"
-        :delta="`草稿 ${summary.draft_cnt} 份 · CHK-013 自动督办`"
+        :delta="`草稿 ${summary.draft_cnt} 份 · 自动督办跟踪`"
         delta-tone="champagne"
         :spark-data="[4, 6, 5, 8, 7, Math.max(1, summary.total_reports)]"
       />
@@ -426,12 +448,12 @@ defineExpose({
         delta-tone="up"
       />
       <AjKpiCard
-        label="未说明异常 (CHK-013)"
+        label="未说明异常"
         :value="summary.abnormal_unexplained_cnt"
         unit="份"
         dot-tone="danger"
         :pulse="summary.abnormal_unexplained_cnt > 0"
-        delta="推送运营主管 + 总经理"
+        delta="推送运营主管与总经理"
         :delta-tone="summary.abnormal_unexplained_cnt > 0 ? 'down' : 'up'"
       />
       <AjKpiCard
@@ -439,41 +461,28 @@ defineExpose({
         :value="`≥ ${minReasonLen}`"
         unit="字"
         dot-tone="warning"
-        delta="少于门槛自动标红警告"
+        delta="少于门槛自动提醒补齐"
         delta-tone="neutral"
         test-id="min-reason-len-tag"
       />
     </section>
 
     <section class="aj-panel table-wrap-stack">
-      <div class="toolbar-row">
+      <div class="aj-toolbar-inline">
         <div class="filter-group">
           <AjSegmented
             v-model="filters.period_type"
             :options="PERIOD_SEG_OPTIONS"
-            size="sm"
             aria-label="汇报周期切换"
             data-testid="progress-period-switcher"
             @change="fetchProgressList"
           />
 
-          <el-select
-            v-model="filters.channel_code"
-            size="small"
-            clearable
-            placeholder="全部渠道"
-            style="width: 135px"
-            @change="fetchProgressList"
-          >
-            <el-option v-for="ch in CHANNELS" :key="ch.code" :label="ch.label" :value="ch.code" />
-          </el-select>
-
           <el-input
             v-model="filters.keyword"
-            size="small"
             clearable
             placeholder="搜索标题或周期编号"
-            style="width: 185px"
+            style="width: 210px"
             @keyup.enter="fetchProgressList"
           >
             <template #prefix>
@@ -481,7 +490,40 @@ defineExpose({
             </template>
           </el-input>
 
-          <el-button size="small" plain :icon="Refresh" :loading="loadingList" @click="fetchProgressList">
+          <el-popover placement="bottom-start" :width="260" trigger="click">
+            <template #reference>
+              <el-button plain :icon="Filter">
+                <span>筛选{{ activeFilterCount > 0 ? ` (${activeFilterCount})` : '' }}</span>
+                <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+              </el-button>
+            </template>
+            <div class="popover-filter-box">
+              <span class="sub-line">归属渠道</span>
+              <el-select
+                v-model="filters.channel_code"
+                clearable
+                placeholder="全部渠道"
+                :teleported="false"
+                @change="fetchProgressList"
+              >
+                <el-option v-for="ch in CHANNELS" :key="ch.code" :label="ch.label" :value="ch.code" />
+              </el-select>
+              <span class="sub-line">汇报状态</span>
+              <el-select
+                v-model="filters.status"
+                clearable
+                placeholder="全部状态"
+                :teleported="false"
+                @change="fetchProgressList"
+              >
+                <el-option label="已合规提交" value="SUBMITTED" />
+                <el-option label="未完成缺原因" value="ABNORMAL_UNEXPLAINED" />
+                <el-option label="草稿" value="DRAFT" />
+              </el-select>
+            </div>
+          </el-popover>
+
+          <el-button plain :icon="Refresh" :loading="loadingList" @click="fetchProgressList">
             刷新
           </el-button>
         </div>
@@ -489,30 +531,28 @@ defineExpose({
         <div class="btn-group">
           <el-button
             v-perm="'ops:knowledge:write'"
-            size="small"
             plain
             :icon="WarningFilled"
             :loading="patrolling"
             data-testid="run-chk013-patrol-btn"
             @click="handleRunChk013Patrol"
           >
-            执行截止点未说明巡检 (CHK-013)
+            截止点未说明巡检
           </el-button>
           <el-button
             v-perm="'ops:knowledge:write'"
-            size="small"
             type="primary"
             :icon="Plus"
             data-testid="open-progress-create-btn"
             @click="openCreateDrawer"
           >
-            填报周/月工作进度
+            填报工作进度
           </el-button>
         </div>
       </div>
 
       <div v-if="lastPatrolMsg" class="patrol-banner" data-testid="chk013-patrol-banner">
-        <strong>{{ lastPatrolMsg }}</strong>
+        <span>{{ lastPatrolMsg }}</span>
         <StatusBadge
           v-for="tno in lastChk013Tickets"
           :key="tno"
@@ -529,32 +569,31 @@ defineExpose({
         :data="tableRows"
         :columns="tableColumns"
         :loading="loadingList"
-        density="compact"
         row-key="record_id"
         data-testid="work-progress-table"
       >
         <template #periodCol="{ row }">
           <div class="cell-stack">
-            <strong class="aj-num">{{ asRecordRow(row).period_code }}</strong>
+            <span class="cell-num aj-num">{{ asRecordRow(row).period_code }}</span>
             <div class="period-meta">
               <AjChannelChip :channel="asRecordRow(row).channel_code" size="sm" />
-              <span class="sub-line">{{ asRecordRow(row).period_type }}</span>
+              <span class="sub-line">{{ periodTypeLabel(asRecordRow(row).period_type) }}</span>
             </div>
           </div>
         </template>
 
         <template #titleCol="{ row }">
           <div class="cell-stack">
-            <strong>{{ asRecordRow(row).title }}</strong>
+            <span class="cell-title">{{ asRecordRow(row).title }}</span>
             <span class="sub-line">
-              填报人：{{ asRecordRow(row).owner_name }} · {{ asRecordRow(row).record_code }} · v{{ asRecordRow(row).version }}
+              {{ asRecordRow(row).owner_name }} · {{ asRecordRow(row).record_code }}
             </span>
           </div>
         </template>
 
         <template #rateCol="{ row }">
           <div class="cell-stack align-right">
-            <strong class="aj-num">{{ asRecordRow(row).completion_rate }}%</strong>
+            <span class="cell-num aj-num">{{ asRecordRow(row).completion_rate }}%</span>
             <span class="sub-line aj-num">
               {{ asRecordRow(row).completed_tasks_cnt }} / {{ asRecordRow(row).total_tasks_cnt }} 项
             </span>
@@ -578,17 +617,20 @@ defineExpose({
           </div>
         </template>
 
+        <template #updatedCol="{ row }">
+          <span class="aj-num">{{ formatHumanTime(asRecordRow(row).updated_at) }}</span>
+        </template>
+
         <template #rowActions="{ row }">
           <el-button
             v-perm="'ops:knowledge:write'"
             link
             type="primary"
-            size="small"
             :icon="Edit"
             :data-testid="`edit-progress-btn-${asRecordRow(row).record_id}`"
             @click="openEditDrawer(asRecordRow(row))"
           >
-            编辑 / 补说明
+            编辑与补说明
           </el-button>
         </template>
       </SmartBizTable>
@@ -605,30 +647,30 @@ defineExpose({
       </div>
     </section>
 
-    <!-- 周/月工作进度填报抽屉 -->
+    <!-- 周月工作进度填报抽屉 -->
     <el-drawer
       v-model="drawerVisible"
-      :title="editorForm.record_id ? `编辑工作进度汇报 #${editorForm.record_id} (v${editorForm.version})` : '新建渠道周/月工作进度结果汇报 (API-029)'"
+      :title="editorForm.record_id ? `编辑工作进度汇报 #${editorForm.record_id}` : '新建渠道周月工作进度汇报'"
       size="620px"
       data-testid="work-progress-drawer"
     >
       <div v-if="err42219" class="error-banner-red" data-testid="progress-42219-banner">
-        <strong>42219 未完成原因说明不足 {{ minReasonLen }} 字：</strong>{{ err42219 }}
+        <span>42219 未完成原因说明不足 {{ minReasonLen }} 字：{{ err42219 }}</span>
       </div>
       <el-alert
         v-if="generalError"
         :title="generalError"
         type="error"
         show-icon
-        style="margin-bottom: 10px"
+        style="margin-bottom: 12px"
       />
 
-      <el-form label-position="top" size="small">
+      <el-form label-position="top">
         <div class="three-col">
           <el-form-item label="汇报周期类型" required>
             <el-select v-model="editorForm.period_type" style="width: 100%" @change="editorDirty = true">
-              <el-option label="周报 (WEEKLY)" value="WEEKLY" />
-              <el-option label="月报 (MONTHLY)" value="MONTHLY" />
+              <el-option label="周报" value="WEEKLY" />
+              <el-option label="月报" value="MONTHLY" />
             </el-select>
           </el-form-item>
           <el-form-item label="周期编号" required>
@@ -651,19 +693,18 @@ defineExpose({
         </el-form-item>
 
         <div v-if="hasShortUnfinishedReason" class="warn-banner" data-testid="short-reason-live-warning">
-          检测到存在未完成计划项的原因说明少于 {{ minReasonLen }} 个有效字：直接提交将触发 <strong>CHK-013 黄灯预警</strong> 推送至运营主管与总经理！
+          检测到存在未完成计划项的原因说明少于 {{ minReasonLen }} 个有效字：直接提交将生成黄灯督办工单推送至运营主管与总经理。
         </div>
 
         <div v-for="(task, idx) in editorForm.tasks" :key="idx" class="task-card">
           <div class="task-card-head">
-            <strong>计划项 #{{ idx + 1 }}</strong>
+            <span class="cell-title">计划项 #{{ idx + 1 }}</span>
             <el-button
               v-if="editorForm.tasks.length > 1"
               :icon="Delete"
               circle
               plain
               type="danger"
-              size="small"
               @click="removeTaskRow(idx)"
             />
           </div>
@@ -671,48 +712,44 @@ defineExpose({
           <div class="two-col">
             <el-input
               v-model="task.task_title"
-              size="small"
               placeholder="工作计划项标题"
               :data-testid="`task-title-input-${idx}`"
               @input="editorDirty = true"
             />
             <el-select
               v-model="task.completion_status"
-              size="small"
               :data-testid="`task-status-select-${idx}`"
               @change="editorDirty = true"
             >
-              <el-option label="已完成 (COMPLETED)" value="COMPLETED" />
-              <el-option label="进行中 (IN_PROGRESS)" value="IN_PROGRESS" />
-              <el-option label="未完成 (UNFINISHED)" value="UNFINISHED" />
-              <el-option label="延期 (DELAYED)" value="DELAYED" />
+              <el-option label="已完成" value="COMPLETED" />
+              <el-option label="进行中" value="IN_PROGRESS" />
+              <el-option label="未完成" value="UNFINISHED" />
+              <el-option label="延期" value="DELAYED" />
             </el-select>
           </div>
 
           <el-input
             v-model="task.result_summary"
-            size="small"
             placeholder="结果交付摘要"
             @input="editorDirty = true"
           />
 
           <div v-if="task.completion_status !== 'COMPLETED'" class="reason-box">
             <div class="reason-head">
-              <span>未完成 / 延期原因说明（须 ≥ {{ minReasonLen }} 个有效字）</span>
+              <span>未完成或延期原因说明（须 ≥ {{ minReasonLen }} 个有效字）</span>
               <span
                 class="char-counter aj-num"
                 :class="isTaskReasonInvalid(task) ? 'is-short' : 'is-valid'"
                 :data-testid="`task-reason-counter-${idx}`"
               >
                 当前 {{ countNonWhitespaceChars(task.unfinished_reason) }}/{{ minReasonLen }} 字
-                {{ isTaskReasonInvalid(task) ? '（未达标·触CHK-013）' : '（已达标）' }}
+                {{ isTaskReasonInvalid(task) ? '（未达标）' : '（已达标）' }}
               </span>
             </div>
             <el-input
               v-model="task.unfinished_reason"
               type="textarea"
               :rows="2"
-              size="small"
               placeholder="请如实填写阻塞原因、责任上游与预计补完时间（≥10字）"
               :data-testid="`task-reason-input-${idx}`"
               @input="editorDirty = true"
@@ -720,13 +757,11 @@ defineExpose({
             <div class="two-col">
               <el-input
                 v-model="task.expected_finish_date"
-                size="small"
-                placeholder="预计补完日期 (如 2026-12-28)"
+                placeholder="预计补完日期（如 2026-12-28）"
                 @input="editorDirty = true"
               />
               <el-input
                 v-model="task.next_action_plan"
-                size="small"
                 placeholder="下一步补救动作"
                 @input="editorDirty = true"
               />
@@ -734,7 +769,7 @@ defineExpose({
           </div>
         </div>
 
-        <el-button size="small" plain :icon="Plus" @click="addTaskRow">新增工作计划项</el-button>
+        <el-button plain :icon="Plus" @click="addTaskRow">新增工作计划项</el-button>
       </el-form>
 
       <template #footer>
@@ -768,10 +803,9 @@ defineExpose({
 .table-wrap-stack {
   display: flex;
   flex-direction: column;
-  gap: var(--aj-gap);
+  gap: var(--aj-section-gap);
 }
 
-.toolbar-row,
 .task-card-head,
 .reason-head {
   display: flex;
@@ -790,14 +824,21 @@ defineExpose({
   gap: 8px;
 }
 
+.popover-filter-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px;
+}
+
 .patrol-banner,
 .warn-banner {
-  padding: 10px 14px;
+  padding: 12px 16px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-sun-tint);
   border: 1px solid rgba(255, 184, 0, 0.4);
   color: var(--aj-sun-ink);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -805,13 +846,13 @@ defineExpose({
 }
 
 .error-banner-red {
-  padding: 10px 14px;
-  margin-bottom: 10px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-risk-high-tint);
   border: 1px solid rgba(229, 72, 77, 0.3);
   color: var(--aj-risk-high-ink);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
 }
 
 .cell-stack,
@@ -820,6 +861,16 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.cell-title {
+  font-weight: 500;
+  color: var(--aj-ink);
+}
+
+.cell-num {
+  font-weight: 600;
+  color: var(--aj-ink);
 }
 
 .status-cell {
@@ -831,45 +882,45 @@ defineExpose({
 }
 
 .task-card {
-  padding: 12px 14px;
-  margin-bottom: 10px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
   border-radius: var(--aj-r-md);
   border: 1px solid var(--aj-line);
   background-color: var(--aj-surface-sunken);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .reason-head {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption);
   color: var(--aj-ink-2);
 }
 
 .char-counter.is-short {
   color: var(--aj-risk-high-ink);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .char-counter.is-valid {
   color: var(--aj-emerald-ink);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .two-col {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
 }
 
 .three-col {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
 }
 
 .sub-line {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption);
   color: var(--aj-ink-3);
 }
 
@@ -881,6 +932,6 @@ defineExpose({
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 12px;
 }
 </style>

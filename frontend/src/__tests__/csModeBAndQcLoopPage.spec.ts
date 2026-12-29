@@ -478,8 +478,14 @@ describe('DEV-029 PAGE-014 Mode B 商品问答(REQ-014)、客诉脱敏审核(REQ
     try {
       await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="chk036-ticket-badge-901"]').exists()).toBe(true)
-        expect(wrapper.find('[data-testid="monthly-defect-comparison-card"]').exists()).toBe(true)
+        expect(wrapper.find('[data-testid="toggle-monthly-trend-btn"]').exists()).toBe(true)
       })
+      expect(wrapper.find('[data-testid="dual-loop-open-badge-901"]').text()).toContain('待双闭环')
+
+      // 展开折叠条查看月度次品率改善对比
+      await wrapper.find('[data-testid="toggle-monthly-trend-btn"]').trigger('click')
+      await nextTick()
+      expect(wrapper.find('[data-testid="monthly-defect-comparison-card"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="mom-row-SPU-2026AW-088"]').text()).toContain('-5.30 pp')
 
       // 1. 仓管未签收前尝试关单 -> 触发 42207 硬拦截横幅
@@ -527,6 +533,7 @@ describe('DEV-029 PAGE-014 Mode B 商品问答(REQ-014)、客诉脱敏审核(REQ
       await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="dual-loop-closed-badge-901"]').exists()).toBe(true)
       })
+      expect(wrapper.find('[data-testid="dual-loop-closed-badge-901"]').text()).toContain('已结案')
       expect(modeBSpy.mock.calls[2]?.[0]).toEqual(
         expect.objectContaining({
           action: 'CLOSE_DEFECT_LOOP',

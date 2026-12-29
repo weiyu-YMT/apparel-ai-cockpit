@@ -258,8 +258,10 @@ describe('DEV-011 PAGE-006 供应商档案、PAGE-007 样衣台账与企微 H5 �
     await nextTick()
     await vi.waitFor(() => {
       expect(wrapper.html()).toContain('结算方式与条款')
-      expect(wrapper.html()).toContain('月结30天')
+      expect(wrapper.html()).toContain('月结30天 · 定金 30%')
+      expect(wrapper.html()).not.toContain('{"cycle"')
     })
+    expect(wrapper.find('[data-testid="flow-po-sup-SUP-NEW-05"]').exists()).toBe(true)
     expect(
       document.body.querySelector('[data-testid="supplier-settlement-terms-section"]'),
     ).not.toBeNull()
@@ -371,7 +373,17 @@ describe('DEV-011 PAGE-006 供应商档案、PAGE-007 样衣台账与企微 H5 �
       expect(wrapper.html()).toContain('SMP-202612-0088-1')
     })
 
-    // 1. 验证 9 态筛选胶囊全部渲染并可点击筛选
+    // 1. 验证 5 核心分段（全部 | 在库 | 已借出 | 逾期 | 异常）全宽布局（无 app_rw_user 常驻侧栏）及筛选气泡内 9 态胶囊
+    expect(wrapper.find('[data-testid="sample-seg-all"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sample-seg-in-library"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sample-seg-borrowed"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sample-seg-overdue"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sample-seg-abnormal"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sample-aside-timeline"]').exists()).toBe(false)
+    expect(wrapper.html()).not.toContain('app_rw_user')
+    expect(wrapper.find('[data-testid="preview-history-SMP-202612-0088-1"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="flow-to-visual-SMP-202612-0088-1"]').exists()).toBe(true)
+
     for (const status of [
       'IN_LIBRARY',
       'PENDING_CONFIRM',
@@ -410,7 +422,7 @@ describe('DEV-011 PAGE-006 供应商档案、PAGE-007 样衣台账与企微 H5 �
     )
     expect(conflictAlert).not.toBeNull()
     expect(conflictAlert?.textContent).toContain('拍摄师A')
-    expect(conflictAlert?.textContent).toContain('2026-12-28T14:00:00+08:00')
+    expect(conflictAlert?.textContent).toContain('12-28 14:00')
 
     // 4. 触发 DAILY_PATROL -> 展示 CHK-NEW2 升级工单标签
     await wrapper.vm.handleRunDailyPatrol()

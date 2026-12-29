@@ -25,15 +25,18 @@ const props = withDefaults(
   defineProps<{
     activeSpuCode?: string
     focusChannel?: '' | CsChannelCode
+    embedded?: boolean
   }>(),
   {
     activeSpuCode: '',
     focusChannel: '',
+    embedded: false,
   },
 )
 
 const emit = defineEmits<{
   (e: 'select-spu', spuCode: string): void
+  (e: 'image-activity'): void
 }>()
 
 const authStore = useAuthStore()
@@ -118,10 +121,8 @@ function salesStatusLabel(status: string): string {
       return '暂停推广'
     case 'OUT_OF_STOCK':
       return '暂缺货'
-    case 'DRAFT':
-      return '草稿'
     default:
-      return status || '在售'
+      return '待上架'
   }
 }
 
@@ -184,6 +185,7 @@ async function hydrateMatchThumbnails(matches: CsImageSearchMatchItem[]): Promis
 }
 
 async function handleImageFile(file: File): Promise<void> {
+  emit('image-activity')
   searchError.value = ''
   if (!isSupportedImageFile(file)) {
     searchError.value = INVALID_IMAGE_MSG
@@ -228,7 +230,7 @@ async function handleImageFile(file: File): Promise<void> {
         ? `[${err.code}] ${err.message}`
         : err instanceof Error
           ? err.message
-          : '以图搜款请求失败，请改用上方关键词检索或重试'
+          : '以图搜款请求失败，请切换至款号搜索或重试'
   } finally {
     if (!isUnmounted.value && seq === searchSeq) {
       searching.value = false
@@ -357,11 +359,15 @@ defineExpose({
 </script>
 
 <template>
-  <section class="aj-panel cs-img-panel" data-testid="cs-image-search-panel">
+  <section
+    class="cs-img-panel"
+    :class="{ 'aj-panel': !embedded }"
+    data-testid="cs-image-search-panel"
+  >
     <div class="img-panel-head">
       <div class="img-panel-title-row">
         <el-icon class="img-panel-icon"><Picture /></el-icon>
-        <h3 class="aj-section-title">Ctrl+V 局部细节图以图搜款</h3>
+        <span class="img-panel-title">局部细节图搜同款</span>
       </div>
       <span
         v-if="stats && stats.indexed_spu_count > 0"
@@ -369,9 +375,9 @@ defineExpose({
         data-testid="cs-image-stats-pill"
       >
         <span class="aj-pill__dot" />
-        <span>pgvector · 已索引 {{ stats.indexed_spu_count }} 款 · {{ stats.embedding_dim }}维 HNSW</span>
+        <span>已索引 {{ stats.indexed_spu_count }} 款 · 3秒识图</span>
       </span>
-      <span v-else class="aj-pill aj-pill--info">pgvector 512维 · ≤3s SLA</span>
+      <span v-else class="aj-pill aj-pill--info">智能识图 · ≤3s</span>
     </div>
 
     <!-- 粘贴 / 拖拽 / 点击选图区 -->
@@ -403,19 +409,17 @@ defineExpose({
         <div class="query-meta">
           <div class="query-filename">{{ queryFileName }}</div>
           <div class="query-sub aj-num">
-            {{ queryFileSizeKb }} KB · {{ searching ? '特征匹配检索中 (≤3s)...' : '可随时 Ctrl+V 粘贴新图覆盖' }}
+            {{ queryFileSizeKb }} KB · {{ searching ? '相似款匹配中...' : '可按 Ctrl+V 粘贴新图覆盖' }}
           </div>
           <div class="query-actions">
             <el-button
-              size="small"
               plain
               :disabled="searching"
               @click="triggerFilePicker"
             >
-              换图重搜
+              换图
             </el-button>
             <el-button
-              size="small"
               plain
               :icon="Delete"
               data-testid="cs-image-clear-btn"
@@ -429,8 +433,8 @@ defineExpose({
 
       <div v-else class="dropzone-idle">
         <el-icon class="dropzone-icon"><UploadFilled /></el-icon>
-        <div class="dropzone-main">直接按 <strong>Ctrl+V</strong> 粘贴领口/袖口/面料截图，或拖拽/点击选图</div>
-        <div class="dropzone-sub">支持 JPG / PNG / WebP（≤5MB），秒级召回 TOP5 相似款与实时库存</div>
+        <div class="dropzone-main">按 <span>Ctrl+V</span> 粘贴领口、袖口或面料截图，或点击上传</div>
+        <div class="dropzone-sub">支持 JPG / PNG / WebP（≤5MB），秒级匹配相似款与实时库存</div>
       </div>
     </div>
 
@@ -440,21 +444,21 @@ defineExpose({
       <span>{{ searchError }}</span>
     </div>
 
-    <!-- 检索耗时与 SLA 指标条 -->
+    <!-- 检索耗时指标条 -->
     <div v-if="lastResult" class="img-result-meta" data-testid="cs-image-latency-badge">
       <span
         class="aj-pill aj-num"
         :class="lastResult.within_sla ? 'aj-pill--success' : 'aj-pill--warning'"
       >
         <el-icon><Timer /></el-icon>
-        <span>检索耗时 {{ lastResult.elapsed_ms }} ms · ≤{{ Math.round(lastResult.sla_ms / 1000) }}s SLA</span>
+        <span>{{ lastResult.elapsed_ms }} ms 命中</span>
       </span>
       <span class="img-meta-count aj-num">
-        命中 {{ topMatches.length }} 款 / 库内 {{ lastResult.indexed_spu_count }} 款
+        相似款 {{ topMatches.length }} / 库内 {{ lastResult.indexed_spu_count }} 款
       </span>
     </div>
 
-    <!-- 超时或异常安全降级提示 (degraded_to_manual) -->
+    <!-- 超时或异常安全降级提示 -->
     <div
       v-if="lastResult?.degraded_to_manual"
       class="img-banner img-banner--degraded"
@@ -462,18 +466,18 @@ defineExpose({
     >
       <el-icon><WarningFilled /></el-icon>
       <div>
-        <strong>以图搜款服务降级 · 请切换人工关键词快速检索</strong>
+        <span class="banner-title">以图搜款服务降级，请切换款号搜索</span>
         <p class="banner-detail">
           {{
             lastResult.manual_guidance_tip ||
               lastResult.degraded_reason ||
-              '当前图片特征解析超时或图像受损，请引导客户发送完整款图、吊牌或直接通过上方款号/品类关键词检索。'
+              '当前图片特征解析超时，请引导客户发送完整款图、吊牌或切换至款号搜索。'
           }}
         </p>
       </div>
     </div>
 
-    <!-- 低相似度人工引导核实提示 (low_confidence_warning) -->
+    <!-- 低相似度人工引导核实提示 -->
     <div
       v-else-if="lastResult?.low_confidence_warning"
       class="img-banner img-banner--warn"
@@ -481,23 +485,23 @@ defineExpose({
     >
       <el-icon><WarningFilled /></el-icon>
       <div>
-        <strong>低相似度人工引导核实提示</strong>
+        <span class="banner-title">低相似度人工核实提醒</span>
         <p class="banner-detail">
           {{
             lastResult.manual_guidance_tip ||
-              '未命中高置信度同款，请人工核对细节并引导客户补充完整穿搭图、吊牌或订单号核实。'
+              '未命中高置信度同款，请人工核对细节并引导客户补充完整穿搭图或吊牌核实。'
           }}
         </p>
       </div>
     </div>
 
-    <!-- TOP 5 相似款召回卡片列表（AjGarmentCell + 相似度/切片/实时库存胶囊） -->
+    <!-- 相似款推荐列表 -->
     <div
       v-if="topMatches.length > 0"
       class="img-match-section"
       data-testid="cs-image-results-list"
     >
-      <div class="match-list-head">TOP {{ topMatches.length }} 相似款召回</div>
+      <div class="match-list-head">相似款推荐 ({{ topMatches.length }})</div>
       <div class="img-match-list">
         <button
           v-for="item in topMatches"
@@ -510,7 +514,7 @@ defineExpose({
         >
           <AjGarmentCell
             :title="item.spu_name"
-            :code="`TOP ${item.rank} · ${item.spu_code}`"
+            :code="item.spu_code"
             :subtitle="`${salesStatusLabel(item.sales_status)}${item.default_ship_window ? ` · ${item.default_ship_window}` : ''}`"
             :image-url="resolvedThumbSrc(item)"
             compact
@@ -523,7 +527,7 @@ defineExpose({
               :data-testid="`cs-image-sim-${item.spu_code}`"
             >
               <span class="aj-pill__dot" />
-              <span>相似度 {{ item.similarity_pct }}%</span>
+              <span>{{ item.similarity_pct }}% 相似</span>
             </span>
             <span
               class="aj-pill aj-pill--muted"
@@ -546,11 +550,7 @@ defineExpose({
       class="img-empty-hint"
       data-testid="cs-image-empty-hint"
     >
-      暂无匹配的图库商品，请确认商品素材包已完成齐套建索引或改用上方关键词检索。
-    </div>
-
-    <div class="img-advisory-foot">
-      AI 预检视觉检索建议，回复客户前请人工核对实物细节与右侧参数卡一致。
+      暂无匹配的图库商品，请切换至款号搜索检索。
     </div>
   </section>
 </template>
@@ -576,6 +576,12 @@ defineExpose({
   gap: 6px;
 }
 
+.img-panel-title {
+  font-size: var(--aj-fs-label);
+  font-weight: 500;
+  color: var(--aj-ink);
+}
+
 .img-panel-icon {
   font-size: 16px;
   color: var(--aj-cobalt);
@@ -584,7 +590,7 @@ defineExpose({
 .img-dropzone {
   border: 1.5px dashed var(--aj-line-strong);
   border-radius: var(--aj-r-md);
-  padding: 14px;
+  padding: 16px;
   background-color: var(--aj-surface-sunken);
   cursor: pointer;
   transition:
@@ -608,21 +614,21 @@ defineExpose({
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .dropzone-icon {
-  font-size: 24px;
+  font-size: 26px;
   color: var(--aj-cobalt);
 }
 
 .dropzone-main {
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
   color: var(--aj-ink);
 }
 
 .dropzone-sub {
-  font-size: 11.5px;
+  font-size: var(--aj-fs-caption);
   color: var(--aj-ink-3);
 }
 
@@ -633,8 +639,8 @@ defineExpose({
 }
 
 .query-thumb {
-  width: 68px;
-  height: 68px;
+  width: 72px;
+  height: 72px;
   border-radius: var(--aj-r-md);
   border: 1px solid var(--aj-line);
   object-fit: cover;
@@ -645,14 +651,14 @@ defineExpose({
 .query-meta {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   flex: 1;
   min-width: 0;
 }
 
 .query-filename {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--aj-fs-label);
+  font-weight: 500;
   color: var(--aj-ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -660,19 +666,19 @@ defineExpose({
 }
 
 .query-sub {
-  font-size: 11.5px;
+  font-size: var(--aj-fs-caption);
   color: var(--aj-ink-2);
 }
 
 .query-actions {
   display: flex;
-  gap: 6px;
+  gap: 8px;
 }
 
 .img-banner {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -696,9 +702,13 @@ defineExpose({
   color: var(--aj-tangerine-ink);
 }
 
+.banner-title {
+  font-weight: 500;
+}
+
 .banner-detail {
-  margin: 3px 0 0;
-  line-height: 1.5;
+  margin: 4px 0 0;
+  line-height: 1.55;
 }
 
 .img-result-meta {
@@ -710,7 +720,7 @@ defineExpose({
 }
 
 .img-meta-count {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption);
   color: var(--aj-ink-3);
 }
 
@@ -721,8 +731,8 @@ defineExpose({
 }
 
 .match-list-head {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--aj-fs-caption);
+  font-weight: 500;
   color: var(--aj-ink-2);
 }
 
@@ -738,7 +748,7 @@ defineExpose({
   flex-direction: column;
   gap: 8px;
   text-align: left;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md);
   border: 1px solid var(--aj-line);
   background-color: var(--aj-surface);
@@ -768,18 +778,11 @@ defineExpose({
 }
 
 .img-empty-hint {
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
   color: var(--aj-ink-3);
   text-align: center;
-  padding: 14px;
+  padding: 16px;
   background-color: var(--aj-surface-sunken);
   border-radius: var(--aj-r-md);
-}
-
-.img-advisory-foot {
-  font-size: 11.5px;
-  color: var(--aj-ink-3);
-  border-top: 1px solid var(--aj-line);
-  padding-top: 8px;
 }
 </style>

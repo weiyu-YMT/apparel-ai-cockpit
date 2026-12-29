@@ -30,6 +30,12 @@ import {
   applyAjChartDefaults,
   buildAjSmoothLineSeries,
 } from '@/utils/ajCharts'
+import {
+  formatHumanSettlement,
+  formatHumanTime,
+  resolveAlertSourceRoute,
+  useCrossPageFlow,
+} from '@/utils/crossPageFlows'
 
 function mockReducedMotion(matches: boolean): void {
   Object.defineProperty(window, 'matchMedia', {
@@ -433,6 +439,131 @@ describe('Atelier Jewel v2 Phase 1 Foundation Primitives', () => {
     await prodJumpBtn.trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/products/master')
+
+    // v3 de-cluttered shell: zero noisy bottom prose footer, subtle rail info trigger present
+    expect(wrapper.find('.aj-footer').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="rail-info-trigger"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="cockpit-alert-pills"]').exists()).toBe(true)
     wrapper.unmount()
+  })
+
+  it('AjPageHeader supports statusPill/statusTone/statusPulse and cleanly omits pageId badge when unset', () => {
+    const cleanHeader = mount(AjPageHeader, {
+      props: {
+        title: '选品档案',
+        subtitle: '主数据档案与多渠道定价同步',
+        statusPill: '红灯 2 项',
+        statusTone: 'danger',
+        statusPulse: true,
+      },
+    })
+    expect(cleanHeader.find('.aj-page-header__id').exists()).toBe(false)
+    const pill = cleanHeader.find('[data-testid="aj-page-header-status"]')
+    expect(pill.exists()).toBe(true)
+    expect(pill.classes()).toContain('aj-pill--danger')
+    expect(pill.find('.aj-breathe-dot').exists()).toBe(true)
+    cleanHeader.unmount()
+
+    const calmHeader = mount(AjPageHeader, {
+      props: {
+        title: '视觉素材库',
+        statusPill: '全部通过',
+        statusTone: 'success',
+        statusPulse: true,
+      },
+    })
+    expect(calmHeader.find('[data-testid="aj-page-header-status"] .aj-breathe-dot').exists()).toBe(
+      false,
+    )
+    calmHeader.unmount()
+  })
+
+  it('useCrossPageFlow works safely without Vue Router and navigates + reads query when router is mounted', async () => {
+    const RouterlessHost = defineComponent({
+      setup() {
+        const flow = useCrossPageFlow()
+        return { flow }
+      },
+      template: '<div />',
+    })
+    const routerless = mount(RouterlessHost)
+    const rlVm = routerless.vm as unknown as { flow: ReturnType<typeof useCrossPageFlow> }
+    expect(rlVm.flow.readFlowQuery()).toEqual({})
+    await expect(rlVm.flow.goToFlow('/products/master', { spu: 'SPU-001' })).resolves.toBeUndefined()
+    routerless.unmount()
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/alerts', component: { template: '<div>Alerts</div>' } },
+        { path: '/products/master', component: { template: '<div>Products</div>' } },
+      ],
+    })
+    await router.push('/alerts?rule=CHK-001&severity=HIGH')
+    await router.isReady()
+
+    const RoutedHost = defineComponent({
+      setup() {
+        const flow = useCrossPageFlow()
+        return { flow }
+      },
+      template: '<div />',
+    })
+    const routed = mount(RoutedHost, {
+      global: { plugins: [router] },
+    })
+    const rVm = routed.vm as unknown as { flow: ReturnType<typeof useCrossPageFlow> }
+    expect(rVm.flow.readFlowQuery()).toEqual({ rule: 'CHK-001', severity: 'HIGH' })
+
+    await rVm.flow.goToFlow('/products/master', { spu: 'SPU-2026-01', empty: '', skip: undefined })
+    expect(router.currentRoute.value.path).toBe('/products/master')
+    expect(router.currentRoute.value.query).toEqual({ spu: 'SPU-2026-01' })
+    routed.unmount()
+  })
+
+  it('resolveAlertSourceRoute, formatHumanTime, and formatHumanSettlement format business metadata cleanly', () => {
+    expect(resolveAlertSourceRoute('CHK-001', 'SPU', 'SPU-100')).toEqual({
+      label: '去商品主档',
+      path: '/products/master',
+      query: { spu: 'SPU-100' },
+    })
+    expect(resolveAlertSourceRoute('CHK-046', 'PO', 'PO-88')).toEqual({
+      label: '去采购工作台',
+      path: '/procurement/workbench',
+      query: { po: 'PO-88' },
+    })
+    expect(resolveAlertSourceRoute('CHK-036', 'SPU', 'SPU-9')).toEqual({
+      label: '去客服品控闭环',
+      path: '/cs/assistant',
+      query: { mode: 'modeB', spu: 'SPU-9' },
+    })
+    expect(resolveAlertSourceRoute('CHK-011', 'SPU', 'SPU-2')).toEqual({
+      label: '去风控中心',
+      path: '/risk/compliance',
+      query: { spu: 'SPU-2' },
+    })
+    expect(resolveAlertSourceRoute('CHK-054', 'LIVE', 'LS-7')).toEqual({
+      label: '去直播排期',
+      path: '/live-schedules',
+      query: { schedule: 'LS-7' },
+    })
+    expect(resolveAlertSourceRoute(undefined, 'SAMPLE', 'SMP-01')).toEqual({
+      label: '去样衣台账',
+      path: '/samples',
+      query: { sample_code: 'SMP-01' },
+    })
+    expect(resolveAlertSourceRoute('UNKNOWN', 'UNKNOWN', '')).toBeNull()
+
+    expect(formatHumanTime('2026-12-28T22:07:22.123+08:00')).toBe('12-28 22:07')
+    expect(formatHumanTime('2026-12-28')).toBe('12-28')
+    expect(formatHumanTime('')).toBe('—')
+    expect(formatHumanTime(null)).toBe('—')
+
+    expect(formatHumanSettlement('{"cycle":"MONTHLY_30","deposit_rate":0.3}')).toBe(
+      '月结 30 天 · 定金 30%',
+    )
+    expect(formatHumanSettlement({ cycle: 'PREPAID', rebate: '2%' })).toBe('预付全款 · 返点 2%')
+    expect(formatHumanSettlement('货到付款')).toBe('货到付款')
+    expect(formatHumanSettlement(null)).toBe('—')
   })
 })

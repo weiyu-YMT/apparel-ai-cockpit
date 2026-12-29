@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
+  ArrowDown,
   Check,
   Close,
   DocumentChecked,
   Edit,
+  Filter,
   Refresh,
   Search,
   Upload,
@@ -43,8 +45,10 @@ import { shouldAnimateRouteEnter } from '@/composables/useAtelierMotion'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
+import { formatHumanTime, useCrossPageFlow } from '@/utils/crossPageFlows'
 
 const authStore = useAuthStore()
+const { goToFlow, readFlowQuery } = useCrossPageFlow()
 const animateEnter = shouldAnimateRouteEnter('page011-inv')
 
 const canReadInventory = computed<boolean>(() => authStore.hasPerm('ops:inventory:read'))
@@ -53,9 +57,10 @@ const canReadOrders = computed<boolean>(() => authStore.hasPerm('ops:orders:read
 const activeTab = ref<'inventory' | 'pendingOrders' | 'trafficReturn'>(
   !canReadInventory.value && canReadOrders.value ? 'pendingOrders' : 'inventory',
 )
+const monitorInitialKeyword = ref<string>('')
 
 // =========================================================================
-// Tab 1: 同源四渠道可售库存与单款公式抽算 (API-026)
+// Tab 1: 同源四渠道可售库存与单款公式抽算
 // =========================================================================
 const loadingInv = ref<boolean>(false)
 const invError = ref<string>('')
@@ -78,13 +83,22 @@ const invFilters = reactive({
   page_size: 20,
 })
 
+const invActiveFilterCount = computed<number>(() => {
+  let cnt = 0
+  if (invFilters.stock_stage_type) cnt += 1
+  if (invFilters.abnormal_status) cnt += 1
+  if (invFilters.low_stock_only) cnt += 1
+  if (invFilters.negative_pool_only) cnt += 1
+  return cnt
+})
+
 // 单款公式抽算抽屉
 const formulaDrawerVisible = ref<boolean>(false)
 const loadingFormula = ref<boolean>(false)
 const formulaCard = ref<InventoryFormulaInspectCard | null>(null)
 const formulaError = ref<string>('')
 
-// 异常库存报备抽屉 (SUBMIT_ABNORMAL_REPORT -> 42217)
+// 异常库存报备抽屉 (42217)
 const reportDrawerVisible = ref<boolean>(false)
 const reportSubmitting = ref<boolean>(false)
 const reportDirty = ref<boolean>(false)
@@ -110,17 +124,14 @@ const reportUnsavedGuard = useUnsavedGuard({
   }),
 })
 
-// 严格白名单列（ZERO 采购成本 / ZERO 单价 / ZERO 结算条款）
+// 严格 6 列白名单（ZERO 采购成本 / ZERO 单价 / ZERO 结算条款）
 const invColumns: SmartBizTableColumn[] = [
-  { prop: 'sku_code', label: '商品 / 货品阶段', minWidth: 210, fixed: 'left', slotName: 'skuCol' },
-  { prop: 'raw_sellable_pool_qty', label: '可售池 / 系数k', width: 165, slotName: 'rawPoolCol' },
-  { prop: 'channel_douyin', label: '抖音可售', width: 84, align: 'right', slotName: 'chDouyin' },
-  { prop: 'channel_tmall', label: '天猫可售', width: 84, align: 'right', slotName: 'chTmall' },
-  { prop: 'channel_wechat', label: '视频号', width: 78, align: 'right', slotName: 'chWechat' },
-  { prop: 'channel_xhs', label: '小红书', width: 78, align: 'right', slotName: 'chXhs' },
-  { prop: 'trend', label: '7日趋势', width: 96, align: 'center', slotName: 'trendCol' },
-  { prop: 'is_low_stock', label: '安全库存 / 报备态', minWidth: 195, slotName: 'statusCol' },
-  { prop: 'actions', label: '操作', width: 155, fixed: 'right', slotName: 'rowActions' },
+  { prop: 'sku_code', label: '款式', minWidth: 230, fixed: 'left', slotName: 'skuCol' },
+  { prop: 'raw_sellable_pool_qty', label: '净可售池', width: 175, slotName: 'rawPoolCol' },
+  { prop: 'channel_alloc', label: '四渠道分配', minWidth: 210, slotName: 'channelAllocCol' },
+  { prop: 'trend', label: '7日销量趋势', width: 120, align: 'center', slotName: 'trendCol' },
+  { prop: 'is_low_stock', label: '预警与报备', minWidth: 195, slotName: 'statusCol' },
+  { prop: 'actions', label: '流转与操作', width: 225, fixed: 'right', slotName: 'rowActions' },
 ]
 
 const invTableRows = computed<Record<string, unknown>[]>(
@@ -183,7 +194,7 @@ function abnormalStatusLabel(status: string): string {
     NORMAL: '正常',
     NEED_REPORT: '待主动报备',
     REPORTED: '已报备总经理',
-    UNREPORTED_ALERT: '逾期未报备(黄灯)',
+    UNREPORTED_ALERT: '逾期未报备',
   }
   return map[status] ?? status
 }
@@ -191,6 +202,78 @@ function abnormalStatusLabel(status: string): string {
 function clampedChannelVal(row: InventorySnapshotItem, channel: string): number {
   const raw = Number(row.channel_sellable_json?.[channel] ?? 0)
   return raw < 0 ? 0 : raw
+}
+
+interface JewelSegment {
+  code: 'TMALL' | 'DOUYIN' | 'WECHAT_VIDEO' | 'XIAOHONGSHU'
+  label: string
+  qty: number
+  widthPct: string
+  colorVar: string
+  chipClass: string
+  testPrefix: string
+}
+
+function buildChannelSegments(row: InventorySnapshotItem): JewelSegment[] {
+  const tmall = clampedChannelVal(row, 'TMALL')
+  const douyin = clampedChannelVal(row, 'DOUYIN')
+  const wechat = clampedChannelVal(row, 'WECHAT_VIDEO')
+  const xhs = clampedChannelVal(row, 'XIAOHONGSHU')
+  const total = tmall + douyin + wechat + xhs
+
+  const items: Array<Omit<JewelSegment, 'widthPct'>> = [
+    {
+      code: 'TMALL',
+      label: '天猫',
+      qty: tmall,
+      colorVar: 'var(--aj-ch-tmall)',
+      chipClass: 'solid-chip--tmall',
+      testPrefix: 'ch-tmall',
+    },
+    {
+      code: 'DOUYIN',
+      label: '抖音',
+      qty: douyin,
+      colorVar: 'var(--aj-ch-douyin)',
+      chipClass: 'solid-chip--douyin',
+      testPrefix: 'ch-douyin',
+    },
+    {
+      code: 'WECHAT_VIDEO',
+      label: '视频号',
+      qty: wechat,
+      colorVar: 'var(--aj-ch-wechat)',
+      chipClass: 'solid-chip--wechat',
+      testPrefix: 'ch-wechat',
+    },
+    {
+      code: 'XIAOHONGSHU',
+      label: '小红书',
+      qty: xhs,
+      colorVar: 'var(--aj-ch-xhs)',
+      chipClass: 'solid-chip--xhs',
+      testPrefix: 'ch-xhs',
+    },
+  ]
+
+  if (total <= 0) {
+    return items.map((item) => ({
+      ...item,
+      widthPct: '25%',
+    }))
+  }
+
+  return items.map((item) => ({
+    ...item,
+    widthPct: `${Math.max(item.qty > 0 ? 10 : 0, Math.round((item.qty / total) * 100))}%`,
+  }))
+}
+
+function isHighReturnRow(row: InventorySnapshotItem): boolean {
+  return (
+    row.stock_stage_type === 'OLD_RETURN_STOCK' ||
+    Number(row.return_in_transit_qty || 0) + Number(row.return_in_warehouse_qty || 0) >= 15
+  )
 }
 
 async function fetchInventory(): Promise<void> {
@@ -238,12 +321,12 @@ async function handleRecalcAll(): Promise<void> {
       ElMessage.info('30 秒内已触发过全量重算，已自动合并返回最新有效快照')
     } else {
       ElMessage.success(
-        `重算完成：更新 ${res.updated_sku_cnt} 个 SKU，低库存预警 ${res.low_stock_alert_cnt} 个，负库存池归零 ${res.negative_pool_cnt} 个`,
+        `同步完成：更新 ${res.updated_sku_cnt} 个 SKU，断码预警 ${res.low_stock_alert_cnt} 个，负池归零 ${res.negative_pool_cnt} 个`,
       )
     }
     await fetchInventory()
   } catch (err: unknown) {
-    ElMessage.error(err instanceof Error ? err.message : '重算四渠道可售库存失败')
+    ElMessage.error(err instanceof Error ? err.message : '同步四渠道可售库存失败')
   } finally {
     recalculating.value = false
   }
@@ -262,7 +345,7 @@ async function handleRunPatrol1800(): Promise<void> {
     lastPatrol1800Tickets.value = tickets
     const alertCnt = res.unreported_alert_cnt ?? tickets.length
     if (alertCnt > 0) {
-      lastPatrol1800Notice.value = `18:00 异常库存未报备巡检捕获 ${alertCnt} 个逾期未报备 SKU，已直推总经理生成 CHK-048 黄灯工单`
+      lastPatrol1800Notice.value = `18:00 异常库存未报备巡检捕获 ${alertCnt} 个逾期未报备款，已直推总经理生成督办工单`
       ElMessage.warning(lastPatrol1800Notice.value)
     } else {
       lastPatrol1800Notice.value = `18:00 未报备巡检通过（截止线 ${res.cutoff_hhmm ?? '18:00'}）：无逾期未报备异常库存`
@@ -284,7 +367,7 @@ async function openFormulaDrawer(skuCode: string): Promise<void> {
   try {
     formulaCard.value = await getSkuFormulaCard(skuCode)
   } catch (err: unknown) {
-    formulaError.value = err instanceof Error ? err.message : '加载单款库存公式抽算卡失败'
+    formulaError.value = err instanceof Error ? err.message : '加载单款库存公式明细失败'
   } finally {
     loadingFormula.value = false
   }
@@ -359,7 +442,7 @@ async function uploadInventoryExcel(file: File): Promise<ExcelImportOutcome> {
 }
 
 // =========================================================================
-// Tab 2: 待发订单四档超时催发台 (API-027 ORDER_OVERDUE / URGE_FEEDBACK)
+// Tab 2: 超时待发催发台
 // =========================================================================
 const loadingOrders = ref<boolean>(false)
 const ordersError = ref<string>('')
@@ -420,7 +503,14 @@ const orderFilters = reactive({
   page_size: 20,
 })
 
-// 催发与物流回执抽屉 (URGE_FEEDBACK, 40901)
+const orderActiveFilterCount = computed<number>(() => {
+  let cnt = 0
+  if (orderFilters.channel_code) cnt += 1
+  if (orderFilters.sla_bucket) cnt += 1
+  if (orderFilters.urge_status) cnt += 1
+  return cnt
+})
+
 const urgeDrawerVisible = ref<boolean>(false)
 const urgeSubmitting = ref<boolean>(false)
 const urgeDirty = ref<boolean>(false)
@@ -447,14 +537,14 @@ const urgeUnsavedGuard = useUnsavedGuard({
   }),
 })
 
+// 严格 6 列清爽待发表
 const orderColumns: SmartBizTableColumn[] = [
-  { prop: 'platform_order_no', label: '订单号 / 渠道', width: 225, fixed: 'left', slotName: 'orderCol' },
-  { prop: 'sku_code', label: 'SKU 与件数', width: 175, slotName: 'orderSkuCol' },
-  { prop: 'sla_bucket', label: '承诺时效桶', width: 100, align: 'center', slotName: 'bucketCol' },
-  { prop: 'promise_latest_ship_at', label: '最晚发货截止与倒计时', minWidth: 205, slotName: 'deadlineCol' },
-  { prop: 'urge_status', label: '催发预警状态 (CHK-007)', width: 185, align: 'center', slotName: 'urgeStatusCol' },
-  { prop: 'tracking_no_feedback', label: '催发物流 / 报备回执', minWidth: 180, slotName: 'feedbackCol' },
-  { prop: 'actions', label: '操作', width: 115, fixed: 'right', slotName: 'rowActions' },
+  { prop: 'platform_order_no', label: '订单与渠道', width: 225, fixed: 'left', slotName: 'orderCol' },
+  { prop: 'sku_code', label: '商品与件数', minWidth: 185, slotName: 'orderSkuCol' },
+  { prop: 'promise_latest_ship_at', label: '承诺发货截止', minWidth: 210, slotName: 'deadlineCol' },
+  { prop: 'urge_status', label: '催发状态', width: 185, align: 'center', slotName: 'urgeStatusCol' },
+  { prop: 'tracking_no_feedback', label: '物流与回执', minWidth: 170, slotName: 'feedbackCol' },
+  { prop: 'actions', label: '操作', width: 125, fixed: 'right', slotName: 'rowActions' },
 ]
 
 const orderTableRows = computed<Record<string, unknown>[]>(
@@ -491,8 +581,8 @@ function urgeBadgeStatus(status: string): BadgeStatus {
 function urgeStatusLabel(status: string): string {
   const map: Record<string, string> = {
     NORMAL: '正常待发',
-    NEAR_OVERDUE: '临期预警 (CHK-007)',
-    OVERDUE: '已超时 (CHK-007)',
+    NEAR_OVERDUE: '临期预警 · CHK-007',
+    OVERDUE: '已超时 · CHK-007',
     URGED_SHIPPED: '已催发录单号',
     REPORTED_DELAY: '已报备延迟',
   }
@@ -539,6 +629,15 @@ function handleOrdersSearch(): void {
   void fetchPendingOrders()
 }
 
+function handleOrdersReset(): void {
+  orderFilters.keyword = ''
+  orderFilters.channel_code = ''
+  orderFilters.sla_bucket = ''
+  orderFilters.urge_status = ''
+  orderFilters.page = 1
+  void fetchPendingOrders()
+}
+
 async function handleRunOverduePatrol(): Promise<void> {
   patrollingOrders.value = true
   try {
@@ -549,7 +648,7 @@ async function handleRunOverduePatrol(): Promise<void> {
     lastOrderPatrolResp.value = res
     if (res.alert_triggered_cnt > 0 || res.chk007_tickets.length > 0) {
       ElMessage.warning(
-        `四档巡检命中 ${res.alert_triggered_cnt} 笔临期/超时单，已派发 ${res.chk007_tickets.length} 张 CHK-007 工单推运营主管+总经理`,
+        `四档巡检命中 ${res.alert_triggered_cnt} 笔临期或超时单，已派发 ${res.chk007_tickets.length} 张催发督办工单`,
       )
     } else {
       ElMessage.success('四档待发订单巡检通过：暂无临期或超时单')
@@ -635,7 +734,7 @@ async function uploadPendingOrdersExcel(file: File): Promise<ExcelImportOutcome>
 }
 
 // =========================================================================
-// 顶部 4-KPI 汇总与迷你柱数据（1 深炭主卡 + 3 白卡）
+// 顶部 4-KPI 汇总与迷你柱数据（唯一深炭主卡 + 3 白卡）
 // =========================================================================
 const totalSellableQty = computed<number>(() =>
   invRows.value.reduce((acc, r) => acc + Math.max(0, Number(r.sellable_total_qty || 0)), 0),
@@ -666,11 +765,11 @@ const orderMiniBars = computed<AjKpiMiniBar[]>(() =>
 )
 
 const lowStockMiniBars = computed<AjKpiMiniBar[]>(() => [
-  { value: 3, color: '#FFB800' },
-  { value: 6, color: '#FFB800' },
-  { value: 4, color: '#FFB800' },
-  { value: 5, color: '#FFB800' },
-  { value: Math.max(2, lowStockCount.value), color: '#FFB800' },
+  { value: 3, color: '#E5484D' },
+  { value: 6, color: '#E5484D' },
+  { value: 4, color: '#E5484D' },
+  { value: 5, color: '#E5484D' },
+  { value: Math.max(2, lowStockCount.value), color: '#E5484D' },
 ])
 
 const reportMiniBars = computed<AjKpiMiniBar[]>(() => [
@@ -682,22 +781,41 @@ const reportMiniBars = computed<AjKpiMiniBar[]>(() => [
 ])
 
 const tabOptions = computed<AjSegmentedOption[]>(() => [
-  { value: 'inventory', label: '实时可售库存', testId: 'page011-tab-inventory' },
+  { value: 'inventory', label: '可售库存', testId: 'page011-tab-inventory' },
   {
     value: 'pendingOrders',
-    label: '四档超时催发',
+    label: '超时待发',
     count: totalUrgentOrders.value > 0 ? totalUrgentOrders.value : undefined,
     testId: 'page011-tab-orders',
   },
-  { value: 'trafficReturn', label: '流量与7日退货批次', testId: 'page011-tab-traffic' },
+  { value: 'trafficReturn', label: '退货归因', testId: 'page011-tab-traffic' },
 ])
 
-const headerSubtitle = computed<string>(
-  () =>
-    `${lowStockCount.value} 款低于安全库存线，${unreportedAlertCount.value} 项异常库存需在今日 18:00 前主动报备总经理`,
-)
+function applyInboundFlowQuery(): void {
+  const q = readFlowQuery()
+  if (q.spu) {
+    invFilters.keyword = q.spu
+    monitorInitialKeyword.value = q.spu
+  }
+  if (q.order) {
+    orderFilters.keyword = q.order
+    if (canReadOrders.value) {
+      activeTab.value = 'pendingOrders'
+    }
+  }
+  if (q.tab === 'orders' || q.tab === 'pendingOrders') {
+    if (canReadOrders.value) {
+      activeTab.value = 'pendingOrders'
+    }
+  } else if (q.tab === 'monitor' || q.tab === 'trafficReturn') {
+    activeTab.value = 'trafficReturn'
+  } else if (q.tab === 'inventory' && canReadInventory.value) {
+    activeTab.value = 'inventory'
+  }
+}
 
 onMounted(() => {
+  applyInboundFlowQuery()
   if (canReadInventory.value) {
     void fetchInventory()
   }
@@ -717,10 +835,9 @@ defineExpose({
   <div class="aj-page inventory-orders-page" data-testid="inventory-orders-page">
     <!-- 顶部页头 -->
     <AjPageHeader
-      title="可售库存与待发订单风控台"
-      :subtitle="headerSubtitle"
-      page-id="PAGE-011"
-      badge="负池强归零 · 红线 #4"
+      title="库存与履约监控"
+      status-pill="负池自动归零"
+      status-tone="info"
     >
       <template #actions>
         <AjSegmented
@@ -737,7 +854,7 @@ defineExpose({
           data-testid="open-inv-import-btn"
           @click="invImportVisible = true"
         >
-          导入库存因子
+          导入
         </el-button>
         <el-button
           v-perm="'ops:inventory:recalc'"
@@ -747,55 +864,56 @@ defineExpose({
           data-testid="recalc-all-btn"
           @click="handleRecalcAll"
         >
-          重算四渠道库存
+          同步库存
         </el-button>
       </template>
     </AjPageHeader>
 
-    <!-- 4-Card KPI 指标行（唯一 1 张深炭主卡 + 3 张白卡含宝石迷你柱） -->
+    <!-- 4-Card KPI 指标行（唯一 1 张深炭主卡 + 3 张白卡） -->
     <section class="aj-kpi-grid" aria-label="可售库存与待发订单指标">
       <AjKpiCard
         variant="hero"
-        label="全渠道可售库存"
+        label="全渠道可售"
         :value="totalSellableQty.toLocaleString('zh-CN')"
         unit="件"
-        :delta="`负池归零 ${negativePoolCount} 款 · 剔除虚高拦截 PO`"
+        :delta="`负池归零 ${negativePoolCount} 款 · 剔除拦截单`"
         delta-tone="champagne"
         :spark-data="[32, 41, 38, 50, 47, 58]"
         :animate-enter="animateEnter"
         :stagger-index="0"
       />
       <AjKpiCard
-        label="四档超时待发"
+        label="断码预警"
+        :value="lowStockCount"
+        unit="款"
+        dot-tone="danger"
+        :pulse="lowStockCount > 0"
+        delta="低于安全库存线"
+        :delta-tone="lowStockCount > 0 ? 'down' : 'up'"
+        :mini-bars="lowStockMiniBars"
+        :animate-enter="animateEnter"
+        :stagger-index="1"
+      />
+      <AjKpiCard
+        label="超时待发"
         :value="totalUrgentOrders"
         unit="单"
-        dot-tone="danger"
+        dot-tone="warning"
         :pulse="totalUrgentOrders > 0"
-        delta="24H / 48H / 3D / 7D"
+        delta="待催发处理"
         :delta-tone="totalUrgentOrders > 0 ? 'down' : 'up'"
         :mini-bars="orderMiniBars"
         clickable
         :animate-enter="animateEnter"
-        :stagger-index="1"
+        :stagger-index="2"
         @click="activeTab = 'pendingOrders'"
       />
       <AjKpiCard
-        label="安全库存预警"
-        :value="lowStockCount"
-        unit="款"
-        dot-tone="warning"
-        delta="CHK-006 低库存"
-        delta-tone="neutral"
-        :mini-bars="lowStockMiniBars"
-        :animate-enter="animateEnter"
-        :stagger-index="2"
-      />
-      <AjKpiCard
-        label="18:00 异常报备监控"
+        label="18:00 异常报备"
         :value="unreportedAlertCount"
-        unit="项"
+        unit="款"
         dot-tone="violet"
-        delta="CHK-048 每日 18:00 截止"
+        delta="每日 18:00 报备截止"
         delta-tone="neutral"
         :mini-bars="reportMiniBars"
         :animate-enter="animateEnter"
@@ -809,48 +927,69 @@ defineExpose({
       class="aj-panel tab-content"
       data-testid="tab-inventory-panel"
     >
-      <div class="toolbar-row">
+      <div class="aj-toolbar-inline">
         <div class="filter-group">
           <el-input
             v-model="invFilters.keyword"
-            placeholder="按 SPU/SKU 货号或款名检索"
+            placeholder="搜索款号、SKU 或商品名称"
             clearable
-            style="width: 220px"
+            style="width: 240px"
             @keyup.enter="handleInvSearch"
           >
             <template #prefix>
               <el-icon><Search /></el-icon>
             </template>
           </el-input>
-          <el-select
-            v-model="invFilters.stock_stage_type"
-            placeholder="全部货品阶段"
-            clearable
-            style="width: 150px"
-            @change="handleInvSearch"
-          >
-            <el-option label="采购款/在途款" value="PURCHASE_UNARRIVED" />
-            <el-option label="新品入库款" value="NEW_INBOUND" />
-            <el-option label="老品销退现货" value="OLD_RETURN_STOCK" />
-          </el-select>
-          <el-select
-            v-model="invFilters.abnormal_status"
-            placeholder="全部报备状态"
-            clearable
-            style="width: 145px"
-            @change="handleInvSearch"
-          >
-            <el-option label="待主动报备" value="NEED_REPORT" />
-            <el-option label="已报备总经理" value="REPORTED" />
-            <el-option label="逾期未报备" value="UNREPORTED_ALERT" />
-          </el-select>
-          <el-checkbox v-model="invFilters.low_stock_only" @change="handleInvSearch">
-            仅看低库存 (CHK-006)
-          </el-checkbox>
-          <el-checkbox v-model="invFilters.negative_pool_only" @change="handleInvSearch">
-            仅看负库存池
-          </el-checkbox>
-          <el-button plain :icon="Refresh" @click="handleInvReset">清空筛选</el-button>
+
+          <el-popover placement="bottom-start" :width="320" trigger="click">
+            <template #reference>
+              <el-button plain :icon="Filter" data-testid="inv-filter-popover-btn">
+                <span>筛选{{ invActiveFilterCount > 0 ? ` (${invActiveFilterCount})` : '' }}</span>
+                <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+              </el-button>
+            </template>
+            <div class="filter-popover-body">
+              <div class="popover-field">
+                <span class="popover-label">货品阶段</span>
+                <el-select
+                  v-model="invFilters.stock_stage_type"
+                  placeholder="全部货品阶段"
+                  clearable
+                  :teleported="false"
+                  @change="handleInvSearch"
+                >
+                  <el-option label="采购在途款" value="PURCHASE_UNARRIVED" />
+                  <el-option label="新品入库款" value="NEW_INBOUND" />
+                  <el-option label="老品销退现货" value="OLD_RETURN_STOCK" />
+                </el-select>
+              </div>
+              <div class="popover-field">
+                <span class="popover-label">异常报备状态</span>
+                <el-select
+                  v-model="invFilters.abnormal_status"
+                  placeholder="全部报备状态"
+                  clearable
+                  :teleported="false"
+                  @change="handleInvSearch"
+                >
+                  <el-option label="待主动报备" value="NEED_REPORT" />
+                  <el-option label="已报备总经理" value="REPORTED" />
+                  <el-option label="逾期未报备" value="UNREPORTED_ALERT" />
+                </el-select>
+              </div>
+              <div class="popover-checks">
+                <el-checkbox v-model="invFilters.low_stock_only" @change="handleInvSearch">
+                  仅看断码低库存
+                </el-checkbox>
+                <el-checkbox v-model="invFilters.negative_pool_only" @change="handleInvSearch">
+                  仅看负库存池
+                </el-checkbox>
+              </div>
+              <div class="popover-actions">
+                <el-button link @click="handleInvReset">清空全部筛选</el-button>
+              </div>
+            </div>
+          </el-popover>
         </div>
 
         <div class="action-group">
@@ -862,19 +1001,9 @@ defineExpose({
             data-testid="run-patrol-1800-btn"
             @click="handleRunPatrol1800"
           >
-            执行 18:00 未报备巡检 (CHK-048)
+            18:00 未报备巡检
           </el-button>
         </div>
-      </div>
-
-      <!-- 四渠道色标图例（严格 天猫 / 抖音 / 视频号 / 小红书） -->
-      <div class="channel-legend-strip">
-        <span class="sub-line">同源四渠道可售池：</span>
-        <AjChannelChip channel="DOUYIN" size="sm" />
-        <AjChannelChip channel="TMALL" size="sm" />
-        <AjChannelChip channel="WECHAT_VIDEO" size="sm" />
-        <AjChannelChip channel="XIAOHONGSHU" size="sm" />
-        <span class="sub-line">· 负池内部标红预警，对外强归零 0</span>
       </div>
 
       <div
@@ -882,7 +1011,7 @@ defineExpose({
         class="patrol-alert-banner"
         data-testid="patrol-1800-result-banner"
       >
-        <strong>{{ lastPatrol1800Notice }}</strong>
+        <span>{{ lastPatrol1800Notice }}</span>
         <StatusBadge
           v-for="tno in lastPatrol1800Tickets"
           :key="tno"
@@ -898,7 +1027,6 @@ defineExpose({
         :data="invTableRows"
         :columns="invColumns"
         :loading="loadingInv"
-        density="compact"
         selectable
         row-key="sku_id"
         data-testid="inventory-snapshot-table"
@@ -906,10 +1034,9 @@ defineExpose({
       >
         <template #skuCol="{ row }">
           <AjGarmentCell
-            :title="asInvRow(row).sku_code"
-            :code="asInvRow(row).spu_code"
+            :title="asInvRow(row).spu_name || asInvRow(row).sku_code"
+            :code="asInvRow(row).sku_code"
             :subtitle="`${asInvRow(row).color_name}/${asInvRow(row).size_code} · ${stageLabel(asInvRow(row).stock_stage_type)}`"
-            compact
           />
         </template>
 
@@ -918,37 +1045,69 @@ defineExpose({
             <StatusBadge
               v-if="asInvRow(row).raw_sellable_pool_qty < 0 || asInvRow(row).is_negative_pool"
               status="danger"
-              :label="`账面 ${asInvRow(row).raw_sellable_pool_qty} → 归零 0`"
+              :label="`账面 ${asInvRow(row).raw_sellable_pool_qty} → 线上 0`"
               :pulse="true"
               :data-testid="`negative-pool-badge-${asInvRow(row).sku_code}`"
             />
-            <strong v-else class="aj-num">{{ asInvRow(row).raw_sellable_pool_qty }} 件</strong>
+            <span v-else class="pool-qty aj-num">{{ asInvRow(row).raw_sellable_pool_qty }} 件</span>
             <span class="sub-line aj-num">系数 ×{{ asInvRow(row).oversell_factor_k }}</span>
           </div>
         </template>
 
-        <template #chDouyin="{ row }">
-          <span class="aj-num" :data-testid="`ch-douyin-${asInvRow(row).sku_code}`">{{ clampedChannelVal(asInvRow(row), 'DOUYIN') }}</span>
-        </template>
-
-        <template #chTmall="{ row }">
-          <span class="aj-num" :data-testid="`ch-tmall-${asInvRow(row).sku_code}`">{{ clampedChannelVal(asInvRow(row), 'TMALL') }}</span>
-        </template>
-
-        <template #chWechat="{ row }">
-          <span class="aj-num" :data-testid="`ch-wechat-${asInvRow(row).sku_code}`">{{ clampedChannelVal(asInvRow(row), 'WECHAT_VIDEO') }}</span>
-        </template>
-
-        <template #chXhs="{ row }">
-          <span class="aj-num" :data-testid="`ch-xhs-${asInvRow(row).sku_code}`">{{ clampedChannelVal(asInvRow(row), 'XIAOHONGSHU') }}</span>
+        <template #channelAllocCol="{ row }">
+          <el-popover
+            trigger="hover"
+            placement="bottom"
+            :width="320"
+            :teleported="false"
+            :persistent="true"
+          >
+            <template #reference>
+              <div
+                class="jewel-bar-trigger"
+                :data-testid="`channel-bar-${asInvRow(row).sku_code}`"
+              >
+                <div
+                  class="jewel-mini-bar"
+                  :class="{ 'is-empty': asInvRow(row).sellable_total_qty <= 0 }"
+                >
+                  <span
+                    v-for="seg in buildChannelSegments(asInvRow(row))"
+                    :key="seg.code"
+                    class="jewel-mini-bar__seg"
+                    :style="{
+                      width: seg.widthPct,
+                      backgroundColor:
+                        asInvRow(row).sellable_total_qty > 0 ? seg.colorVar : 'var(--aj-line)',
+                    }"
+                  />
+                </div>
+                <span class="sub-line aj-num">悬停查四渠道明细</span>
+              </div>
+            </template>
+            <div class="channel-popover-chips">
+              <span
+                v-for="seg in buildChannelSegments(asInvRow(row))"
+                :key="seg.code"
+                class="solid-channel-chip"
+                :class="seg.chipClass"
+              >
+                <span>{{ seg.label }}</span>
+                <span
+                  class="aj-num"
+                  :data-testid="`${seg.testPrefix}-${asInvRow(row).sku_code}`"
+                >{{ seg.qty }}</span>
+              </span>
+            </div>
+          </el-popover>
         </template>
 
         <template #trendCol="{ row }">
           <AjSparkline
             :data="buildRowSparkline(asInvRow(row))"
             :color="asInvRow(row).is_negative_pool ? '#E5484D' : '#2D5BFF'"
-            :width="76"
-            :height="22"
+            :width="84"
+            :height="24"
           />
         </template>
 
@@ -957,55 +1116,78 @@ defineExpose({
             <StatusBadge
               v-if="asInvRow(row).is_low_stock"
               status="warning"
-              :label="`CHK-006 低库存 (<${asInvRow(row).safety_stock_threshold})`"
+              :label="`断码低库存 · CHK-006 (<${asInvRow(row).safety_stock_threshold})`"
               :data-testid="`low-stock-badge-${asInvRow(row).sku_code}`"
             />
             <StatusBadge
               v-else
               status="success"
-              :label="`安全线正常 (≥${asInvRow(row).safety_stock_threshold})`"
+              label="正常"
             />
             <StatusBadge
               v-if="asInvRow(row).abnormal_stock_report_status === 'REPORTED'"
               status="success"
-              :label="`已主动报备总经理${asInvRow(row).reported_by_name ? ` (${asInvRow(row).reported_by_name})` : ''}`"
+              :label="`已报备总经理${asInvRow(row).reported_by_name ? ` (${asInvRow(row).reported_by_name})` : ''}`"
               :data-testid="`gm-reported-badge-${asInvRow(row).sku_code}`"
             />
             <StatusBadge
               v-else-if="asInvRow(row).abnormal_stock_report_status === 'UNREPORTED_ALERT'"
               status="danger"
-              :label="`18:00 未报备预警 (CHK-048)${asInvRow(row).chk048_ticket_no ? ` · ${asInvRow(row).chk048_ticket_no}` : ''}`"
+              :label="`18:00 未报备${asInvRow(row).chk048_ticket_no ? ` · ${asInvRow(row).chk048_ticket_no}` : ''}`"
               :pulse="true"
               :data-testid="`chk048-unreported-badge-${asInvRow(row).sku_code}`"
             />
-            <span v-else class="sub-line">
-              报备态：{{ abnormalStatusLabel(asInvRow(row).abnormal_stock_report_status) }}
+            <span
+              v-else-if="asInvRow(row).abnormal_stock_report_status !== 'NORMAL'"
+              class="sub-line"
+            >
+              {{ abnormalStatusLabel(asInvRow(row).abnormal_stock_report_status) }}
             </span>
           </div>
         </template>
 
         <template #rowActions="{ row }">
-          <div class="row-actions">
-            <el-button
-              link
-              type="primary"
-              size="small"
-              :icon="DocumentChecked"
-              :data-testid="`formula-btn-${asInvRow(row).sku_code}`"
-              @click="openFormulaDrawer(asInvRow(row).sku_code)"
-            >
-              公式抽算
-            </el-button>
-            <el-button
-              v-perm="'ops:inventory:report_abnormal'"
-              link
-              type="danger"
-              size="small"
-              :data-testid="`abnormal-report-btn-${asInvRow(row).sku_code}`"
-              @click="openAbnormalReportDrawer(asInvRow(row))"
-            >
-              异常报备
-            </el-button>
+          <div class="row-actions-stack">
+            <div class="flow-links-row">
+              <button
+                v-if="asInvRow(row).is_low_stock"
+                type="button"
+                class="aj-flow-link aj-flow-link--accent"
+                :data-testid="`flow-reorder-${asInvRow(row).sku_code}`"
+                @click="goToFlow('/procurement/workbench', { action: 'calc', spu: asInvRow(row).spu_code })"
+              >
+                去发起追单 →
+              </button>
+              <button
+                v-if="isHighReturnRow(asInvRow(row))"
+                type="button"
+                class="aj-flow-link"
+                :data-testid="`flow-cs-qc-${asInvRow(row).sku_code}`"
+                @click="goToFlow('/cs/assistant', { mode: 'modeB', spu: asInvRow(row).spu_code })"
+              >
+                高退货 · 转客服品控 ↗
+              </button>
+            </div>
+            <div class="row-actions">
+              <el-button
+                link
+                type="primary"
+                :icon="DocumentChecked"
+                :data-testid="`formula-btn-${asInvRow(row).sku_code}`"
+                @click="openFormulaDrawer(asInvRow(row).sku_code)"
+              >
+                公式明细
+              </el-button>
+              <el-button
+                v-perm="'ops:inventory:report_abnormal'"
+                link
+                type="danger"
+                :data-testid="`abnormal-report-btn-${asInvRow(row).sku_code}`"
+                @click="openAbnormalReportDrawer(asInvRow(row))"
+              >
+                异常报备
+              </el-button>
+            </div>
           </div>
         </template>
       </SmartBizTable>
@@ -1029,17 +1211,17 @@ defineExpose({
         type="button"
         @click="handleBulkReportAbnormal"
       >
-        主动报备总经理
+        异常报备
       </button>
       <button type="button" @click="handleBulkFormulaInspect">
-        公式抽算
+        库存公式明细
       </button>
       <button v-perm="'ops:inventory:recalc'" type="button" @click="handleRecalcAll">
-        重算四渠道库存
+        同步四渠道库存
       </button>
     </AjBulkActionBar>
 
-    <!-- ==================== Tab 2: 四档待发订单超时催发台 ==================== -->
+    <!-- ==================== Tab 2: 超时待发催发台 ==================== -->
     <section
       v-show="activeTab === 'pendingOrders'"
       class="tab-content"
@@ -1060,7 +1242,7 @@ defineExpose({
           @click="selectBucketCard(stat.bucket_code)"
         >
           <div class="bucket-head">
-            <strong>{{ bucketTitle(stat.bucket_code) }}</strong>
+            <span class="bucket-name">{{ bucketTitle(stat.bucket_code) }}</span>
             <span class="aj-pill aj-pill--muted aj-num">
               {{ stat.bucket_code }} · 提前{{ stat.warn_lead_hours }}h
             </span>
@@ -1088,32 +1270,65 @@ defineExpose({
       </div>
 
       <div class="aj-panel tab-content">
-        <div class="toolbar-row">
+        <div class="aj-toolbar-inline">
           <div class="filter-group">
             <el-input
               v-model="orderFilters.keyword"
-              placeholder="按平台订单号或 SKU 检索"
+              placeholder="搜索平台订单号或 SKU"
               clearable
-              style="width: 220px"
+              style="width: 240px"
               @keyup.enter="handleOrdersSearch"
             >
               <template #prefix>
                 <el-icon><Search /></el-icon>
               </template>
             </el-input>
-            <el-select
-              v-model="orderFilters.urge_status"
-              placeholder="全部催发状态"
-              clearable
-              style="width: 165px"
-              @change="handleOrdersSearch"
-            >
-              <el-option label="已超时 (OVERDUE)" value="OVERDUE" />
-              <el-option label="临期预警 (NEAR_OVERDUE)" value="NEAR_OVERDUE" />
-              <el-option label="正常待发 (NORMAL)" value="NORMAL" />
-              <el-option label="已催发录单号" value="URGED_SHIPPED" />
-              <el-option label="已报备延迟" value="REPORTED_DELAY" />
-            </el-select>
+
+            <el-popover placement="bottom-start" :width="280" trigger="click">
+              <template #reference>
+                <el-button plain :icon="Filter">
+                  <span>筛选{{ orderActiveFilterCount > 0 ? ` (${orderActiveFilterCount})` : '' }}</span>
+                  <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                </el-button>
+              </template>
+              <div class="filter-popover-body">
+                <div class="popover-field">
+                  <span class="popover-label">销售渠道</span>
+                  <el-select
+                    v-model="orderFilters.channel_code"
+                    placeholder="全部四渠道"
+                    clearable
+                    :teleported="false"
+                    @change="handleOrdersSearch"
+                  >
+                    <el-option label="天猫旗舰店" value="TMALL" />
+                    <el-option label="抖音旗舰店" value="DOUYIN" />
+                    <el-option label="微信视频号" value="WECHAT_VIDEO" />
+                    <el-option label="小红书旗舰店" value="XIAOHONGSHU" />
+                  </el-select>
+                </div>
+                <div class="popover-field">
+                  <span class="popover-label">催发状态</span>
+                  <el-select
+                    v-model="orderFilters.urge_status"
+                    placeholder="全部催发状态"
+                    clearable
+                    :teleported="false"
+                    @change="handleOrdersSearch"
+                  >
+                    <el-option label="已超时" value="OVERDUE" />
+                    <el-option label="临期预警" value="NEAR_OVERDUE" />
+                    <el-option label="正常待发" value="NORMAL" />
+                    <el-option label="已催发录单号" value="URGED_SHIPPED" />
+                    <el-option label="已报备延迟" value="REPORTED_DELAY" />
+                  </el-select>
+                </div>
+                <div class="popover-actions">
+                  <el-button link @click="handleOrdersReset">清空全部筛选</el-button>
+                </div>
+              </div>
+            </el-popover>
+
             <el-button plain :icon="Refresh" @click="fetchPendingOrders">刷新</el-button>
           </div>
 
@@ -1125,7 +1340,7 @@ defineExpose({
               data-testid="open-order-import-btn"
               @click="orderImportVisible = true"
             >
-              导入待发订单明细
+              导入待发订单
             </el-button>
             <el-button
               v-perm="['ops:orders:urge', 'ops:orders:read']"
@@ -1135,7 +1350,7 @@ defineExpose({
               data-testid="run-order-patrol-btn"
               @click="handleRunOverduePatrol"
             >
-              执行四档超时催发巡检 (CHK-007)
+              超时催发巡检
             </el-button>
           </div>
         </div>
@@ -1145,9 +1360,9 @@ defineExpose({
           class="patrol-alert-banner"
           data-testid="order-patrol-tickets-banner"
         >
-          <strong>
-            CHK-007 催发巡检已派发 {{ lastOrderPatrolResp.chk007_tickets.length }} 张工单（推运营主管+总经理）：
-          </strong>
+          <span>
+            超时催发巡检已派发 {{ lastOrderPatrolResp.chk007_tickets.length }} 张工单（同步运营主管与总经理）：
+          </span>
           <StatusBadge
             v-for="tno in lastOrderPatrolResp.chk007_tickets"
             :key="tno"
@@ -1162,16 +1377,14 @@ defineExpose({
           :data="orderTableRows"
           :columns="orderColumns"
           :loading="loadingOrders"
-          density="compact"
           row-key="order_id"
           data-testid="pending-orders-table"
         >
           <template #orderCol="{ row }">
             <div class="sku-cell">
-              <strong class="aj-num">{{ asOrderRow(row).platform_order_no }}</strong>
+              <span class="cell-code aj-num">{{ asOrderRow(row).platform_order_no }}</span>
               <div class="order-meta-row">
                 <AjChannelChip :channel="asOrderRow(row).channel_code" size="sm" />
-                <span class="sub-line aj-num">v{{ asOrderRow(row).version }}</span>
               </div>
             </div>
           </template>
@@ -1185,13 +1398,12 @@ defineExpose({
             </div>
           </template>
 
-          <template #bucketCol="{ row }">
-            <span class="aj-pill aj-pill--muted aj-num">{{ asOrderRow(row).sla_bucket }}</span>
-          </template>
-
           <template #deadlineCol="{ row }">
             <div class="sku-cell">
-              <span class="aj-num">{{ asOrderRow(row).promise_latest_ship_at }}</span>
+              <div class="order-meta-row">
+                <span class="aj-pill aj-pill--muted aj-num">{{ asOrderRow(row).sla_bucket }}</span>
+                <span class="aj-num">{{ formatHumanTime(asOrderRow(row).promise_latest_ship_at) }}</span>
+              </div>
               <span
                 class="sub-line aj-num"
                 :class="
@@ -1202,7 +1414,7 @@ defineExpose({
                       : ''
                 "
               >
-                剩余：{{ asOrderRow(row).remaining_hours }} 小时
+                剩余 {{ asOrderRow(row).remaining_hours }} 小时
               </span>
             </div>
           </template>
@@ -1225,7 +1437,6 @@ defineExpose({
               v-perm="'ops:orders:urge'"
               link
               type="primary"
-              size="small"
               :icon="Edit"
               :data-testid="`urge-feedback-btn-${asOrderRow(row).platform_order_no}`"
               @click="openUrgeDrawer(asOrderRow(row))"
@@ -1248,19 +1459,19 @@ defineExpose({
       </div>
     </section>
 
-    <!-- ==================== Tab 3: 流量转化 48h 归因与 7 日高退货批次定位 ==================== -->
+    <!-- ==================== Tab 3: 退货归因 ==================== -->
     <section
       v-if="activeTab === 'trafficReturn'"
       class="tab-content"
       data-testid="tab-traffic-return-panel"
     >
-      <TrafficReturnMonitorPanel />
+      <TrafficReturnMonitorPanel :initial-keyword="monitorInitialKeyword" />
     </section>
 
-    <!-- 单款库存公式抽算卡抽屉 (FORMULA_INSPECT) -->
+    <!-- 单款库存公式抽算卡抽屉 -->
     <el-drawer
       v-model="formulaDrawerVisible"
-      title="单款四渠道可售库存公式抽算卡 (API-026 FORMULA_INSPECT)"
+      title="单款四渠道可售库存公式明细"
       size="580px"
       data-testid="formula-inspect-drawer"
     >
@@ -1268,9 +1479,9 @@ defineExpose({
       <el-skeleton v-else-if="loadingFormula" :rows="5" animated />
       <div v-else-if="formulaCard" class="formula-card-body" data-testid="formula-card-content">
         <div class="formula-header-box">
-          <strong class="aj-num">{{ formulaCard.sku_code }} · {{ formulaCard.spu_name }}</strong>
+          <span class="cell-code aj-num">{{ formulaCard.sku_code }} · {{ formulaCard.spu_name }}</span>
           <div class="sub-line">
-            货态：{{ stageLabel(formulaCard.stock_stage_type) }} · 分配模式：{{ formulaCard.alloc_mode }}
+            货品阶段：{{ stageLabel(formulaCard.stock_stage_type) }} · 更新于 {{ formatHumanTime(formulaCard.last_calc_at) }}
           </div>
         </div>
 
@@ -1279,73 +1490,72 @@ defineExpose({
         </div>
 
         <div class="redline-note-box">
-          <strong>红线 #4 硬约束：</strong>
-          <code>po_unarrived_qty</code> 仅计入已审核/已下单/部分入库在途采购单，严禁计入 <code>RISK_INTERCEPTED</code> 虚高拦截单
-          <span v-if="formulaCard.excluded_intercepted_po_qty > 0">
-            （已自动剔除 {{ formulaCard.excluded_intercepted_po_qty }} 件拦截单！）
+          <span>库存安全约束：在途采购仅计入已审核、已下单与部分入库单据，严禁计入超量拦截待特批单据</span>
+          <span v-if="formulaCard.excluded_intercepted_po_qty > 0" class="aj-num">
+            （已自动剔除 {{ formulaCard.excluded_intercepted_po_qty }} 件超量拦截单）
           </span>
         </div>
 
         <div class="factor-grid">
           <div class="factor-item">
-            <span class="sub-line">在途采购数 (po_unarrived_qty)</span>
-            <strong class="aj-num">{{ formulaCard.po_unarrived_qty }}</strong>
+            <span class="sub-line">有效在途采购</span>
+            <span class="factor-num aj-num">{{ formulaCard.po_unarrived_qty }}</span>
           </div>
           <div class="factor-item">
-            <span class="sub-line">新品总入库 (new_inbound_total_qty)</span>
-            <strong class="aj-num">{{ formulaCard.new_inbound_total_qty }}</strong>
+            <span class="sub-line">新品总入库</span>
+            <span class="factor-num aj-num">{{ formulaCard.new_inbound_total_qty }}</span>
           </div>
           <div class="factor-item">
             <span class="sub-line">放大系数 k</span>
-            <strong class="aj-num">×{{ formulaCard.oversell_factor_k }}</strong>
+            <span class="factor-num aj-num">×{{ formulaCard.oversell_factor_k }}</span>
           </div>
           <div class="factor-item">
-            <span class="sub-line">已发订单 (shipped_order_qty)</span>
-            <strong class="aj-num">{{ formulaCard.shipped_order_qty }}</strong>
+            <span class="sub-line">已发订单数</span>
+            <span class="factor-num aj-num">{{ formulaCard.shipped_order_qty }}</span>
           </div>
           <div class="factor-item">
-            <span class="sub-line">未发有效单 (unshipped_valid_order_qty)</span>
-            <strong class="aj-num">{{ formulaCard.unshipped_valid_order_qty }}</strong>
+            <span class="sub-line">未发有效订单</span>
+            <span class="factor-num aj-num">{{ formulaCard.unshipped_valid_order_qty }}</span>
           </div>
           <div class="factor-item">
-            <span class="sub-line">在途/在库销退</span>
-            <strong class="aj-num">
+            <span class="sub-line">在途与在库销退</span>
+            <span class="factor-num aj-num">
               {{ formulaCard.return_in_transit_qty }} + {{ formulaCard.return_in_warehouse_qty }}
-            </strong>
+            </span>
           </div>
           <div class="factor-item">
-            <span class="sub-line">账面净池 (内部允许负数告警)</span>
-            <strong
-              class="aj-num"
+            <span class="sub-line">内部账面净池</span>
+            <span
+              class="factor-num aj-num"
               :class="formulaCard.raw_sellable_pool_qty < 0 ? 'text-danger' : ''"
             >
               {{ formulaCard.raw_sellable_pool_qty }}
-            </strong>
+            </span>
           </div>
           <div class="factor-item">
-            <span class="sub-line">对外强归零可售总量 (≥0)</span>
-            <strong class="aj-num">{{ formulaCard.sellable_total_qty }}</strong>
+            <span class="sub-line">对外线上可售总量 (≥0)</span>
+            <span class="factor-num aj-num">{{ formulaCard.sellable_total_qty }}</span>
           </div>
         </div>
       </div>
     </el-drawer>
 
-    <!-- 异常库存报备抽屉 (SUBMIT_ABNORMAL_REPORT -> 42217) -->
+    <!-- 异常库存报备抽屉 (42217) -->
     <el-drawer
       v-model="reportDrawerVisible"
-      title="异常库存总经理报备单 (API-026 SUBMIT_ABNORMAL_REPORT)"
+      title="异常库存总经理报备单"
       size="500px"
       data-testid="abnormal-report-drawer"
     >
       <div v-if="report42217Error" class="error-banner-red" data-testid="abnormal-42217-banner">
-        <strong>42217 报备必填校验拦截：</strong>{{ report42217Error }}
+        <span>42217 报备必填校验拦截：{{ report42217Error }}</span>
       </div>
       <el-alert
         v-if="reportGeneralError"
         :title="reportGeneralError"
         type="error"
         show-icon
-        style="margin-bottom: 12px"
+        style="margin-bottom: 16px"
       />
 
       <el-form label-position="top">
@@ -1355,17 +1565,17 @@ defineExpose({
             disabled
           />
         </el-form-item>
-        <el-form-item label="异常库存原因说明 (盘亏 / 负库存 / 次品暴增 / 滞销积压)" required>
+        <el-form-item label="异常库存原因说明（盘亏 / 负库存 / 次品暴增 / 滞销积压）" required>
           <el-input
             v-model="reportForm.abnormal_reason"
             type="textarea"
             :rows="3"
-            placeholder="请如实填写异常原因（留空将被 42217 拦截）"
+            placeholder="请如实填写异常原因"
             data-testid="abnormal-reason-input"
             @input="reportDirty = true"
           />
         </el-form-item>
-        <el-form-item label="整改与止损处置方案 (disposal_plan)" required>
+        <el-form-item label="整改与止损处置方案" required>
           <el-input
             v-model="reportForm.disposal_plan"
             type="textarea"
@@ -1393,10 +1603,10 @@ defineExpose({
       </template>
     </el-drawer>
 
-    <!-- 订单催发与物流单号回执抽屉 (URGE_FEEDBACK, 40901) -->
+    <!-- 订单催发与物流单号回执抽屉 (40901) -->
     <el-drawer
       v-model="urgeDrawerVisible"
-      title="待发订单催发回执登记 (API-027 URGE_FEEDBACK · 40901)"
+      title="待发订单催发回执登记"
       size="480px"
       data-testid="order-urge-drawer"
     >
@@ -1405,19 +1615,19 @@ defineExpose({
         :title="urgeError"
         type="error"
         show-icon
-        style="margin-bottom: 12px"
+        style="margin-bottom: 16px"
       />
       <el-form label-position="top">
-        <el-form-item label="平台订单号与版本">
+        <el-form-item label="平台订单号与承诺时效">
           <el-input
-            :model-value="`${urgeForm.platform_order_no} (${urgeForm.channel_code} · ${urgeForm.sla_bucket}) · v${urgeForm.version}`"
+            :model-value="`${urgeForm.platform_order_no} (${urgeForm.sla_bucket})`"
             disabled
           />
         </el-form-item>
         <el-form-item label="回执处置状态">
           <el-radio-group v-model="urgeForm.urge_status" @change="urgeDirty = true">
             <el-radio-button value="URGED_SHIPPED">已催发并录入物流单号</el-radio-button>
-            <el-radio-button value="REPORTED_DELAY">已向客户/主管报备延迟</el-radio-button>
+            <el-radio-button value="REPORTED_DELAY">已向客户与主管报备延迟</el-radio-button>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="物流单号或延迟报备说明" required>
@@ -1445,11 +1655,11 @@ defineExpose({
       </template>
     </el-drawer>
 
-    <!-- 复用 ExcelImportDrawer 导入库存因子快照 -->
+    <!-- 导入库存因子快照 -->
     <ExcelImportDrawer
       v-model="invImportVisible"
       title="导入库存因子快照 (.xlsx / .csv)"
-      description="支持批量导入 SKU 采购在途、新品入库、已发/未发有效单及在途/在库销退基数，导入后自动重算四渠道可售库存。"
+      description="支持批量导入 SKU 采购在途、新品入库、已发与未发有效单及销退基数，导入后自动重算四渠道可售库存。"
       accept=".xlsx,.csv"
       :template-columns="[
         'sku_code',
@@ -1464,11 +1674,11 @@ defineExpose({
       :upload-handler="uploadInventoryExcel"
     />
 
-    <!-- 复用 ExcelImportDrawer 导入待发订单明细 (40003 行级报错定位) -->
+    <!-- 导入待发订单明细 -->
     <ExcelImportDrawer
       v-model="orderImportVisible"
       title="导入各渠道待发货订单明细 (.xlsx / .csv)"
-      description="自动校验必填字段 promise_latest_ship_at（缺失定位 40003 错误行）并归入 24H/48H/3D/7D 四档时效桶。"
+      description="自动校验最晚承诺发货时间并归入 24H / 48H / 3D / 7D 四档时效桶。"
       accept=".xlsx,.csv"
       :template-columns="[
         'channel_code',
@@ -1488,49 +1698,137 @@ defineExpose({
 .tab-content {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-
-.toolbar-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--aj-gap);
 }
 
 .filter-group,
 .action-group,
-.channel-legend-strip,
-.order-meta-row {
+.order-meta-row,
+.flow-links-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
-.channel-legend-strip {
-  padding: 8px 12px;
-  border-radius: var(--aj-r-md);
-  background-color: var(--aj-surface-sunken);
+.filter-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px;
+}
+
+.popover-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.popover-label {
+  font-size: var(--aj-fs-caption);
+  font-weight: 500;
+  color: var(--aj-ink-2);
+}
+
+.popover-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.popover-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid var(--aj-line);
 }
 
 .sku-cell,
 .pool-cell,
-.status-stack {
+.status-stack,
+.row-actions-stack {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
+.cell-code,
+.pool-qty,
+.factor-num {
+  font-size: var(--aj-fs-body);
+  font-weight: 600;
+  color: var(--aj-ink);
+}
+
 .sub-line {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption);
   color: var(--aj-ink-3);
+}
+
+.jewel-bar-trigger {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.jewel-mini-bar {
+  display: flex;
+  align-items: stretch;
+  width: 156px;
+  height: 10px;
+  border-radius: var(--aj-r-full);
+  overflow: hidden;
+  gap: 2px;
+  background-color: var(--aj-surface-sunken);
+}
+
+.jewel-mini-bar__seg {
+  height: 100%;
+  min-width: 6px;
+  border-radius: 2px;
+  transition: opacity var(--aj-dur-hover) var(--aj-ease-standard);
+}
+
+.channel-popover-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.solid-channel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--aj-r-sm);
+  color: #ffffff;
+  font-size: var(--aj-fs-caption);
+  font-weight: 500;
+}
+
+.solid-chip--tmall {
+  background-color: var(--aj-ch-tmall-chip);
+}
+
+.solid-chip--douyin {
+  background-color: var(--aj-ch-douyin-chip);
+}
+
+.solid-chip--wechat {
+  background-color: var(--aj-ch-wechat-chip);
+}
+
+.solid-chip--xhs {
+  background-color: var(--aj-ch-xhs-chip);
 }
 
 .row-actions {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
 }
 
 .pager-bar {
@@ -1545,7 +1843,7 @@ defineExpose({
 }
 
 .bucket-card {
-  padding: 16px 18px;
+  padding: 20px 22px;
   background-color: var(--aj-surface);
   border: 1px solid var(--aj-line);
   border-radius: var(--aj-r-lg);
@@ -1554,7 +1852,7 @@ defineExpose({
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   transition:
     transform var(--aj-dur-hover) var(--aj-ease-standard),
     box-shadow var(--aj-dur-hover) var(--aj-ease-standard),
@@ -1579,13 +1877,17 @@ defineExpose({
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--aj-ink);
-  font-size: 13.5px;
+  font-size: var(--aj-fs-body);
+}
+
+.bucket-name {
+  font-weight: 500;
 }
 
 .bucket-total {
-  font-size: 22px;
+  font-size: var(--aj-fs-page);
   font-weight: 600;
   color: var(--aj-ink);
   line-height: 1.2;
@@ -1598,7 +1900,7 @@ defineExpose({
 }
 
 .patrol-alert-banner {
-  padding: 10px 14px;
+  padding: 12px 16px;
   background-color: var(--aj-sun-tint);
   border: 1px solid rgba(255, 184, 0, 0.4);
   border-radius: var(--aj-r-md);
@@ -1606,7 +1908,7 @@ defineExpose({
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--aj-fs-label);
   color: var(--aj-sun-ink);
 }
 
@@ -1623,42 +1925,45 @@ defineExpose({
 .formula-card-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
 
 .formula-header-box {
-  padding: 12px 14px;
+  padding: 14px 16px;
   background-color: var(--aj-surface-sunken);
   border-radius: var(--aj-r-md);
   border: 1px solid var(--aj-line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .formula-equation-box {
-  padding: 14px;
+  padding: 16px;
   background-color: var(--aj-hero);
   color: var(--aj-on-hero);
   border-radius: var(--aj-r-md);
-  font-size: 13px;
+  font-size: var(--aj-fs-label);
   line-height: 1.6;
 }
 
 .redline-note-box {
-  padding: 10px 12px;
+  padding: 12px 14px;
   background-color: var(--aj-risk-high-tint);
   border: 1px solid rgba(229, 72, 77, 0.28);
   border-radius: var(--aj-r-md);
   color: var(--aj-risk-high-ink);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
 }
 
 .factor-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .factor-item {
-  padding: 10px 12px;
+  padding: 12px 14px;
   background-color: var(--aj-surface);
   border: 1px solid var(--aj-line);
   border-radius: var(--aj-r-md);
@@ -1668,19 +1973,19 @@ defineExpose({
 }
 
 .error-banner-red {
-  padding: 10px 14px;
-  margin-bottom: 12px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
   background-color: var(--aj-risk-high-tint);
   border: 1px solid rgba(229, 72, 77, 0.3);
   border-radius: var(--aj-r-md);
   color: var(--aj-risk-high-ink);
-  font-size: 13px;
+  font-size: var(--aj-fs-label);
 }
 
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 
 @media (max-width: 960px) {

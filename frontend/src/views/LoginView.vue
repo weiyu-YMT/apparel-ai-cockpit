@@ -306,8 +306,7 @@ async function handleSubmit(): Promise<void> {
         </el-form>
 
         <footer class="aj-login-footnote">
-          <div>13 类岗位 RBAC 权限自动路由 · 成本数据物理脱敏 (RULE-036)</div>
-          <div>UUIDv4 幂等保护 · 断网草稿防丢 · 40901 乐观锁 Diff 合并</div>
+          按岗位自动匹配工作视图与数据权限
         </footer>
       </section>
     </div>
@@ -436,24 +435,38 @@ async function handleSubmit(): Promise<void> {
   color: var(--aj-ink, #1f1f1f);
 }
 
+.aj-login-form-pane :deep(.el-input__wrapper) {
+  min-height: 42px;
+  border-radius: var(--aj-r-md, 10px);
+}
+
 .aj-dev-quick-pills {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 8px;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.aj-dev-quick-pills::-webkit-scrollbar {
+  display: none;
 }
 
 .aj-dev-quick-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 11px;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
   border-radius: var(--aj-r-full, 9999px);
   border: 1px solid var(--aj-line-strong, #d6d2cb);
   background-color: var(--aj-surface, #ffffff);
   color: var(--aj-ink, #1f1f1f);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition:
     background-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard),
@@ -480,10 +493,10 @@ async function handleSubmit(): Promise<void> {
 }
 
 .aj-dev-quick-mask {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--aj-sun-ink, #8a6100);
   background-color: var(--aj-sun-tint, #fff6db);
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 9999px;
 }
 
@@ -491,11 +504,11 @@ async function handleSubmit(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 20px;
+  margin-bottom: 22px;
 }
 
 .aj-login-health-link {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--aj-ink-2, #5f5a53);
   text-decoration: none;
   font-weight: 500;
@@ -518,9 +531,9 @@ async function handleSubmit(): Promise<void> {
   margin-top: 24px;
   padding-top: 16px;
   border-top: 1px solid var(--aj-grid, #efede9);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--aj-ink-3, #78736b);
-  line-height: 1.75;
+  line-height: 1.6;
   text-align: center;
 }
 

@@ -1,3 +1,5 @@
+import '@fontsource-variable/plus-jakarta-sans'
+import '@fontsource-variable/inter'
 import { createApp } from 'vue'
 import ElementPlus from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'

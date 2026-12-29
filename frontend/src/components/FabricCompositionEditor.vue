@@ -7,6 +7,7 @@ import {
   COLLOQUIAL_FIBER_ALIASES,
   COMMON_FABRIC_PARTS,
   evaluatePartComposition,
+  normalizeFabricParts,
   type FabricPartComposition,
   type PartSumEvaluation,
 } from '@/utils/apparelStandards'
@@ -25,22 +26,26 @@ const emit = defineEmits<{
   'update:modelValue': [value: FabricPartComposition[]]
 }>()
 
+const safeParts = computed<FabricPartComposition[]>(() =>
+  normalizeFabricParts(props.modelValue),
+)
+
 const partEvaluations = computed<PartSumEvaluation[]>(() =>
-  props.modelValue.map((part) => evaluatePartComposition(part)),
+  safeParts.value.map((part) => evaluatePartComposition(part)),
 )
 
 const allPartsValid = computed<boolean>(
   () =>
-    props.modelValue.length > 0 &&
+    safeParts.value.length > 0 &&
     partEvaluations.value.every(
       (evalItem) => evalItem.isExact100 && evalItem.colloquialWarnings.length === 0,
     ),
 )
 
 function cloneModel(): FabricPartComposition[] {
-  return props.modelValue.map((part) => ({
+  return safeParts.value.map((part) => ({
     part: part.part,
-    fibers: part.fibers.map((fiber) => ({
+    fibers: (Array.isArray(part.fibers) ? part.fibers : []).map((fiber) => ({
       name: fiber.name,
       pct: fiber.pct,
     })),
@@ -52,11 +57,11 @@ function emitNext(next: FabricPartComposition[]): void {
 }
 
 function addPart(presetName = ''): void {
-  const existingNames = new Set(props.modelValue.map((p) => p.part))
+  const existingNames = new Set(safeParts.value.map((p) => p.part))
   const chosenName =
     presetName ||
     COMMON_FABRIC_PARTS.find((name) => !existingNames.has(name)) ||
-    `部位${props.modelValue.length + 1}`
+    `部位${safeParts.value.length + 1}`
   const next = cloneModel()
   next.push({
     part: chosenName,
@@ -138,29 +143,29 @@ defineExpose({
   <div class="fabric-editor" data-testid="fabric-composition-editor">
     <div class="fabric-editor__header">
       <div class="fabric-editor__title-group">
-        <span class="fabric-editor__title">分部位纤维成分（强制合计 100.0% · GB/T 29862）</span>
+        <span class="fabric-editor__title">分部位纤维成分（合计须精确 100.0%）</span>
         <StatusBadge
           :status="allPartsValid ? 'success' : 'danger'"
-          :label="allPartsValid ? '全部部位精确等于 100.0%' : '存在未满 100.0% 或非学名项'"
+          :label="allPartsValid ? '全部部位精确 100.0%' : '待修正成分或纤维学名'"
           data-testid="fabric-overall-status"
         />
       </div>
 
       <div v-if="!readonly" class="fabric-editor__quick-adds">
-        <el-button size="small" plain :icon="Plus" data-testid="add-part-btn" @click="addPart()">
+        <el-button plain :icon="Plus" data-testid="add-part-btn" @click="addPart()">
           新增部位
         </el-button>
-        <el-button size="small" text @click="addPart('里料')">+ 里料</el-button>
-        <el-button size="small" text @click="addPart('填充物')">+ 填充物</el-button>
+        <el-button text @click="addPart('里料')">+ 里料</el-button>
+        <el-button text @click="addPart('填充物')">+ 填充物</el-button>
       </div>
     </div>
 
-    <div v-if="modelValue.length === 0" class="fabric-editor__empty">
-      尚未录入任何部位纤维成分，请点击「新增部位」按水洗唛逐部位录入。
+    <div v-if="safeParts.length === 0" class="fabric-editor__empty">
+      尚未录入部位纤维成分，请点击「新增部位」按水洗唛逐部位录入。
     </div>
 
     <div
-      v-for="(part, pIdx) in modelValue"
+      v-for="(part, pIdx) in safeParts"
       :key="`${part.part}-${pIdx}`"
       class="part-card"
       :class="{
@@ -174,9 +179,8 @@ defineExpose({
           <el-input
             :model-value="part.part"
             :disabled="readonly"
-            size="small"
-            placeholder="部位名称（如：面料/里料/填充物）"
-            style="width: 152px"
+            placeholder="部位名称（如：面料 / 里料）"
+            style="width: 168px"
             :data-testid="`part-name-input-${pIdx}`"
             @update:model-value="(val: string) => updatePartName(pIdx, val)"
           />
@@ -190,17 +194,16 @@ defineExpose({
             合计 {{ partEvaluations[pIdx]?.formattedSum ?? '0.0' }}%
             <template v-if="partEvaluations[pIdx]?.isExact100"> · 达标 </template>
             <template v-else-if="(partEvaluations[pIdx]?.diffTenths ?? 0) > 0">
-              · 尚缺 {{ partEvaluations[pIdx]?.formattedDiff }}%（须精确等于 100.0%）
+              · 尚缺 {{ partEvaluations[pIdx]?.formattedDiff }}%
             </template>
             <template v-else>
-              · 超出 {{ partEvaluations[pIdx]?.formattedDiff }}%（须精确等于 100.0%）
+              · 超出 {{ partEvaluations[pIdx]?.formattedDiff }}%
             </template>
           </span>
         </div>
 
         <div v-if="!readonly" class="part-card__actions">
           <el-button
-            size="small"
             text
             :icon="Plus"
             :data-testid="`add-fiber-btn-${pIdx}`"
@@ -209,11 +212,10 @@ defineExpose({
             添加纤维
           </el-button>
           <el-button
-            size="small"
             type="danger"
             text
             :icon="Delete"
-            :disabled="modelValue.length <= 1"
+            :disabled="safeParts.length <= 1"
             :data-testid="`remove-part-btn-${pIdx}`"
             @click="removePart(pIdx)"
           >
@@ -231,7 +233,6 @@ defineExpose({
               filterable
               allow-create
               default-first-option
-              size="small"
               placeholder="选择或输入 GB/T 29862 纤维学名"
               class="fiber-row__name"
               :data-testid="`fiber-name-${pIdx}-${fIdx}`"
@@ -265,7 +266,6 @@ defineExpose({
 
             <el-button
               v-if="!readonly"
-              size="small"
               type="danger"
               text
               :icon="Delete"
@@ -282,12 +282,11 @@ defineExpose({
           >
             <el-icon><WarningFilled /></el-icon>
             <span>
-              非标准纤维俗称「{{ fiber.name }}」，请按 GB/T 29862 改为
-              <strong>{{ getColloquialHint(fiber.name)?.suggestion }}</strong>
+              非标准纤维俗称「{{ fiber.name }}」，建议按国标学名改为
+              <span class="colloquial-std">{{ getColloquialHint(fiber.name)?.suggestion }}</span>
             </span>
             <el-button
               v-if="!readonly && getColloquialHint(fiber.name)?.singleReplacement"
-              size="small"
               type="warning"
               text
               :data-testid="`replace-colloquial-${pIdx}-${fIdx}`"
@@ -312,14 +311,14 @@ defineExpose({
 .fabric-editor {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
 
 .fabric-editor__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -331,7 +330,7 @@ defineExpose({
 }
 
 .fabric-editor__title {
-  font-size: var(--aj-fs-body, 14px);
+  font-size: var(--aj-fs-card, 15px);
   font-weight: 600;
   color: var(--aj-ink, #1f1f1f);
 }
@@ -339,13 +338,13 @@ defineExpose({
 .fabric-editor__quick-adds {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .fabric-editor__empty {
-  padding: 18px;
+  padding: 20px;
   text-align: center;
-  font-size: var(--aj-fs-label, 13px);
+  font-size: var(--aj-fs-body, 14px);
   color: var(--aj-ink-3, #78736b);
   background-color: var(--aj-surface-sunken, #f6f5f2);
   border: 1px dashed var(--aj-line-strong, #d6d2cb);
@@ -353,13 +352,13 @@ defineExpose({
 }
 
 .part-card {
-  border-radius: 12px;
+  border-radius: var(--aj-r-lg, 16px);
   border: 1px solid var(--aj-line, #e6e3de);
   background-color: var(--aj-surface, #ffffff);
-  padding: 14px;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   transition: border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard, cubic-bezier(0.2, 0, 0, 1));
 }
 
@@ -370,14 +369,14 @@ defineExpose({
 
 .part-card.is-invalid {
   border-color: rgba(229, 72, 77, 0.36);
-  background-color: rgba(253, 236, 236, 0.35);
+  background-color: rgba(253, 236, 236, 0.32);
 }
 
 .part-card__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -395,8 +394,8 @@ defineExpose({
   height: 24px;
   padding: 0 10px;
   border-radius: var(--aj-r-full, 9999px);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--aj-fs-caption, 12px);
+  font-weight: 500;
 }
 
 .sum-pill__dot {
@@ -427,25 +426,25 @@ defineExpose({
 .part-card__actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .fiber-rows {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .fiber-row-wrap {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .fiber-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .fiber-row__name {
@@ -455,16 +454,16 @@ defineExpose({
 .fiber-row__pct-group {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .pct-input {
-  width: 86px;
-  height: 30px;
-  padding: 0 10px;
+  width: 96px;
+  height: var(--aj-control-h, 36px);
+  padding: 0 12px;
   border: 1px solid var(--aj-line-strong, #d6d2cb);
-  border-radius: var(--aj-r-sm, 6px);
-  font-size: 13px;
+  border-radius: var(--aj-r-md, 10px);
+  font-size: var(--aj-fs-body, 14px);
   font-weight: 500;
   text-align: right;
   background-color: var(--aj-surface, #ffffff);
@@ -478,21 +477,25 @@ defineExpose({
 }
 
 .pct-unit {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
   color: var(--aj-ink-2, #5f5a53);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .colloquial-hint {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: var(--aj-r-sm, 6px);
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--aj-r-md, 10px);
   background-color: var(--aj-sun-tint, #fff6db);
   border: 1px solid rgba(255, 184, 0, 0.35);
   color: var(--aj-sun-ink, #8a6100);
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
   flex-wrap: wrap;
+}
+
+.colloquial-std {
+  font-weight: 500;
 }
 </style>

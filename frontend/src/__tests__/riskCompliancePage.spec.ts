@@ -66,7 +66,7 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
     setActivePinia(createPinia())
   })
 
-  it('Tab 1 四级价格台账: RULE-036 物理裁剪成本列、展示红灯冻结徽章、v-perm 拦截福利款/解冻权限与 CHK-008/020 巡检', async () => {
+  it('价格底线: RULE-036 物理裁剪成本列、展示红灯冻结徽章、v-perm 拦截福利款/解冻权限与抽屉发起价格巡检 (CHK-008/020)', async () => {
     const authStore = useAuthStore()
     authStore.token = 'jwt-ops-channel'
     authStore.user = makeOpsChannelUser()
@@ -139,7 +139,11 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
       expect(wrapper.find('[data-testid="register-welfare-btn-SKU-088-CAM-M"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="unfreeze-btn-SKU-088-CAM-M"]').exists()).toBe(false)
 
-      // 3. 运行价格与展示价巡检 -> 展示 CHK-008 + CHK-020 红灯工单
+      // 3. 唤起「发起价格巡检」滑出抽屉执行价格与展示价巡检 -> 展示 CHK-008 + CHK-020 红灯工单
+      await wrapper.find('[data-testid="open-price-patrol-drawer-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="price-patrol-sku-input"]').exists()).toBe(true)
+      })
       await wrapper.find('[data-testid="price-patrol-sku-input"]').setValue('SKU-088-CAM-M')
       await wrapper.find('[data-testid="price-patrol-sell-input"]').setValue('1199.00')
       await wrapper.find('[data-testid="price-patrol-display-input"]').setValue('1199.00')
@@ -156,7 +160,7 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
     }
   })
 
-  it('Tab 2 促销券后价复算 (TC-023): 阶梯满1200减150复算1149.00 vs 宣传999.00 (diff=-150.00, CHK-022) + 40002阶梯冲突提示', async () => {
+  it('话术与试算 -> 大促券后试算 (TC-023): 单视图聚焦、阶梯满1200减150复算1149.00 vs 宣传999.00 (diff=-150.00, CHK-022) + 40002阶梯冲突提示', async () => {
     const authStore = useAuthStore()
     authStore.token = 'jwt-ops-head'
     authStore.user = makeOpsChannelUser({
@@ -217,6 +221,11 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
     })
 
     try {
+      // 切换至「话术与试算」->「大促券后试算」（与直播话术检测互斥单视图，绝不上下堆叠）
+      await wrapper.find('[data-testid="risk-tab-scriptPromo"]').trigger('click')
+      await wrapper.find('[data-testid="calc-sub-promo"]').trigger('click')
+      expect(wrapper.find('[data-testid="live-script-input"]').exists()).toBe(false)
+
       await wrapper.find('[data-testid="promo-sku-input"]').setValue('SKU-088-CAM-M')
       await wrapper.find('[data-testid="promo-formal-patrol-btn"]').trigger('click')
 
@@ -248,7 +257,7 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
     }
   })
 
-  it('Tab 3 直播话术预检高亮与一键替换 + Tab 4 全维巡店报告 (TC-022 CHK-018/019/021/011 与 42901 频控)', async () => {
+  it('直播话术检测高亮与悬浮一键替换/跨页同步直播排期 + 线上巡店全维报告 (TC-022 CHK-018/019/021/011 与 42901 频控)', async () => {
     const authStore = useAuthStore()
     authStore.token = 'jwt-compliance'
     authStore.user = makeOpsChannelUser({
@@ -258,7 +267,12 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
       roles: ['ROLE_COMPLIANCE'],
       tier_level: 'MGMT',
       available_tiers: ['MGMT'],
-      perm_codes: ['cockpit:alerts:read', 'ops:patrol:scan', 'ops:price:read'],
+      perm_codes: [
+        'cockpit:alerts:read',
+        'ops:patrol:scan',
+        'ops:price:read',
+        'product:live:read',
+      ],
     })
 
     vi.spyOn(riskApi, 'listPriceLedger').mockResolvedValue({
@@ -269,7 +283,7 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
     })
 
     const scanSpy = vi.spyOn(riskApi, 'runRiskPatrolScan')
-    // 第一次：Tab 3 直播话术 dry_run 高亮
+    // 第一次：直播话术 dry_run 高亮
     scanSpy.mockResolvedValueOnce({
       api_id: 'API-025',
       job_id: 'PATROL-SCRIPT-01',
@@ -296,7 +310,7 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
       operated_at: '2026-12-25T10:30:00+08:00',
     })
 
-    // 第二次：Tab 4 TC-022 全维巡店（3红 + 1蓝）
+    // 第二次：线上巡店 TC-022 全维巡店（3红 + 1蓝）
     scanSpy.mockResolvedValueOnce({
       api_id: 'API-025',
       job_id: 'PATROL-SHOP-01',
@@ -374,7 +388,7 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
     )
 
     const router = createAppRouter(createMemoryHistory())
-    await router.push('/risk/compliance')
+    await router.push('/risk/compliance?spu=SPU-2026AW-088')
     await router.isReady()
 
     const wrapper = mount(RiskComplianceView, {
@@ -385,7 +399,8 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
     })
 
     try {
-      // Tab 3: 输入含违规医疗词的直播话术 -> 高亮并一键替换为安全话术
+      // 切换至「话术与试算」-> 直播话术检测：输入含违规医疗词的直播话术 -> 高亮并一键替换为安全话术
+      await wrapper.find('[data-testid="risk-tab-scriptPromo"]').trigger('click')
       const scriptInput = wrapper.find('[data-testid="live-script-input"]')
       await scriptInput.setValue('姐妹们这款羊毛裤穿了包治关节寒气！')
       await wrapper.find('[data-testid="script-dryrun-scan-btn"]').trigger('click')
@@ -400,7 +415,10 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
       expect(textareaEl.element.value).toContain('秋冬加厚保暖，日常防风护膝体感舒适')
       expect(textareaEl.element.value).not.toContain('包治关节寒气')
 
-      // Tab 4: 全维防打假巡店报告 -> 3 红 (CHK-018/021/011) + 1 蓝 (CHK-019)
+      // 切换至「线上巡店」-> 在售链接巡检：3 红 (CHK-018/021/011) + 1 蓝 (CHK-019)
+      await wrapper.find('[data-testid="risk-tab-patrol"]').trigger('click')
+      // 清空跨页预填的货号以触发全店扫描
+      await wrapper.find('[data-testid="patrol-spus-input"]').setValue('')
       await wrapper.find('[data-testid="run-shop-patrol-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="shop-patrol-report"]').exists()).toBe(true)
@@ -418,6 +436,13 @@ describe('DEV-017 PAGE-010 店铺合规巡检与价格/促销/直播话术风控
         expect(wrapper.find('[data-testid="patrol-42901-banner"]').exists()).toBe(true)
       })
       expect(wrapper.find('[data-testid="patrol-42901-banner"]').text()).toContain('280')
+
+      // 切回话术页点击「同步至直播排期 →」跨页流转
+      await wrapper.find('[data-testid="risk-tab-scriptPromo"]').trigger('click')
+      await wrapper.find('[data-testid="flow-to-live-schedules-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(router.currentRoute.value.path).toBe('/live-schedules')
+      })
     } finally {
       wrapper.unmount()
     }

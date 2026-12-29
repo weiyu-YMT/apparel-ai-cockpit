@@ -305,17 +305,22 @@ describe('DEV-021 V1.0 Finale: PAGE-001 总经理驾驶舱 + PAGE-003 督办双�
       expect(alertStore.blueCount).toBe(1)
       expect(alertStore.overdueCount).toBe(1)
 
-      // 验证 Zone 1 置顶红灯卡与 Zone 3 遥测条
-      expect(wrapper.find('[data-testid="pinned-red-card-TKT-CHK021-01"]').exists()).toBe(true)
+      // 验证去堆砌 v3 布局：无重复顶部红灯卡墙，红灯工单置顶合入异常看板 + 4 卡顶排 KPI + 报表快捷直达
+      expect(wrapper.find('[data-testid="zone-1-red-banner"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="kpi-intercepted-po"]').text()).toContain('1')
+      expect(wrapper.find('[data-testid="cockpit-goto-reports"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="summary-card-SUM-016"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="alert-source-flow-TKT-CHK021-01"]').exists()).toBe(true)
 
-      // 点击一键督办打开 PAGE-003 抽屉
-      await wrapper.find('[data-testid="pinned-supervise-btn-TKT-CHK021-01"]').trigger('click')
+      // 点击异常看板「督办」按钮打开单步聚焦督办双签抽屉
+      await wrapper.find('[data-testid="open-drawer-btn-TKT-CHK021-01"]').trigger('click')
       await vi.waitFor(() => {
         const drawerNo = document.body.querySelector('[data-testid="drawer-ticket-no"]')
         expect(drawerNo?.textContent).toContain('TKT-CHK021-01')
       })
+      // 抽屉右上角直达源业务单据流转链接 & 单步聚焦动作卡片存在
+      expect(document.body.querySelector('[data-testid="drawer-source-flow-btn"]')).not.toBeNull()
+      expect(document.body.querySelector('[data-testid="drawer-history-toggle"]')).not.toBeNull()
     } finally {
       wrapper.unmount()
     }

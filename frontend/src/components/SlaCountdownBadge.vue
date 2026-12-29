@@ -136,10 +136,10 @@ const isActiveHighRisk = computed<boolean>(
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
+  height: 24px;
   padding: 0 9px;
   border-radius: var(--aj-r-full, 9999px);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -182,10 +182,10 @@ const isActiveHighRisk = computed<boolean>(
 .sla-pill {
   display: inline-flex;
   align-items: center;
-  height: 22px;
+  height: 24px;
   padding: 0 9px;
   border-radius: var(--aj-r-full, 9999px);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--aj-ink-2, #5f5a53);
   background: var(--aj-surface-sunken, #f6f5f2);

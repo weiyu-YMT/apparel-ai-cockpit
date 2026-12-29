@@ -115,9 +115,7 @@ defineExpose({
       data-testid="cost-mask-notice"
     >
       <el-icon><Lock /></el-icon>
-      <span>
-        已按 RULE-036 成本脱敏策略自动物理移除 {{ strippedCostColumnCount }} 列采购成本 / 供应商结算字段
-      </span>
+      <span>已按岗位权限隐藏 {{ strippedCostColumnCount }} 列采购成本信息</span>
     </div>
 
     <el-skeleton :loading="loading && data.length === 0" animated :rows="5">
@@ -201,7 +199,7 @@ defineExpose({
 .smart-biz-table {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .smart-biz-table__mask-notice {
@@ -214,20 +212,21 @@ defineExpose({
   border: 1px solid var(--aj-line, #e6e3de);
   color: var(--aj-ink-2, #5f5a53);
   font-size: 12px;
+  line-height: 1.4;
   align-self: flex-start;
 }
 
 .smart-biz-table__empty {
-  padding: 32px 16px;
+  padding: 40px 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .smart-biz-table__empty-text {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--aj-fs-body, 14px);
   color: var(--aj-ink-3, #78736b);
 }
 </style>

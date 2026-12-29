@@ -185,13 +185,149 @@ export interface PartSumEvaluation {
   colloquialWarnings: Array<{ index: number; rawName: string; suggestion: string; singleReplacement: string | null }>
 }
 
-export function evaluatePartComposition(part: FabricPartComposition): PartSumEvaluation {
+/**
+ * 将后端 / 种子库 / 表单传入的任意成分结构规范化为标准 FabricPartComposition[]，
+ * 彻底防御 fibers 缺失、对象映射、平铺数组或纯文本导致的运行时 TypeError。
+ */
+export function normalizeFabricParts(raw: unknown): FabricPartComposition[] {
+  if (!raw) {
+    return []
+  }
+
+  const parseFiberString = (text: string): FabricFiberItem[] => {
+    const out: FabricFiberItem[] = []
+    const regex = /([\u4e00-\u9fa5A-Za-z/]+)\s*([0-9]+(?:\.[0-9]+)?)\s*[%％]?/g
+    let match = regex.exec(text)
+    while (match !== null) {
+      const name = (match[1] ?? '').trim()
+      const pct = Number(match[2])
+      if (name && Number.isFinite(pct)) {
+        out.push({ name, pct })
+      }
+      match = regex.exec(text)
+    }
+    return out
+  }
+
+  const normalizeFiberList = (val: unknown): FabricFiberItem[] => {
+    if (Array.isArray(val)) {
+      return val
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+        .map((item) => ({
+          name: typeof item.name === 'string' ? item.name : typeof item.fiber === 'string' ? item.fiber : '',
+          pct:
+            typeof item.pct === 'number' || typeof item.pct === 'string'
+              ? item.pct
+              : typeof item.percent === 'number' || typeof item.percent === 'string'
+                ? item.percent
+                : typeof item.ratio === 'number' || typeof item.ratio === 'string'
+                  ? item.ratio
+                  : '',
+        }))
+    }
+    if (typeof val === 'string') {
+      return parseFiberString(val)
+    }
+    if (val && typeof val === 'object') {
+      const obj = val as Record<string, unknown>
+      return Object.entries(obj)
+        .filter(([, v]) => typeof v === 'number' || typeof v === 'string')
+        .map(([k, v]) => ({
+          name: k,
+          pct: v as number | string,
+        }))
+    }
+    return []
+  }
+
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      return []
+    }
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+      try {
+        return normalizeFabricParts(JSON.parse(trimmed))
+      } catch {
+        // Fallback to plain text parser
+      }
+    }
+    const fibers = parseFiberString(trimmed)
+    return fibers.length > 0 ? [{ part: '面料', fibers }] : []
+  }
+
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) {
+      return []
+    }
+    // 兼容平铺纤维数组 [{ name: '绵羊毛', pct: 85 }, ...]
+    const looksLikeFlatFibers = raw.every(
+      (item) =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        !('fibers' in (item as Record<string, unknown>)) &&
+        !('part' in (item as Record<string, unknown>)) &&
+        ('name' in (item as Record<string, unknown>) || 'fiber' in (item as Record<string, unknown>)),
+    )
+    if (looksLikeFlatFibers) {
+      return [{ part: '面料', fibers: normalizeFiberList(raw) }]
+    }
+
+    return raw
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .map((item) => {
+        const partName =
+          typeof item.part === 'string'
+            ? item.part
+            : typeof item.part_name === 'string'
+              ? item.part_name
+              : '面料'
+        const rawFibers =
+          'fibers' in item
+            ? item.fibers
+            : 'composition' in item
+              ? item.composition
+              : 'items' in item
+                ? item.items
+                : []
+        return {
+          part: partName,
+          fibers: normalizeFiberList(rawFibers),
+        }
+      })
+  }
+
+  if (typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>
+    const entries = Object.entries(obj)
+    if (entries.length === 0) {
+      return []
+    }
+    // 若顶层键直接映射到数值（如 {"绵羊毛": 85, "桑蚕丝": 15}），归入默认「面料」部位
+    const allScalarValues = entries.every(([, v]) => typeof v === 'number' || typeof v === 'string')
+    if (allScalarValues) {
+      const fibers = normalizeFiberList(obj)
+      return fibers.length > 0 ? [{ part: '面料', fibers }] : []
+    }
+    return entries.map(([partKey, val]) => ({
+      part: partKey || '面料',
+      fibers: normalizeFiberList(val),
+    }))
+  }
+
+  return []
+}
+
+export function evaluatePartComposition(
+  part: Partial<FabricPartComposition> | null | undefined,
+): PartSumEvaluation {
   let sumTenths = 0
   let hasInvalidFiberPct = false
   const colloquialWarnings: PartSumEvaluation['colloquialWarnings'] = []
+  const fibers = Array.isArray(part?.fibers) ? part.fibers : []
 
-  part.fibers.forEach((fiber, index) => {
-    const trimmedName = fiber.name.trim()
+  fibers.forEach((fiber, index) => {
+    const trimmedName = typeof fiber?.name === 'string' ? fiber.name.trim() : ''
     if (trimmedName && trimmedName in COLLOQUIAL_FIBER_ALIASES) {
       const suggestion = COLLOQUIAL_FIBER_ALIASES[trimmedName] ?? ''
       const singleReplacement = ACADEMIC_FIBER_SET.has(suggestion) ? suggestion : null
@@ -203,7 +339,7 @@ export function evaluatePartComposition(part: FabricPartComposition): PartSumEva
       })
     }
 
-    const tenths = parsePercentToTenths(fiber.pct)
+    const tenths = parsePercentToTenths(fiber?.pct)
     if (tenths === null || tenths <= 0 || tenths > 1000) {
       hasInvalidFiberPct = true
     } else {
@@ -217,7 +353,7 @@ export function evaluatePartComposition(part: FabricPartComposition): PartSumEva
     formattedSum: formatTenthsPercent(sumTenths),
     diffTenths,
     formattedDiff: formatTenthsPercent(Math.abs(diffTenths)),
-    isExact100: part.fibers.length > 0 && !hasInvalidFiberPct && sumTenths === 1000,
+    isExact100: fibers.length > 0 && !hasInvalidFiberPct && sumTenths === 1000,
     hasInvalidFiberPct,
     colloquialWarnings,
   }

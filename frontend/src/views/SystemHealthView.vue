@@ -4,6 +4,7 @@ import { Box, Coin, Connection, Refresh } from '@element-plus/icons-vue'
 import AjPageHeader from '@/components/AjPageHeader.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useSystemStore } from '@/stores/systemStore'
+import { formatHumanTime } from '@/utils/crossPageFlows'
 
 const DEFAULT_EXPECTED_TABLES = 23
 
@@ -53,9 +54,8 @@ onMounted(() => {
 <template>
   <section class="aj-page health-page" data-testid="system-health-page">
     <AjPageHeader
-      title="基础设施与依赖服务实时连通面板"
-      subtitle="探测接口 GET /api/v1/healthz · 覆盖 PostgreSQL 16 (app_rw_user / pgvector)、Redis 7.2 与 MinIO 双桶物理隔离"
-      page-id="HEALTH"
+      title="基础设施连通自检"
+      subtitle="实时探测数据库、缓存队列与双桶对象存储运行状态"
     >
       <template #meta>
         <StatusBadge
@@ -119,7 +119,7 @@ onMounted(() => {
         </div>
         <div class="meta-item">
           <span class="meta-item__label">最近探测时间</span>
-          <span class="meta-item__value aj-mono">{{ systemStore.lastCheckedAt || '-' }}</span>
+          <span class="meta-item__value aj-num">{{ formatHumanTime(systemStore.lastCheckedAt) }}</span>
         </div>
       </div>
     </section>
@@ -310,10 +310,6 @@ onMounted(() => {
         </article>
       </div>
     </el-skeleton>
-
-    <footer class="compliance-footer">
-      说明：本视图实时探测 PostgreSQL 16 (pgvector / app_rw_user 最小权限)、Redis 7.2 与 MinIO 双桶 (raw-vault WORM / biz-assets) 连通健康度；AI 仅做预检与提示，违规/价格/合规类判定权在平台与人工复核。
-    </footer>
   </section>
 </template>
 

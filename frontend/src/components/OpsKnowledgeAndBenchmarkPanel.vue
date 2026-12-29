@@ -36,6 +36,16 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
 import { buildAjBarGradient, buildAjTooltip } from '@/utils/ajCharts'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
+import { formatHumanTime } from '@/utils/crossPageFlows'
+
+const props = withDefaults(
+  defineProps<{
+    initialKeyword?: string
+  }>(),
+  {
+    initialKeyword: '',
+  },
+)
 
 interface ReviewDraftRow {
   channel_code: ReviewChannelCode
@@ -72,7 +82,7 @@ const KB_CAT_SEG_OPTIONS: AjSegmentedOption[] = [
   { value: '', label: '全部' },
   { value: 'SOP_REVIEW', label: '复盘 SOP' },
   { value: 'WEEKLY_SELLING_POINT', label: '每周新品卖点' },
-  { value: 'AI_PROMPT_TEMPLATE', label: 'AI 提示词库' },
+  { value: 'AI_PROMPT_TEMPLATE', label: '提示词库' },
 ]
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -80,7 +90,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   KNOWLEDGE_SOP: '复盘 SOP',
   WEEKLY_SELLING_POINT: '每周新品卖点',
   WEEKLY_NEW_SELLING_PT: '每周新品卖点',
-  AI_PROMPT_TEMPLATE: 'AI 提示词库',
+  AI_PROMPT_TEMPLATE: '提示词库',
 }
 
 const authStore = useAuthStore()
@@ -94,12 +104,13 @@ const canReadKnowledge = computed<boolean>(() =>
 )
 
 // =========================================================================
-// Section A: 竞品评价差评对标 (API-028 COMPETITOR_BENCHMARK · CHK-005)
+// Section A: 竞品评价差评对标
 // =========================================================================
 const benchLoading = ref<boolean>(false)
 const benchError = ref<string>('')
 const benchHistory = ref<ReviewClusterResponse[]>([])
 const activeBench = ref<ReviewClusterResponse | null>(null)
+const benchCollapsed = ref<boolean>(false)
 
 const benchDrawerVisible = ref<boolean>(false)
 const benchSubmitting = ref<boolean>(false)
@@ -143,12 +154,12 @@ const benchUnsavedGuard = useUnsavedGuard({
 })
 
 const diffTableColumns: SmartBizTableColumn[] = [
-  { prop: 'theme_label', label: '服饰体验维度', width: 150, slotName: 'dimLabel' },
-  { prop: 'self_neg_rate_pct', label: '我方差评率', width: 120, align: 'right', slotName: 'selfNeg' },
-  { prop: 'comp_neg_rate_pct', label: '竞品差评率', width: 120, align: 'right', slotName: 'compNeg' },
-  { prop: 'diff_pp', label: '差值 (pp)', width: 110, align: 'right', slotName: 'diffPp' },
+  { prop: 'theme_label', label: '体验维度', width: 155, slotName: 'dimLabel' },
+  { prop: 'self_neg_rate_pct', label: '我方差评率', width: 125, align: 'right', slotName: 'selfNeg' },
+  { prop: 'comp_neg_rate_pct', label: '竞品差评率', width: 125, align: 'right', slotName: 'compNeg' },
+  { prop: 'diff_pp', label: '差值', width: 110, align: 'right', slotName: 'diffPp' },
   { prop: 'diagnosis', label: '对标诊断结论', minWidth: 155, slotName: 'diagTag' },
-  { prop: 'quotes', label: '脱敏原声证据', minWidth: 220, slotName: 'quotesCol' },
+  { prop: 'quotes', label: '脱敏原声证据', minWidth: 225, slotName: 'quotesCol' },
 ]
 
 const benchDiffRows = computed<Record<string, unknown>[]>(
@@ -319,6 +330,7 @@ async function handleSubmitBenchmark(): Promise<void> {
       {
         onConflictResolved: (resolved) => {
           activeBench.value = resolved
+          benchCollapsed.value = false
           benchDirty.value = false
           benchDrawerVisible.value = false
           void fetchBenchHistory()
@@ -330,15 +342,16 @@ async function handleSubmitBenchmark(): Promise<void> {
       },
     )
     activeBench.value = res
+    benchCollapsed.value = false
     benchDirty.value = false
     benchUnsavedGuard.clearSavedDraft()
     benchDrawerVisible.value = false
     if (res.chk005_ticket_no) {
       ElMessage.warning(
-        `检出我方独有集中差评！已触发 CHK-005 联席复盘工单：${res.chk005_ticket_no}`,
+        `检出我方独有集中差评，已派发联席复盘工单：${res.chk005_ticket_no}`,
       )
     } else {
-      ElMessage.success('竞品评价差评对标分析完成（买家 PII 已入库前脱敏）')
+      ElMessage.success('竞品评价差评对标分析完成（买家隐私已入库前脱敏）')
     }
     await fetchBenchHistory()
   } catch (err: unknown) {
@@ -349,7 +362,7 @@ async function handleSubmitBenchmark(): Promise<void> {
 }
 
 // =========================================================================
-// Section B: 运营组内知识中台与 30 天 SOP 巡检 (API-029 KNOWLEDGE_BASE · CHK-014)
+// Section B: 运营知识库与 30 天 SOP 缺口巡检
 // =========================================================================
 const kbLoading = ref<boolean>(false)
 const kbError = ref<string>('')
@@ -365,7 +378,7 @@ const kbSummary = ref<KnowledgeBaseSummary>({
 
 const kbFilters = reactive({
   category: '' as KnowledgeCategory | '',
-  keyword: '',
+  keyword: props.initialKeyword || '',
   page: 1,
   page_size: 20,
 })
@@ -374,6 +387,7 @@ const patrolLoading = ref<boolean>(false)
 const patrolSopGaps = ref<SopGapItem[]>([])
 const patrolTickets = ref<string[]>([])
 const hasPatrolledSop = ref<boolean>(false)
+const sopGapCollapsed = ref<boolean>(false)
 
 const kbDrawerVisible = ref<boolean>(false)
 const kbSubmitting = ref<boolean>(false)
@@ -394,7 +408,7 @@ const kbForm = reactive({
 
 const kbUnsavedGuard = useUnsavedGuard({
   formKey: 'page012:knowledge-base-editor',
-  label: '运营知识中台条目编辑草稿',
+  label: '运营知识库条目编辑草稿',
   isDirty: () => kbDrawerVisible.value && kbDirty.value,
   getDraftPayload: () => ({
     record_id: kbForm.record_id,
@@ -433,7 +447,7 @@ async function fetchKnowledgeBase(): Promise<void> {
     kbTotal.value = res.total
     kbSummary.value = res.summary
   } catch (err: unknown) {
-    kbError.value = err instanceof Error ? err.message : '加载运营知识中台失败'
+    kbError.value = err instanceof Error ? err.message : '加载运营知识库失败'
   } finally {
     kbLoading.value = false
   }
@@ -542,7 +556,7 @@ async function handleSaveKnowledge(action: 'SAVE_DRAFT' | 'PUBLISH'): Promise<vo
     kbDirty.value = false
     kbUnsavedGuard.clearSavedDraft()
     kbDrawerVisible.value = false
-    ElMessage.success(action === 'PUBLISH' ? '运营知识条目已发布并入库复用' : '知识草稿已暂存')
+    ElMessage.success(action === 'PUBLISH' ? '运营知识条目已发布入库' : '知识草稿已暂存')
     await fetchKnowledgeBase()
   } catch (err: unknown) {
     kbFormError.value = err instanceof Error ? err.message : '保存知识条目失败'
@@ -599,16 +613,17 @@ async function handlePatrolSopGap(): Promise<void> {
     patrolSopGaps.value = res.sop_gaps ?? []
     patrolTickets.value = res.generated_tickets ?? []
     hasPatrolledSop.value = true
+    sopGapCollapsed.value = false
     const uncovered = patrolSopGaps.value.filter((g) => !g.covered_by_sop)
     if (uncovered.length > 0) {
       ElMessage.warning(
-        `巡检检出 ${uncovered.length} 项近 30 天重复 ≥3 次未沉淀 SOP 规则，已派发 CHK-014 提醒运营主管`,
+        `巡检检出 ${uncovered.length} 项近 30 天重复 ≥3 次未沉淀标准流程规则，已派发督办提醒`,
       )
     } else {
-      ElMessage.success('近 30 天高频异常已全部覆盖标准复盘 SOP，无 CHK-014 缺口')
+      ElMessage.success('近 30 天高频异常已全部覆盖标准复盘流程')
     }
   } catch (err: unknown) {
-    kbError.value = err instanceof Error ? err.message : '执行 30 天 SOP 缺口巡检失败'
+    kbError.value = err instanceof Error ? err.message : '执行 30 天缺口巡检失败'
   } finally {
     patrolLoading.value = false
   }
@@ -641,22 +656,69 @@ defineExpose({
 
 <template>
   <div class="kb-bench-wrap" data-testid="ops-knowledge-benchmark-panel">
-    <!-- ==================== Section A: 竞品评价差评对标 (API-028 COMPETITOR_BENCHMARK · CHK-005) ==================== -->
-    <section class="aj-panel panel-card" data-testid="competitor-benchmark-section">
-      <div class="aj-section-head">
-        <div>
-          <h3 class="aj-section-title">一、竞品评价差评对标分析（API-028 · REQ-033 · CHK-005）</h3>
-          <span class="aj-section-sub">
-            对比我方与五大白名单竞品在 7 大服饰体验维度的差评率（入库前 100% 买家 PII 脱敏），检出我方独有集中差评自动触发 CHK-005
+    <!-- 知识中台 4-Card KPI 概览（封顶 4 张卡，修复原先 5 卡溢出） -->
+    <div class="aj-kpi-grid" data-testid="kb-summary-kpis">
+      <AjKpiCard
+        variant="hero"
+        label="知识条目总数"
+        :value="kbSummary.total_cnt"
+        unit="篇"
+        delta="团队可复用经验资产"
+        delta-tone="champagne"
+      />
+      <AjKpiCard
+        label="复盘标准 SOP"
+        :value="kbSummary.sop_review_cnt"
+        unit="篇"
+        dot-tone="info"
+        delta="高频异常防呆规范"
+        delta-tone="neutral"
+      />
+      <AjKpiCard
+        label="卖点与提示词库"
+        :value="kbSummary.weekly_selling_point_cnt + kbSummary.ai_prompt_cnt"
+        unit="篇"
+        dot-tone="violet"
+        :delta="`新品卖点 ${kbSummary.weekly_selling_point_cnt} · 提示词 ${kbSummary.ai_prompt_cnt}`"
+        delta-tone="neutral"
+      />
+      <AjKpiCard
+        label="累计一键复用"
+        :value="kbSummary.total_reuse_cnt"
+        unit="次"
+        dot-tone="success"
+        delta="复制自动累计"
+        delta-tone="up"
+      />
+    </div>
+
+    <!-- ==================== Section A: 竞品评价差评对标（空态单行折叠条，有对标结果自动展开） ==================== -->
+    <section class="bench-section-shell" data-testid="competitor-benchmark-section">
+      <div class="aj-collapsible-bar">
+        <div class="bar-left">
+          <span class="bar-title">竞品七维差评对标</span>
+          <span class="mini-label">
+            {{
+              activeBench
+                ? `${activeBench.spu_code} 对标 ${activeBench.competitor_shop_name || activeBench.competitor_brand} (${activeBench.period_code})`
+                : '对比五大白名单竞品在 7 大服饰体验维度的差评率，检出我方独有集中差评自动联动复盘'
+            }}
           </span>
         </div>
         <div class="btn-group">
-          <el-button size="small" plain :icon="Refresh" :loading="benchLoading" @click="fetchBenchHistory">
-            刷新对标记录
+          <button
+            v-if="activeBench"
+            type="button"
+            class="aj-flow-link"
+            @click="benchCollapsed = !benchCollapsed"
+          >
+            {{ benchCollapsed ? '展开对标明细 ▾' : '收起对标明细 ▴' }}
+          </button>
+          <el-button plain :icon="Refresh" :loading="benchLoading" @click="fetchBenchHistory">
+            刷新
           </el-button>
           <el-button
             v-if="canAnalyzeReviews"
-            size="small"
             type="primary"
             :icon="Plus"
             data-testid="open-benchmark-drawer-btn"
@@ -669,50 +731,53 @@ defineExpose({
 
       <el-alert v-if="benchError" :title="benchError" type="error" show-icon :closable="false" />
 
-      <div v-if="benchHistory.length > 1" class="history-pills">
-        <span class="mini-label">历史对标单：</span>
-        <button
-          v-for="item in benchHistory"
-          :key="item.insight_id"
-          type="button"
-          class="history-pill"
-          :class="{ 'is-active': activeBench?.insight_id === item.insight_id }"
-          @click="activeBench = item"
-        >
-          {{ item.spu_code }} vs {{ item.competitor_brand || '竞品' }} ({{ item.period_code }})
-        </button>
-      </div>
+      <div
+        v-if="activeBench && !benchCollapsed"
+        class="aj-panel bench-body"
+        data-testid="active-benchmark-result"
+      >
+        <div v-if="benchHistory.length > 1" class="history-pills">
+          <span class="mini-label">历史对标单：</span>
+          <button
+            v-for="item in benchHistory"
+            :key="item.insight_id"
+            type="button"
+            class="history-pill"
+            :class="{ 'is-active': activeBench?.insight_id === item.insight_id }"
+            @click="activeBench = item"
+          >
+            {{ item.spu_code }} vs {{ item.competitor_brand || '竞品' }} ({{ item.period_code }})
+          </button>
+        </div>
 
-      <div v-if="activeBench" class="bench-body" data-testid="active-benchmark-result">
         <div class="bench-meta-strip">
           <StatusBadge
             status="info"
             :label="`${activeBench.spu_code} · ${activeBench.spu_name}`"
           />
           <span class="aj-pill aj-pill--muted aj-num">
-            对标竞品：{{ activeBench.competitor_shop_name || activeBench.competitor_brand }}（竞品样本
+            对标竞品：{{ activeBench.competitor_shop_name || activeBench.competitor_brand }}（竞品
             {{ activeBench.competitor_reviews_cnt ?? 0 }} 条 / 我方 {{ activeBench.total_reviews_cnt }} 条）
           </span>
           <StatusBadge
             v-if="activeBench.chk005_ticket_no"
             status="danger"
-            :label="`CHK-005 商品+运营复盘工单：${activeBench.chk005_ticket_no}`"
+            :label="`CHK-005 复盘工单：${activeBench.chk005_ticket_no}`"
             :pulse="true"
             data-testid="chk005-ticket-badge"
           />
           <StatusBadge
             v-if="activeBench.sample_size_insufficient"
             status="warning"
-            :label="`样本量偏低（不足 ${activeBench.min_sample_size ?? 20} 条，仅供趋势参考）`"
+            :label="`样本量偏低（不足 ${activeBench.min_sample_size ?? 20} 条，供趋势参考）`"
           />
           <StatusBadge
             v-if="activeBench.degraded_to_manual"
             status="warning"
-            label="AI 超时降级 · 已展示纯数值对标表"
+            label="已展示纯数值对标表"
           />
         </div>
 
-        <!-- 我方独有集中差评高亮区 -->
         <div
           v-if="(activeBench.self_only_pain_points?.length ?? 0) > 0"
           class="pain-alert-box"
@@ -720,7 +785,7 @@ defineExpose({
         >
           <el-icon><WarningFilled /></el-icon>
           <div>
-            <strong>检出我方独有集中差评（触发 CHK-005 联席复盘）：</strong>
+            <span>检出我方独有集中差评：</span>
             <div class="pain-chips">
               <span
                 v-for="pp in activeBench.self_only_pain_points"
@@ -764,12 +829,11 @@ defineExpose({
         <SmartBizTable
           :data="benchDiffRows"
           :columns="diffTableColumns"
-          density="compact"
           row-key="theme_code"
           data-testid="competitor-benchmark-diff-table"
         >
           <template #dimLabel="{ row }">
-            <strong>{{ asDiffRow(row).theme_label }}</strong>
+            <span class="cell-title">{{ asDiffRow(row).theme_label }}</span>
           </template>
           <template #selfNeg="{ row }">
             <span class="aj-num">{{ asDiffRow(row).self_neg_rate_pct }}% ({{ asDiffRow(row).self_neg_cnt }})</span>
@@ -811,38 +875,32 @@ defineExpose({
         </SmartBizTable>
 
         <div v-if="activeBench.ai_action_advice" class="advice-box">
-          <strong>AI 预检对标复盘建议：</strong>{{ activeBench.ai_action_advice }}
+          <span>对标复盘建议：{{ activeBench.ai_action_advice }}</span>
         </div>
-      </div>
-
-      <div v-else class="empty-hint">
-        暂无竞品评价对标记录，点击「发起竞品评价对标」即可按 7 大维度对比我方与五大竞品差评差异。
       </div>
     </section>
 
-    <!-- ==================== Section B: 运营组内知识中台与 30 天 SOP 巡检 (API-029 KNOWLEDGE_BASE · CHK-014) ==================== -->
+    <!-- ==================== Section B: 运营知识库与 30 天 SOP 缺口巡检 ==================== -->
     <section class="aj-panel panel-card" data-testid="ops-knowledge-base-section">
       <div class="aj-section-head">
         <div>
-          <h3 class="aj-section-title">二、运营组内知识中台与 30 天高频异常未沉淀 SOP 巡检（API-029 · REQ-044 · CHK-014）</h3>
+          <h3 class="aj-section-title">运营知识沉淀库</h3>
           <span class="aj-section-sub">
-            集中沉淀复盘 SOP、每周新品卖点与 AI 提示词库，支持一键复制复用计数；近 30 天同类异常重复 ≥3 次且无 SOP 自动派发 CHK-014
+            沉淀复盘 SOP、每周新品卖点与提示词模板，支持一键复制并统计团队复用频次
           </span>
         </div>
         <div class="btn-group">
           <el-button
             v-if="canWriteKnowledge"
-            size="small"
             plain
             :loading="patrolLoading"
             data-testid="patrol-sop-gap-btn"
             @click="handlePatrolSopGap"
           >
-            执行 30 天高频异常未沉淀 SOP 巡检 (CHK-014)
+            30天 SOP 缺口巡检
           </el-button>
           <el-button
             v-if="canWriteKnowledge"
-            size="small"
             type="primary"
             :icon="Plus"
             data-testid="open-kb-create-btn"
@@ -853,57 +911,29 @@ defineExpose({
         </div>
       </div>
 
-      <!-- 知识中台 5-Card KPI 概览 -->
-      <div class="aj-kpi-grid--5" data-testid="kb-summary-kpis">
-        <AjKpiCard
-          variant="hero"
-          label="知识条目总数"
-          :value="kbSummary.total_cnt"
-          unit="篇"
-          delta="团队可复用资产库"
-          delta-tone="champagne"
-        />
-        <AjKpiCard
-          label="复盘 SOP"
-          :value="kbSummary.sop_review_cnt"
-          unit="篇"
-          dot-tone="info"
-        />
-        <AjKpiCard
-          label="每周新品卖点"
-          :value="kbSummary.weekly_selling_point_cnt"
-          unit="篇"
-          dot-tone="success"
-        />
-        <AjKpiCard
-          label="AI 提示词库"
-          :value="kbSummary.ai_prompt_cnt"
-          unit="篇"
-          dot-tone="violet"
-        />
-        <AjKpiCard
-          label="组内累计复用次数"
-          :value="kbSummary.total_reuse_cnt"
-          unit="次"
-          dot-tone="success"
-          delta="一键复制自动计数"
-          delta-tone="up"
-        />
-      </div>
-
-      <!-- 30 天未沉淀 SOP 缺口巡检结果区 -->
+      <!-- 30 天未沉淀 SOP 缺口折叠区 -->
       <div v-if="hasPatrolledSop" class="patrol-panel" data-testid="sop-gap-patrol-panel">
         <div class="patrol-head">
-          <strong>30 天高频异常未沉淀 SOP 巡检结果（CHK-014）</strong>
-          <StatusBadge
-            v-if="patrolTickets.length > 0"
-            status="warning"
-            :label="`触发 CHK-014 工单 ${patrolTickets.length} 张`"
-          />
-          <StatusBadge v-else status="success" label="高频异常均已覆盖 SOP" />
+          <div class="btn-group">
+            <span>30 天高频异常未沉淀 SOP 巡检结果</span>
+            <StatusBadge
+              v-if="patrolTickets.length > 0"
+              status="warning"
+              :label="`待补缺口工单 ${patrolTickets.length} 张`"
+            />
+            <StatusBadge v-else status="success" label="高频异常均已覆盖 SOP" />
+          </div>
+          <button
+            v-if="patrolSopGaps.length > 0"
+            type="button"
+            class="aj-flow-link"
+            @click="sopGapCollapsed = !sopGapCollapsed"
+          >
+            {{ sopGapCollapsed ? '展开缺口清单 ▾' : '收起缺口清单 ▴' }}
+          </button>
         </div>
 
-        <div v-if="patrolSopGaps.length > 0" class="gap-list">
+        <div v-if="patrolSopGaps.length > 0 && !sopGapCollapsed" class="gap-list">
           <div
             v-for="gap in patrolSopGaps"
             :key="`${gap.rule_code}-${gap.dept_name}`"
@@ -913,7 +943,7 @@ defineExpose({
             <div class="gap-info">
               <div class="gap-title-line">
                 <StatusBadge status="danger" :label="gap.rule_code" />
-                <strong>{{ gap.rule_desc }}</strong>
+                <span class="cell-title">{{ gap.rule_desc }}</span>
                 <span class="mini-label aj-num">
                   {{ gap.dept_name }} · 近 {{ gap.window_days }} 天重复 {{ gap.repeat_cnt }} 次
                 </span>
@@ -921,7 +951,7 @@ defineExpose({
               <div class="gap-badges">
                 <StatusBadge
                   :status="gap.covered_by_sop ? 'success' : 'warning'"
-                  :label="gap.covered_by_sop ? '已沉淀复盘 SOP ✓' : '缺少复盘 SOP'"
+                  :label="gap.covered_by_sop ? '已沉淀复盘 SOP' : '缺少复盘 SOP'"
                 />
                 <StatusBadge
                   v-if="gap.chk014_ticket_no"
@@ -933,7 +963,6 @@ defineExpose({
             </div>
             <el-button
               v-if="canWriteKnowledge && !gap.covered_by_sop"
-              size="small"
               type="primary"
               plain
               :data-testid="`prefill-sop-btn-${gap.rule_code}`"
@@ -946,21 +975,19 @@ defineExpose({
       </div>
 
       <!-- 分类与关键词检索栏 -->
-      <div class="toolbar-row">
+      <div class="aj-toolbar-inline">
         <div class="filter-group">
           <AjSegmented
             v-model="kbFilters.category"
             :options="KB_CAT_SEG_OPTIONS"
-            size="sm"
             aria-label="知识库分类筛选"
             data-testid="kb-category-filter"
             @change="handleSearchKnowledge"
           />
           <el-input
             v-model="kbFilters.keyword"
-            size="small"
             clearable
-            placeholder="检索标题、正文、标签或规则码 (如 CHK-009)"
+            placeholder="检索标题、正文或关联规则"
             style="width: 260px"
             data-testid="kb-search-input"
             @keyup.enter="handleSearchKnowledge"
@@ -969,8 +996,8 @@ defineExpose({
               <el-icon><Search /></el-icon>
             </template>
           </el-input>
-          <el-button size="small" plain :icon="Refresh" :loading="kbLoading" @click="fetchKnowledgeBase">
-            检索刷新
+          <el-button plain :icon="Refresh" :loading="kbLoading" @click="fetchKnowledgeBase">
+            刷新
           </el-button>
         </div>
       </div>
@@ -991,8 +1018,8 @@ defineExpose({
                 :status="categoryBadgeStatus(item.knowledge_category)"
                 :label="categoryLabel(item.knowledge_category)"
               />
-              <strong class="kb-card__title">{{ item.title }}</strong>
-              <span class="aj-num mini-label">{{ item.record_code }} · V{{ item.version }}</span>
+              <span class="kb-card__title">{{ item.title }}</span>
+              <span class="aj-num mini-label">{{ item.record_code }}</span>
             </div>
             <div class="kb-card__actions">
               <StatusBadge
@@ -1001,7 +1028,6 @@ defineExpose({
                 :data-testid="`kb-reuse-count-${item.record_id}`"
               />
               <el-button
-                size="small"
                 type="primary"
                 plain
                 :icon="CopyDocument"
@@ -1012,7 +1038,6 @@ defineExpose({
               </el-button>
               <el-button
                 v-if="canWriteKnowledge"
-                size="small"
                 plain
                 :icon="Edit"
                 :data-testid="`kb-edit-btn-${item.record_id}`"
@@ -1030,13 +1055,13 @@ defineExpose({
               class="aj-pill aj-pill--danger"
             >
               <span class="aj-pill__dot" />
-              <span>关联规则 {{ rc }}</span>
+              <span>关联 {{ rc }}</span>
             </span>
             <span v-for="t in item.tags" :key="t" class="aj-pill aj-pill--muted">
               #{{ t }}
             </span>
             <span class="mini-label">
-              沉淀人：{{ item.owner_name }} · 更新：{{ item.updated_at }}
+              {{ item.owner_name }} · 更新于 {{ formatHumanTime(item.updated_at) }}
             </span>
           </div>
 
@@ -1045,7 +1070,7 @@ defineExpose({
       </div>
 
       <div v-else class="empty-hint">
-        暂无匹配的运营知识条目，可点击「新增知识沉淀」或一键沉淀高频异常复盘 SOP。
+        暂无匹配的运营知识条目，可点击右上角「新增知识沉淀」或执行缺口巡检后一键生成。
       </div>
 
       <div v-if="kbTotal > kbFilters.page_size" class="pager-bar">
@@ -1059,10 +1084,10 @@ defineExpose({
       </div>
     </section>
 
-    <!-- 竞品评价对标抽屉 (API-028 COMPETITOR_BENCHMARK) -->
+    <!-- 竞品评价对标抽屉 -->
     <el-drawer
       v-model="benchDrawerVisible"
-      title="发起竞品评价差评对标分析 (API-028 · CHK-005)"
+      title="发起竞品七维评价差评对标"
       size="640px"
       data-testid="competitor-benchmark-drawer"
     >
@@ -1071,9 +1096,9 @@ defineExpose({
         :title="benchFormError"
         type="error"
         show-icon
-        style="margin-bottom: 12px"
+        style="margin-bottom: 14px"
       />
-      <el-form label-position="top" size="small">
+      <el-form label-position="top">
         <div class="form-row-3">
           <el-form-item label="我方 SPU 货号" required>
             <el-input v-model="benchForm.spu_code" @input="benchDirty = true" />
@@ -1093,29 +1118,29 @@ defineExpose({
           </el-form-item>
         </div>
 
-        <el-divider content-position="left">我方评价样本（可留空自动读取已入库评价，入库前 100% 脱敏）</el-divider>
+        <el-divider content-position="left">我方评价样本（可留空自动读取已入库评价，入库前自动脱敏）</el-divider>
         <div v-for="(r, idx) in benchForm.self_reviews" :key="`self-${idx}`" class="review-draft-row">
-          <el-select v-model="r.channel_code" size="small" style="width: 105px" @change="benchDirty = true">
+          <el-select v-model="r.channel_code" style="width: 115px" @change="benchDirty = true">
             <el-option v-for="c in CHANNEL_OPTIONS" :key="c.code" :label="c.label" :value="c.code" />
           </el-select>
-          <el-input-number v-model="r.rating" size="small" :min="1" :max="5" style="width: 88px" @change="benchDirty = true" />
-          <el-input v-model="r.content" size="small" placeholder="输入我方评价内容" style="flex: 1" @input="benchDirty = true" />
-          <el-button size="small" link type="danger" :icon="Delete" :disabled="benchForm.self_reviews.length <= 1" @click="removeBenchReviewRow('self', idx)" />
+          <el-input-number v-model="r.rating" :min="1" :max="5" style="width: 100px" @change="benchDirty = true" />
+          <el-input v-model="r.content" placeholder="输入我方评价内容" style="flex: 1" @input="benchDirty = true" />
+          <el-button link type="danger" :icon="Delete" :disabled="benchForm.self_reviews.length <= 1" @click="removeBenchReviewRow('self', idx)" />
         </div>
-        <el-button size="small" plain :icon="Plus" style="margin-bottom: 10px" @click="addBenchReviewRow('self')">
+        <el-button plain :icon="Plus" style="margin-bottom: 12px" @click="addBenchReviewRow('self')">
           新增我方评价
         </el-button>
 
-        <el-divider content-position="left">竞品旗舰店评价样本（入库前 100% 脱敏）</el-divider>
+        <el-divider content-position="left">竞品旗舰店评价样本（入库前自动脱敏）</el-divider>
         <div v-for="(r, idx) in benchForm.competitor_reviews" :key="`comp-${idx}`" class="review-draft-row">
-          <el-select v-model="r.channel_code" size="small" style="width: 105px" @change="benchDirty = true">
+          <el-select v-model="r.channel_code" style="width: 115px" @change="benchDirty = true">
             <el-option v-for="c in CHANNEL_OPTIONS" :key="c.code" :label="c.label" :value="c.code" />
           </el-select>
-          <el-input-number v-model="r.rating" size="small" :min="1" :max="5" style="width: 88px" @change="benchDirty = true" />
-          <el-input v-model="r.content" size="small" placeholder="输入竞品评价内容" style="flex: 1" @input="benchDirty = true" />
-          <el-button size="small" link type="danger" :icon="Delete" :disabled="benchForm.competitor_reviews.length <= 1" @click="removeBenchReviewRow('comp', idx)" />
+          <el-input-number v-model="r.rating" :min="1" :max="5" style="width: 100px" @change="benchDirty = true" />
+          <el-input v-model="r.content" placeholder="输入竞品评价内容" style="flex: 1" @input="benchDirty = true" />
+          <el-button link type="danger" :icon="Delete" :disabled="benchForm.competitor_reviews.length <= 1" @click="removeBenchReviewRow('comp', idx)" />
         </div>
-        <el-button size="small" plain :icon="Plus" @click="addBenchReviewRow('comp')">
+        <el-button plain :icon="Plus" @click="addBenchReviewRow('comp')">
           新增竞品评价
         </el-button>
       </el-form>
@@ -1129,16 +1154,16 @@ defineExpose({
             data-testid="submit-benchmark-btn"
             @click="handleSubmitBenchmark"
           >
-            执行 7 维度差评对标
+            执行七维差评对标
           </el-button>
         </div>
       </template>
     </el-drawer>
 
-    <!-- 新增/编辑知识沉淀抽屉 (API-029 KNOWLEDGE_BASE) -->
+    <!-- 新增/编辑知识沉淀抽屉 -->
     <el-drawer
       v-model="kbDrawerVisible"
-      :title="kbForm.record_id ? `编辑知识条目 #${kbForm.record_id}` : '新增运营知识沉淀 (API-029)'"
+      :title="kbForm.record_id ? `编辑知识条目 #${kbForm.record_id}` : '新增运营知识沉淀'"
       size="600px"
       data-testid="kb-editor-drawer"
     >
@@ -1147,18 +1172,18 @@ defineExpose({
         :title="kbFormError"
         type="error"
         show-icon
-        style="margin-bottom: 12px"
+        style="margin-bottom: 14px"
       />
-      <el-form label-position="top" size="small">
+      <el-form label-position="top">
         <div class="form-row-2">
           <el-form-item label="知识分类" required>
             <el-select v-model="kbForm.knowledge_category" data-testid="kb-category-select" @change="kbDirty = true">
-              <el-option label="复盘 SOP (SOP_REVIEW)" value="SOP_REVIEW" />
-              <el-option label="每周新品卖点 (WEEKLY_SELLING_POINT)" value="WEEKLY_SELLING_POINT" />
-              <el-option label="AI 提示词库 (AI_PROMPT_TEMPLATE)" value="AI_PROMPT_TEMPLATE" />
+              <el-option label="复盘 SOP" value="SOP_REVIEW" />
+              <el-option label="每周新品卖点" value="WEEKLY_SELLING_POINT" />
+              <el-option label="提示词模板" value="AI_PROMPT_TEMPLATE" />
             </el-select>
           </el-form-item>
-          <el-form-item label="关联治理规则码（覆盖 CHK-014 巡检）">
+          <el-form-item label="关联治理规则码">
             <el-select
               v-model="kbForm.linked_rule_codes"
               multiple
@@ -1177,7 +1202,7 @@ defineExpose({
         <el-form-item label="知识标题" required>
           <el-input
             v-model="kbForm.title"
-            placeholder="例如：CHK-009 流量转化异动 48h 排查与防再发 SOP"
+            placeholder="例如：流量转化异动 48h 排查与防再发标准 SOP"
             data-testid="kb-title-input"
             @input="kbDirty = true"
           />
@@ -1192,7 +1217,7 @@ defineExpose({
           </el-form-item>
         </div>
 
-        <el-form-item label="知识沉淀正文（纯文本/Markdown，支持一键复制复用）" required>
+        <el-form-item label="知识沉淀正文（支持一键复制复用）" required>
           <el-input
             v-model="kbForm.content_markdown"
             type="textarea"
@@ -1219,7 +1244,7 @@ defineExpose({
             data-testid="kb-publish-btn"
             @click="handleSaveKnowledge('PUBLISH')"
           >
-            正式发布并入库
+            正式发布入库
           </el-button>
         </div>
       </template>
@@ -1228,24 +1253,30 @@ defineExpose({
 </template>
 
 <style scoped>
-.kb-bench-wrap {
+.kb-bench-wrap,
+.bench-section-shell {
   display: flex;
   flex-direction: column;
-  gap: var(--aj-gap);
+  gap: var(--aj-section-gap);
 }
 
 .panel-card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
 }
 
-.toolbar-row {
+.bar-left {
   display: flex;
-  justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.bar-title {
+  font-size: var(--aj-fs-card);
+  font-weight: 600;
+  color: var(--aj-ink);
 }
 
 .filter-group,
@@ -1265,8 +1296,8 @@ defineExpose({
   background-color: var(--aj-surface);
   color: var(--aj-ink-2);
   border-radius: var(--aj-r-full);
-  padding: 4px 12px;
-  font-size: 12px;
+  padding: 5px 14px;
+  font-size: var(--aj-fs-caption);
   cursor: pointer;
   transition:
     border-color var(--aj-dur-hover) var(--aj-ease-standard),
@@ -1277,25 +1308,25 @@ defineExpose({
   border-color: var(--aj-ink);
   background-color: var(--aj-ink);
   color: var(--aj-on-hero);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .bench-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
 
 .pain-alert-box {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-risk-high-tint);
   border: 1px solid rgba(229, 72, 77, 0.28);
   color: var(--aj-risk-high-ink);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
 }
 
 .pain-chips {
@@ -1303,11 +1334,11 @@ defineExpose({
 }
 
 .quotes-cell {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption);
   color: var(--aj-ink);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .comp-quote {
@@ -1315,23 +1346,23 @@ defineExpose({
 }
 
 .advice-box {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-surface-sunken);
   border: 1px solid var(--aj-line);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
   color: var(--aj-ink-2);
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 .patrol-panel {
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-sun-tint);
   border: 1px solid rgba(255, 184, 0, 0.4);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .patrol-head {
@@ -1340,14 +1371,15 @@ defineExpose({
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--aj-fs-label);
+  font-weight: 500;
   color: var(--aj-sun-ink);
 }
 
 .gap-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .gap-row {
@@ -1355,8 +1387,8 @@ defineExpose({
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 12px;
+  padding: 12px 16px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-surface);
   border: 1px solid var(--aj-line);
@@ -1365,7 +1397,7 @@ defineExpose({
 .gap-info {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .gap-title-line,
@@ -1373,24 +1405,29 @@ defineExpose({
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 8px;
+  font-size: var(--aj-fs-label);
+}
+
+.cell-title {
+  font-weight: 500;
+  color: var(--aj-ink);
 }
 
 .kb-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
 .kb-card {
-  padding: 14px 16px;
+  padding: 18px 20px;
   border-radius: var(--aj-r-md);
   border: 1px solid var(--aj-line);
   background-color: var(--aj-surface-sunken);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .kb-card__head {
@@ -1398,7 +1435,7 @@ defineExpose({
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 
 .kb-card__title-group,
@@ -1407,22 +1444,23 @@ defineExpose({
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .kb-card__title {
-  font-size: 14px;
+  font-size: var(--aj-fs-body);
+  font-weight: 500;
   color: var(--aj-ink);
 }
 
 .kb-card__content {
   margin: 0;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-sm);
   background-color: var(--aj-surface);
   border: 1px solid var(--aj-line);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
   color: var(--aj-ink);
   white-space: pre-wrap;
   line-height: 1.6;
@@ -1432,32 +1470,32 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .form-row-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .form-row-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .empty-hint {
-  padding: 20px;
+  padding: 24px;
   text-align: center;
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
   color: var(--aj-ink-3);
   background-color: var(--aj-surface-sunken);
   border-radius: var(--aj-r-md);
 }
 
 .mini-label {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption);
   color: var(--aj-ink-3);
 }
 
@@ -1479,6 +1517,6 @@ defineExpose({
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 </style>

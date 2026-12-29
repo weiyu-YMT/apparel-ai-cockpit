@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { Bell, Monitor, Promotion, Refresh, Search, WarningFilled } from '@element-plus/icons-vue'
+import {
+  ArrowDown,
+  Filter,
+  Promotion,
+  Refresh,
+  Search,
+} from '@element-plus/icons-vue'
+import type { ECBasicOption } from 'echarts/types/dist/shared'
 import {
   formatAlertStatusLabel,
   listAlerts,
@@ -31,15 +37,20 @@ import {
   buildAjBarGradient,
   buildAjTooltip,
 } from '@/utils/ajCharts'
-import type { ECBasicOption } from 'echarts/types/dist/shared'
+import {
+  formatHumanTime,
+  resolveAlertSourceRoute,
+  useCrossPageFlow,
+  type FlowTarget,
+} from '@/utils/crossPageFlows'
 
 interface MatrixDisplayRow extends CockpitDeptRow {
   is_total_row?: boolean
 }
 
-const router = useRouter()
 const authStore = useAuthStore()
 const alertStore = useCockpitAlertStore()
+const { goToFlow } = useCrossPageFlow()
 
 const animateEnter = shouldAnimateRouteEnter('page001-cockpit')
 
@@ -48,11 +59,12 @@ const overviewError = ref<string>('')
 const includeInactive = ref<boolean>(false)
 const overview = ref<CockpitOverviewResponse | null>(null)
 
-// Zone 4: 分页异常工单列表 (API-003)
+// 分页异常工单列表
 const loadingAlerts = ref<boolean>(false)
 const alertsError = ref<string>('')
 const alertRows = ref<AlertTicketItem[]>([])
 const alertTotal = ref<number>(0)
+const filterPopoverVisible = ref<boolean>(false)
 
 const alertFilters = reactive({
   dept_code: '',
@@ -65,7 +77,7 @@ const alertFilters = reactive({
   page_size: 20,
 })
 
-// PAGE-003 督办双签抽屉状态
+// 督办双签抽屉状态
 const drawerVisible = ref<boolean>(false)
 const activeTicketNo = ref<string | null>(null)
 const activeInitialTicket = ref<AlertTicketItem | null>(null)
@@ -75,11 +87,59 @@ const { displayValue: spuCountDisplay } = useCountUp(spuCountTarget, {
   routeKey: 'page001-spu-count',
 })
 
-const redPriorityAlerts = computed<AlertTicketItem[]>(() =>
-  (overview.value?.top_priority_alerts ?? []).filter(
-    (item) => (item.severity_level || '').toUpperCase() === 'HIGH',
-  ),
-)
+const hasActiveRed = computed<boolean>(() => (overview.value?.totals.active_red_cnt ?? 0) > 0)
+
+const statusPillText = computed<string>(() => {
+  const ov = overview.value
+  if (!ov) return ''
+  if (ov.totals.active_red_cnt > 0) {
+    return `高风险待办 ${ov.totals.active_red_cnt} 项`
+  }
+  return '高风险已清零'
+})
+
+const headerSubtitle = computed<string>(() => {
+  const ov = overview.value
+  if (!ov) {
+    return '全局洞察五部门协同进展与风险闭环动态'
+  }
+  const scopeText =
+    ov.scope_mode === 'GLOBAL'
+      ? '全公司五部门视图'
+      : `${ov.highlighted_dept_code || authStore.user?.dept_name || '本部门'}视图`
+  const refreshed = formatHumanTime(ov.refreshed_at)
+  return `${scopeText} · 活跃预警 ${ov.totals.active_total_cnt} 单 · 更新于 ${refreshed}`
+})
+
+const activeFilterCount = computed<number>(() => {
+  let count = 0
+  if (alertFilters.dept_code) count += 1
+  if (alertFilters.status) count += 1
+  if (alertFilters.overdue_only) count += 1
+  if (!alertFilters.active_only) count += 1
+  return count
+})
+
+/**
+ * 合并置顶红灯与异常看板工单，红灯高风险始终排在表格最前，消除页面顶部重复卡片墙
+ */
+const sortedAlertRows = computed<AlertTicketItem[]>(() => {
+  const list = [...alertRows.value]
+  if (alertFilters.page === 1 && !alertFilters.severity && !alertFilters.dept_code) {
+    const existing = new Set(list.map((r) => r.ticket_no))
+    const pinnedRed = (overview.value?.top_priority_alerts ?? []).filter(
+      (item) => (item.severity_level || '').toUpperCase() === 'HIGH' && !existing.has(item.ticket_no),
+    )
+    list.unshift(...pinnedRed)
+  }
+  const rank = (sev: string): number => {
+    const upper = (sev || '').toUpperCase()
+    if (upper === 'HIGH') return 0
+    if (upper === 'MEDIUM') return 1
+    return 2
+  }
+  return list.sort((a, b) => rank(a.severity_level) - rank(b.severity_level))
+})
 
 const matrixRowsWithTotal = computed<MatrixDisplayRow[]>(() => {
   const ov = overview.value
@@ -88,7 +148,7 @@ const matrixRowsWithTotal = computed<MatrixDisplayRow[]>(() => {
   }
   const totalRow: MatrixDisplayRow = {
     dept_code: 'ALL',
-    dept_name: '合计 (五部门基线)',
+    dept_name: '五部门合计',
     is_highlighted: false,
     emp_cnt: ov.totals.emp_cnt,
     chk_cnt: ov.totals.chk_cnt,
@@ -106,28 +166,6 @@ const matrixRowsWithTotal = computed<MatrixDisplayRow[]>(() => {
   return [...ov.matrix, totalRow]
 })
 
-const scopeBadgeLabel = computed<string>(() => {
-  if (!overview.value) {
-    return '驾驶舱加载中'
-  }
-  if (overview.value.scope_mode === 'GLOBAL') {
-    return '全公司 5 部门全局视图 (GLOBAL)'
-  }
-  return `本部门管控视图 (${overview.value.highlighted_dept_code || authStore.user?.dept_code || 'DEPT'})`
-})
-
-const headerSubtitle = computed<string>(() => {
-  const ov = overview.value
-  if (!ov) {
-    return '10 秒全局洞察五部门 60 项基线与红黄蓝风控闭环状态'
-  }
-  const red = ov.totals.active_red_cnt
-  if (red > 0) {
-    return `今日有 ${red} 项高风险红灯待 22:00 前双签闭环 · 覆盖五部门 ${ov.totals.emp_cnt} 执行 / ${ov.totals.chk_cnt} 检查 / ${ov.totals.gm_sum_cnt} 汇总（合计 ${ov.totals.total_cnt} 项）`
-  }
-  return `当日高风险红灯已清零 · 活跃黄灯 ${ov.totals.active_yellow_cnt} 单 / 蓝灯 ${ov.totals.active_blue_cnt} 单，持续跟进中`
-})
-
 const severitySegmentOptions = computed<AjSegmentedOption[]>(() => [
   {
     value: '',
@@ -137,19 +175,19 @@ const severitySegmentOptions = computed<AjSegmentedOption[]>(() => [
   },
   {
     value: 'HIGH',
-    label: '红灯',
+    label: '高风险',
     count: overview.value?.totals.active_red_cnt ?? 0,
     testId: 'cockpit-seg-high',
   },
   {
     value: 'MEDIUM',
-    label: '黄灯',
+    label: '中风险',
     count: overview.value?.totals.active_yellow_cnt ?? 0,
     testId: 'cockpit-seg-medium',
   },
   {
     value: 'LOW',
-    label: '蓝灯',
+    label: '低风险',
     count: overview.value?.totals.active_blue_cnt ?? 0,
     testId: 'cockpit-seg-low',
   },
@@ -164,7 +202,7 @@ const activeSeveritySeg = computed<string>({
 })
 
 /**
- * 四渠道经营合规健康度柱状图（严格仅含 天猫 / 抖音 / 视频号 / 小红书）
+ * 四渠道销售达成柱状图（严格仅含 天猫 / 抖音 / 视频号 / 小红书）
  */
 const channelHealthChartOption = computed<ECBasicOption>(() => {
   const ov = overview.value
@@ -184,7 +222,7 @@ const channelHealthChartOption = computed<ECBasicOption>(() => {
       axisPointer: { type: 'none' },
       formatter: '{b}：{c}% 达标度',
     }),
-    grid: { top: 28, right: 14, bottom: 26, left: 36 },
+    grid: { top: 28, right: 16, bottom: 28, left: 38 },
     xAxis: {
       type: 'category',
       data: ['天猫', '抖音', '视频号', '小红书'],
@@ -198,7 +236,7 @@ const channelHealthChartOption = computed<ECBasicOption>(() => {
       max: 100,
       splitNumber: 4,
       splitLine: { lineStyle: { color: '#EFEDE9', type: 'dashed' } },
-      axisLabel: { color: '#78736B', fontSize: 11, formatter: '{value}%' },
+      axisLabel: { color: '#78736B', fontSize: 12, formatter: '{value}%' },
     },
     series: [
       {
@@ -251,7 +289,7 @@ const channelHealthChartOption = computed<ECBasicOption>(() => {
             position: 'insideEndTop',
             formatter: '目标线 85%',
             color: '#78736B',
-            fontSize: 11,
+            fontSize: 12,
           },
           data: [{ yAxis: 85 }],
         },
@@ -300,13 +338,20 @@ function statusToBadge(status: string): BadgeStatus {
   }
 }
 
+function getSourceFlow(row: AlertTicketItem): FlowTarget | null {
+  return resolveAlertSourceRoute(row.rule_code, row.target_entity_type, row.target_entity_key)
+}
+
 function quickSuperviseTopAlert(): void {
-  const firstRed = redPriorityAlerts.value[0] ?? alertRows.value[0]
-  if (firstRed) {
-    openSuperviseDrawer(firstRed)
+  const firstAlert =
+    overview.value?.top_priority_alerts.find(
+      (item) => (item.severity_level || '').toUpperCase() === 'HIGH',
+    ) ?? sortedAlertRows.value[0]
+  if (firstAlert) {
+    openSuperviseDrawer(firstAlert)
     return
   }
-  navigateTo('/alerts')
+  void goToFlow('/alerts')
 }
 
 async function fetchOverview(): Promise<void> {
@@ -315,7 +360,6 @@ async function fetchOverview(): Promise<void> {
   try {
     const data = await getCockpitOverview(includeInactive.value, 15)
     overview.value = data
-    // 同步至全局顶栏红黄蓝计数胶囊
     alertStore.setCounts(
       {
         redCount: data.totals.active_red_cnt,
@@ -349,7 +393,7 @@ async function fetchAlerts(): Promise<void> {
     alertRows.value = data.records
     alertTotal.value = data.total
   } catch (err: unknown) {
-    alertsError.value = err instanceof Error ? err.message : '加载错误提示工单列表失败'
+    alertsError.value = err instanceof Error ? err.message : '加载异常工单列表失败'
   } finally {
     loadingAlerts.value = false
   }
@@ -363,6 +407,16 @@ function handleRefreshAll(): void {
 function handleAlertSearch(): void {
   alertFilters.page = 1
   void fetchAlerts()
+}
+
+function handleResetAlertFilters(): void {
+  alertFilters.dept_code = ''
+  alertFilters.status = ''
+  alertFilters.overdue_only = false
+  alertFilters.active_only = true
+  alertFilters.target_entity_key = ''
+  filterPopoverVisible.value = false
+  handleAlertSearch()
 }
 
 function handleSelectDeptRow(row: MatrixDisplayRow): void {
@@ -386,30 +440,14 @@ function handleDrawerUpdated(): void {
   void fetchAlerts()
 }
 
-function navigateTo(path: string): void {
-  if (path) {
-    void router.push(path)
+function handleMoreAction(command: string): void {
+  if (command === 'alerts') {
+    void goToFlow('/alerts')
+  } else if (command === 'h5') {
+    void goToFlow('/h5/alert-supervise')
+  } else if (command === 'reports') {
+    void goToFlow('/reports')
   }
-}
-
-function navigateToSummaryCard(ruleCode: string, targetRoute: string): void {
-  if (targetRoute && targetRoute.startsWith('/reports')) {
-    void router.push(targetRoute)
-    return
-  }
-  if (ruleCode === 'SUM-012') {
-    void router.push('/reports?tab=sales')
-    return
-  }
-  if (ruleCode === 'SUM-015') {
-    void router.push('/reports?tab=competitor')
-    return
-  }
-  if (ruleCode === 'SUM-016') {
-    void router.push('/reports?tab=ad-roi')
-    return
-  }
-  navigateTo(targetRoute)
 }
 
 function deptRowClassName({ row }: { row: MatrixDisplayRow }): string {
@@ -433,39 +471,33 @@ onMounted(() => {
 
 <template>
   <div class="aj-page gm-cockpit-page" data-testid="gm-cockpit-page">
-    <!-- ==================== 顶部 Atelier Jewel 页头 ==================== -->
+    <!-- 简洁呼吸页头（无 PAGE-001 编码、无冗长副标题） -->
     <AjPageHeader
       title="总经理驾驶舱"
       :subtitle="headerSubtitle"
-      page-id="PAGE-001"
+      :status-pill="statusPillText"
+      :status-tone="hasActiveRed ? 'danger' : 'success'"
+      :status-pulse="hasActiveRed"
     >
-      <template #meta>
-        <span class="aj-pill aj-pill--info" data-testid="cockpit-scope-badge">
-          <span class="aj-pill__dot" aria-hidden="true" />
-          {{ scopeBadgeLabel }}
-        </span>
-        <span v-if="overview?.refreshed_at" class="aj-section-sub aj-num">
-          最近聚合 {{ overview.refreshed_at }}
-        </span>
-      </template>
-
       <template #actions>
-        <el-button
-          plain
-          :icon="Monitor"
-          data-testid="open-h5-supervise-btn"
-          @click="navigateTo('/h5/alert-supervise')"
-        >
-          企微 H5 督办
-        </el-button>
-        <el-button
-          plain
-          :icon="Bell"
-          data-testid="open-alert-center-btn"
-          @click="navigateTo('/alerts')"
-        >
-          告警工单中心
-        </el-button>
+        <el-dropdown trigger="click" @command="handleMoreAction">
+          <el-button plain data-testid="cockpit-more-btn">
+            更多视图
+            <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="alerts" data-testid="open-alert-center-btn">
+                异常督办中心
+              </el-dropdown-item>
+              <el-dropdown-item command="reports">经营汇总报表</el-dropdown-item>
+              <el-dropdown-item command="h5" data-testid="open-h5-supervise-btn">
+                企微移动督办
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+
         <el-button
           plain
           :icon="Refresh"
@@ -473,11 +505,13 @@ onMounted(() => {
           data-testid="cockpit-refresh-btn"
           @click="handleRefreshAll"
         >
-          实时刷新
+          刷新
         </el-button>
+
         <el-button
           type="primary"
           :icon="Promotion"
+          data-testid="cockpit-quick-supervise-btn"
           @click="quickSuperviseTopAlert"
         >
           一键督办
@@ -487,48 +521,52 @@ onMounted(() => {
 
     <el-alert v-if="overviewError" :title="overviewError" type="error" show-icon />
 
-    <!-- ==================== 5 卡顶排 KPI（1 炭黑 Hero + 4 瓷白） ==================== -->
+    <!-- 顶排 4 张高呼吸感 KPI（唯一炭黑 Hero + 3 瓷白，单卡最多 3 个锚点） -->
     <section
       v-if="overview"
-      class="aj-kpi-grid--5"
+      class="aj-kpi-grid"
       data-testid="zone-3-business-strip"
     >
       <AjKpiCard
         variant="hero"
-        label="生效标准商品 SPU"
+        label="在售主档款式"
         :value="spuCountDisplay"
         unit="款"
-        :delta="`红灯 ${overview.totals.active_red_cnt} · 黄 ${overview.totals.active_yellow_cnt} · 蓝 ${overview.totals.active_blue_cnt}`"
+        :delta="`高风险 ${overview.totals.active_red_cnt} · 中 ${overview.totals.active_yellow_cnt} · 低 ${overview.totals.active_blue_cnt}`"
         delta-tone="champagne"
         :spark-data="[30, 34, 33, 38, 40, Math.max(42, overview.business_strip.active_spu_cnt)]"
         clickable
         :animate-enter="animateEnter"
         :stagger-index="0"
         test-id="kpi-active-spu"
-        @click="navigateTo('/products/master')"
+        @click="goToFlow('/products/master')"
       />
 
       <AjKpiCard
-        label="虚高拦截采购单"
+        label="拦截采购订单"
         :value="overview.business_strip.risk_intercepted_po_cnt"
         unit="单"
         dot-tone="danger"
         :pulse="overview.business_strip.risk_intercepted_po_cnt > 0 || overview.totals.active_red_cnt > 0"
-        :delta="overview.totals.active_red_cnt > 0 ? `活跃红灯 ${overview.totals.active_red_cnt} 单` : '红灯已清零'"
+        :delta="overview.totals.active_red_cnt > 0 ? `高风险预警 ${overview.totals.active_red_cnt} 单` : '采购风险已清零'"
         :delta-tone="overview.totals.active_red_cnt > 0 ? 'down' : 'up'"
         clickable
         :animate-enter="animateEnter"
         :stagger-index="1"
         test-id="kpi-intercepted-po"
-        @click="navigateTo('/procurement/workbench')"
+        @click="goToFlow('/procurement/workbench')"
       />
 
       <AjKpiCard
-        label="低库存预警 SKU"
+        label="低库存预警款式"
         :value="overview.business_strip.low_stock_sku_cnt"
         unit="款"
         dot-tone="warning"
-        delta="CHK-006 同源预警"
+        :delta="
+          overview.business_strip.near_or_overdue_order_cnt > 0
+            ? `含临期未发 ${overview.business_strip.near_or_overdue_order_cnt} 笔`
+            : '库存履约平稳'
+        "
         :delta-tone="overview.business_strip.low_stock_sku_cnt > 0 ? 'down' : 'neutral'"
         :mini-bars="[
           { value: 92, color: '#FF6B2C' },
@@ -540,184 +578,73 @@ onMounted(() => {
         :animate-enter="animateEnter"
         :stagger-index="2"
         test-id="kpi-low-stock"
-        @click="navigateTo('/ops/inventory-orders')"
+        @click="goToFlow('/ops/inventory-orders', { tab: 'inventory' })"
       />
 
       <AjKpiCard
-        label="账面负库存强归零"
-        :value="overview.business_strip.negative_pool_sku_cnt"
-        unit="SKU"
-        dot-tone="danger"
-        :pulse="overview.business_strip.negative_pool_sku_cnt > 0"
-        delta="四渠道安全锁 0"
-        :delta-tone="overview.business_strip.negative_pool_sku_cnt > 0 ? 'down' : 'up'"
-        clickable
-        :animate-enter="animateEnter"
-        :stagger-index="3"
-        test-id="kpi-negative-pool"
-        @click="navigateTo('/ops/inventory-orders')"
-      />
-
-      <AjKpiCard
-        label="临期/超期未发订单"
+        label="临期与超期履约"
         :value="overview.business_strip.near_or_overdue_order_cnt"
         unit="笔"
         dot-tone="info"
-        :delta="overview.totals.overdue_cnt > 0 ? `已超期 ${overview.totals.overdue_cnt} 单` : 'CHK-007 履约正常'"
-        :delta-tone="overview.totals.overdue_cnt > 0 ? 'down' : 'neutral'"
+        :delta="overview.totals.overdue_cnt > 0 ? `超期工单 ${overview.totals.overdue_cnt} 单` : '经营报表就绪'"
+        :delta-tone="overview.totals.overdue_cnt > 0 ? 'down' : 'up'"
         :ring-percent="Math.max(40, 100 - overview.business_strip.near_or_overdue_order_cnt * 4)"
         ring-color="#00A67E"
         clickable
         :animate-enter="animateEnter"
-        :stagger-index="4"
+        :stagger-index="3"
         test-id="kpi-overdue-orders"
-        @click="navigateTo('/ops/inventory-orders')"
+        @click="goToFlow('/reports')"
       />
     </section>
 
-    <!-- ==================== Zone 1: 红色高风险置顶督办条 ==================== -->
-    <section
-      v-if="redPriorityAlerts.length > 0"
-      class="aj-panel zone-red-panel"
-      data-testid="zone-1-red-banner"
-    >
-      <div class="aj-section-head zone-red-panel__head">
-        <div class="red-title-group">
-          <span class="aj-pill aj-pill--danger">
-            <span class="aj-pill__dot aj-breathe-dot" aria-hidden="true" />
-            高风险置顶督办
-          </span>
-          <span class="red-title-text">
-            当前活跃红灯 <strong class="aj-num">{{ overview?.totals.active_red_cnt ?? redPriorityAlerts.length }}</strong> 单，须当日 22:00 / 次日 12:00 双签清零
-          </span>
-        </div>
-        <StatusBadge
-          :status="(overview?.totals.overdue_cnt ?? 0) > 0 ? 'danger' : 'warning'"
-          :label="`超期未闭环 ${overview?.totals.overdue_cnt ?? 0} 单`"
-        />
-      </div>
-
-      <div class="red-alert-cards">
-        <div
-          v-for="item in redPriorityAlerts.slice(0, 4)"
-          :key="item.ticket_no"
-          class="red-alert-card"
-          :data-testid="`pinned-red-card-${item.ticket_no}`"
-        >
-          <div class="red-card-top">
-            <div class="code-line">
-              <strong class="aj-mono red-card-no">{{ item.ticket_no }}</strong>
-              <span class="aj-pill aj-pill--muted">{{ item.rule_code }}</span>
-              <AjChannelChip
-                v-if="extractChannelCode(item)"
-                :channel="extractChannelCode(item)"
-                size="sm"
-              />
-              <span class="aj-pill aj-pill--muted">{{ item.dept_name }}</span>
-              <span v-if="item.hit_count > 1" class="aj-pill aj-pill--warning aj-num">
-                ×{{ item.hit_count }}
-              </span>
-              <StatusBadge v-if="item.gm_supervised_flag" status="danger" label="已督办" />
-            </div>
-            <SlaCountdownBadge
-              :severity-level="item.severity_level"
-              :sla-deadline="item.sla_deadline"
-              :is-overdue="item.is_overdue"
-              :ticket-status="item.ticket_status"
-              compact
-            />
-          </div>
-
-          <div class="red-card-summary">{{ item.error_summary }}</div>
-
-          <div class="red-card-footer">
-            <span class="red-card-assignee">
-              <span class="aj-avatar-xs">{{ (item.resp_user_name || '责').slice(0, 1) }}</span>
-              <span>
-                {{ item.resp_user_name || `UID#${item.assignee_user_id}` }} ·
-                {{ formatAlertStatusLabel(item.ticket_status) }}
-              </span>
-            </span>
-            <el-button
-              type="primary"
-              size="small"
-              :icon="Promotion"
-              :data-testid="`pinned-supervise-btn-${item.ticket_no}`"
-              @click="openSuperviseDrawer(item)"
-            >
-              一键督办 / 双签核销
-            </el-button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section v-else-if="overview" class="aj-panel zone-clear-panel" data-testid="zone-1-red-clear">
-      <StatusBadge status="success" label="当日红灯高风险项已清零" />
-      <span class="aj-section-sub aj-num">
-        活跃黄灯 {{ overview.totals.active_yellow_cnt }} 单 · 活跃蓝灯 {{ overview.totals.active_blue_cnt }} 单 · 待复核 {{ overview.totals.pending_review_cnt }} 单
-      </span>
-    </section>
-
-    <!-- ==================== 中段双栏：左五部门 60 项基线矩阵 + 右四渠道柱状图 & 汇总入口 ==================== -->
+    <!-- 中段双栏：左五部门闭环进度（5 列极简）+ 右四渠道销售达成（带经营报表直达） -->
     <div class="aj-grid-main-aside">
       <section class="aj-panel" data-testid="zone-2-dept-matrix">
         <div class="aj-section-head">
           <div>
-            <h3 class="aj-section-title">五部门执行与检查总览 (60项基线)</h3>
-            <span class="aj-section-sub">
-              111.xlsx 基线：27 员工执行 / 30 管理检查 / 3 总经理汇总（7 项高风险）· 点击行联动筛选下方看板
-            </span>
+            <h3 class="aj-section-title">五部门闭环进度</h3>
+            <span class="aj-section-sub">点击部门行可联动筛选下方异常看板</span>
           </div>
           <el-checkbox
             v-model="includeInactive"
             data-testid="toggle-include-inactive"
             @change="fetchOverview"
           >
-            包含已停用规则
+            含已停用项
           </el-checkbox>
         </div>
 
         <el-table
           v-loading="loadingOverview"
           :data="matrixRowsWithTotal"
-          size="small"
           style="width: 100%"
           :row-class-name="deptRowClassName"
           data-testid="dept-matrix-table"
           @row-click="handleSelectDeptRow"
         >
-          <el-table-column prop="dept_name" label="部门" min-width="138">
+          <el-table-column prop="dept_name" label="部门" min-width="140">
             <template #default="{ row }">
               <div class="dept-cell" :data-testid="`matrix-dept-${row.dept_code}`">
-                <strong>{{ row.dept_name }}</strong>
-                <StatusBadge v-if="row.is_highlighted" status="info" label="本部门" />
+                <span :class="{ 'dept-name--total': row.is_total_row }">{{ row.dept_name }}</span>
+                <span v-if="row.is_highlighted" class="aj-pill aj-pill--info">本部门</span>
               </div>
             </template>
           </el-table-column>
-          <el-table-column prop="emp_cnt" label="员工执行" width="76" align="right">
+
+          <el-table-column prop="total_cnt" label="协同项" width="88" align="right">
             <template #default="{ row }">
-              <span class="aj-num">{{ row.emp_cnt }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="chk_cnt" label="管理检查" width="76" align="right">
-            <template #default="{ row }">
-              <span class="aj-num">{{ row.chk_cnt }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="gm_sum_cnt" label="汇总" width="60" align="right">
-            <template #default="{ row }">
-              <span class="aj-num">{{ row.gm_sum_cnt }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="total_cnt" label="合计" width="62" align="right">
-            <template #default="{ row }">
-              <strong class="aj-num" :data-testid="`matrix-total-${row.dept_code}`">
+              <span
+                class="aj-num"
+                :class="{ 'dept-num--total': row.is_total_row }"
+                :data-testid="`matrix-total-${row.dept_code}`"
+              >
                 {{ row.total_cnt }}
-              </strong>
+              </span>
             </template>
           </el-table-column>
-          <el-table-column prop="high_risk_rule_cnt" label="高风险" width="76" align="center">
+
+          <el-table-column prop="high_risk_rule_cnt" label="高风险项" width="96" align="center">
             <template #default="{ row }">
               <span
                 v-if="row.high_risk_rule_cnt > 0"
@@ -729,27 +656,24 @@ onMounted(() => {
               <span v-else class="aj-section-sub aj-num">0</span>
             </template>
           </el-table-column>
-          <el-table-column label="红 / 黄 / 蓝未闭环" min-width="156">
+
+          <el-table-column label="未闭环分布" min-width="180">
             <template #default="{ row }">
               <div class="risk-stack-cell">
-                <div class="risk-pills-row aj-num">
+                <div class="risk-meta-line aj-num">
                   <span
-                    class="risk-chip is-red"
-                    :class="{ 'is-zero': row.active_red_cnt === 0 }"
+                    class="risk-text"
+                    :class="{ 'is-red': row.active_red_cnt > 0 }"
                     :data-testid="`matrix-red-${row.dept_code}`"
                   >
                     红 {{ row.active_red_cnt }}
                   </span>
-                  <span
-                    class="risk-chip is-amber"
-                    :class="{ 'is-zero': row.active_yellow_cnt === 0 }"
-                  >
+                  <span class="risk-sep">·</span>
+                  <span class="risk-text" :class="{ 'is-amber': row.active_yellow_cnt > 0 }">
                     黄 {{ row.active_yellow_cnt }}
                   </span>
-                  <span
-                    class="risk-chip is-blue"
-                    :class="{ 'is-zero': row.active_blue_cnt === 0 }"
-                  >
+                  <span class="risk-sep">·</span>
+                  <span class="risk-text" :class="{ 'is-blue': row.active_blue_cnt > 0 }">
                     蓝 {{ row.active_blue_cnt }}
                   </span>
                 </div>
@@ -774,7 +698,8 @@ onMounted(() => {
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="7日闭环趋势" width="134" align="right">
+
+          <el-table-column label="7日闭环率" width="144" align="right">
             <template #default="{ row }">
               <div class="trend-cell">
                 <AjSparkline
@@ -792,67 +717,61 @@ onMounted(() => {
         </el-table>
       </section>
 
-      <!-- 右侧：四渠道达标柱状图 + 总经理汇总速览入口 -->
-      <aside class="cockpit-aside">
-        <section class="aj-panel">
-          <div class="aj-section-head">
-            <div>
-              <h3 class="aj-section-title">四渠道经营合规达标度</h3>
-              <span class="aj-section-sub">天猫 · 抖音 · 视频号 · 小红书</span>
-            </div>
-            <el-icon
-              v-if="(overview?.totals.active_red_cnt ?? 0) > 0"
-              class="aside-warn-ic"
-              :size="16"
-            >
-              <WarningFilled />
-            </el-icon>
+      <!-- 右侧：四渠道销售达成柱状图 + 轻量化经营报表入口 -->
+      <section class="aj-panel cockpit-chart-card">
+        <div class="aj-section-head">
+          <div>
+            <h3 class="aj-section-title">四渠道销售达成</h3>
+            <span class="aj-section-sub">天猫 · 抖音 · 视频号 · 小红书</span>
           </div>
-          <EChartPanel :option="channelHealthChartOption" height="218px" />
-        </section>
+          <button
+            type="button"
+            class="aj-flow-link aj-flow-link--accent"
+            data-testid="cockpit-goto-reports"
+            @click="goToFlow('/reports')"
+          >
+            经营报表 →
+          </button>
+        </div>
 
-        <section
-          v-if="overview && overview.business_strip.gm_summary_cards.length > 0"
-          class="aj-panel"
-          data-testid="gm-summary-cards"
-        >
-          <div class="aj-section-head">
-            <h3 class="aj-section-title">总经理汇总报表速达</h3>
-            <span class="aj-section-sub">SUM-012 / 015 / 016</span>
-          </div>
-          <div class="summary-stack">
-            <button
-              v-for="card in overview.business_strip.gm_summary_cards"
-              :key="card.card_key"
-              type="button"
-              class="summary-row-btn"
-              :data-testid="`summary-card-${card.rule_code}`"
-              @click="navigateToSummaryCard(card.rule_code, card.target_route)"
-            >
-              <div class="summary-row-top">
-                <span class="aj-pill aj-pill--info aj-num">{{ card.rule_code }}</span>
-                <StatusBadge
-                  :status="card.status_label.includes('待') ? 'warning' : 'success'"
-                  :label="card.status_label"
-                />
-              </div>
-              <div class="summary-row-title">{{ card.title }}</div>
-              <div class="aj-section-sub">{{ card.badge_text }}</div>
-            </button>
-          </div>
-        </section>
-      </aside>
+        <EChartPanel :option="channelHealthChartOption" height="260px" />
+
+        <div class="report-quick-strip" data-testid="gm-summary-cards">
+          <button
+            type="button"
+            class="aj-flow-link"
+            data-testid="summary-card-SUM-012"
+            @click="goToFlow('/reports', { tab: 'sales' })"
+          >
+            销售缺口 →
+          </button>
+          <button
+            type="button"
+            class="aj-flow-link"
+            data-testid="summary-card-SUM-015"
+            @click="goToFlow('/reports', { tab: 'competitor' })"
+          >
+            竞品周报 →
+          </button>
+          <button
+            type="button"
+            class="aj-flow-link"
+            data-testid="summary-card-SUM-016"
+            @click="goToFlow('/reports', { tab: 'ad-roi' })"
+          >
+            投放 ROI →
+          </button>
+        </div>
+      </section>
     </div>
 
-    <!-- ==================== Zone 4: 红黄蓝异常督办看板 (API-003) ==================== -->
+    <!-- 底部：红灯置顶异常督办看板（5 列高留白 + 筛选气泡） -->
     <section class="aj-panel" data-testid="zone-4-alert-feed">
       <div class="aj-section-head">
         <div class="feed-title-wrap">
-          <h3 class="aj-section-title">红黄蓝异常督办看板</h3>
-          <span class="aj-section-sub">红灯置顶排序 · 点击右侧按钮进入 PAGE-003 督办双签抽屉</span>
+          <h3 class="aj-section-title">异常督办看板</h3>
           <el-tag
             v-if="alertFilters.dept_code"
-            size="small"
             closable
             @close="
               alertFilters.dept_code = '';
@@ -863,71 +782,101 @@ onMounted(() => {
           </el-tag>
         </div>
 
-        <AjSegmented
-          v-model="activeSeveritySeg"
-          :options="severitySegmentOptions"
-          size="sm"
-          aria-label="按预警等级筛选"
-        />
+        <div class="aj-toolbar-inline">
+          <AjSegmented
+            v-model="activeSeveritySeg"
+            :options="severitySegmentOptions"
+            aria-label="按预警等级筛选"
+          />
+
+          <el-input
+            v-model="alertFilters.target_entity_key"
+            placeholder="搜索款号或单号"
+            clearable
+            style="width: 200px"
+            @keyup.enter="handleAlertSearch"
+            @clear="handleAlertSearch"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+
+          <el-popover
+            v-model:visible="filterPopoverVisible"
+            placement="bottom-end"
+            :width="300"
+            trigger="click"
+          >
+            <template #reference>
+              <el-button plain :icon="Filter" data-testid="cockpit-filter-trigger">
+                筛选{{ activeFilterCount > 0 ? ` (${activeFilterCount})` : '' }} ▾
+              </el-button>
+            </template>
+
+            <div class="filter-popover-body">
+              <div class="filter-popover-field">
+                <label class="filter-popover-label">责任部门</label>
+                <el-select
+                  v-model="alertFilters.dept_code"
+                  placeholder="全部部门"
+                  clearable
+                  style="width: 100%"
+                  @change="handleAlertSearch"
+                >
+                  <el-option label="商品组" value="PROD" />
+                  <el-option label="视觉组" value="VISUAL" />
+                  <el-option label="运营组" value="OPS" />
+                  <el-option label="采购组" value="PROC" />
+                  <el-option label="客服组" value="CS" />
+                </el-select>
+              </div>
+
+              <div class="filter-popover-field">
+                <label class="filter-popover-label">处理状态</label>
+                <el-select
+                  v-model="alertFilters.status"
+                  placeholder="全部状态"
+                  clearable
+                  style="width: 100%"
+                  @change="handleAlertSearch"
+                >
+                  <el-option label="待派发" value="DETECTED" />
+                  <el-option label="待整改" value="DISPATCHED" />
+                  <el-option label="待复核" value="PENDING_REVIEW" />
+                  <el-option label="已驳回重改" value="REJECTED_REOPEN" />
+                  <el-option label="已闭环" value="CLOSED" />
+                </el-select>
+              </div>
+
+              <div class="filter-popover-checks">
+                <el-checkbox v-model="alertFilters.active_only" @change="handleAlertSearch">
+                  仅看未闭环
+                </el-checkbox>
+                <el-checkbox v-model="alertFilters.overdue_only" @change="handleAlertSearch">
+                  仅看已超期
+                </el-checkbox>
+              </div>
+
+              <div class="filter-popover-foot">
+                <button type="button" class="aj-flow-link" @click="handleResetAlertFilters">
+                  重置条件
+                </button>
+              </div>
+            </div>
+          </el-popover>
+        </div>
       </div>
 
-      <div class="filter-bar">
-        <el-select
-          v-model="alertFilters.dept_code"
-          placeholder="全部部门"
-          clearable
-          style="width: 136px"
-          @change="handleAlertSearch"
-        >
-          <el-option label="商品组 (PROD)" value="PROD" />
-          <el-option label="视觉组 (VISUAL)" value="VISUAL" />
-          <el-option label="运营组 (OPS)" value="OPS" />
-          <el-option label="采购组 (PROC)" value="PROC" />
-          <el-option label="客服组 (CS)" value="CS" />
-        </el-select>
-        <el-select
-          v-model="alertFilters.status"
-          placeholder="全部工单状态"
-          clearable
-          style="width: 160px"
-          @change="handleAlertSearch"
-        >
-          <el-option label="已触发待派发" value="DETECTED" />
-          <el-option label="已派发待整改" value="DISPATCHED" />
-          <el-option label="待主管/合规复核" value="PENDING_REVIEW" />
-          <el-option label="驳回重改" value="REJECTED_REOPEN" />
-          <el-option label="已复核闭环" value="CLOSED" />
-        </el-select>
-        <el-input
-          v-model="alertFilters.target_entity_key"
-          placeholder="按款号 / SKU / 单号检索"
-          clearable
-          style="width: 220px"
-          @keyup.enter="handleAlertSearch"
-        >
-          <template #prefix>
-            <el-icon><Search /></el-icon>
-          </template>
-        </el-input>
-        <el-checkbox v-model="alertFilters.active_only" @change="handleAlertSearch">
-          仅看未闭环
-        </el-checkbox>
-        <el-checkbox v-model="alertFilters.overdue_only" @change="handleAlertSearch">
-          仅看已超期
-        </el-checkbox>
-        <el-button plain :icon="Refresh" @click="fetchAlerts">刷新列表</el-button>
-      </div>
-
-      <el-alert v-if="alertsError" :title="alertsError" type="error" show-icon style="margin-bottom: 12px" />
+      <el-alert v-if="alertsError" :title="alertsError" type="error" show-icon style="margin-bottom: 14px" />
 
       <el-table
         v-loading="loadingAlerts"
-        :data="alertRows"
-        size="small"
+        :data="sortedAlertRows"
         row-key="ticket_no"
         data-testid="cockpit-alerts-table"
       >
-        <el-table-column label="级别与 SLA" width="235">
+        <el-table-column label="等级" width="216">
           <template #default="{ row }">
             <SlaCountdownBadge
               :severity-level="row.severity_level"
@@ -938,63 +887,66 @@ onMounted(() => {
             />
           </template>
         </el-table-column>
-        <el-table-column label="工单 / 规则" width="205">
+
+        <el-table-column label="异常事项" min-width="300">
           <template #default="{ row }">
             <div class="cell-stack">
-              <strong class="aj-mono">{{ row.ticket_no }}</strong>
-              <span class="aj-section-sub">
-                {{ row.rule_code }} · {{ row.dept_name }}
-                <template v-if="row.hit_count > 1"> · ×{{ row.hit_count }}</template>
+              <span class="alert-summary-main">{{ row.error_summary }}</span>
+              <span class="alert-summary-meta">
+                {{ row.dept_name }} · <span class="aj-mono">{{ row.target_entity_key }}</span> ·
+                <span class="aj-num">{{ formatHumanTime(row.created_at) }}</span>
               </span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="异常摘要与对象" min-width="260">
+
+        <el-table-column label="渠道" width="112">
           <template #default="{ row }">
-            <div class="cell-stack">
-              <div class="summary-line">
-                <AjChannelChip
-                  v-if="extractChannelCode(row)"
-                  :channel="extractChannelCode(row)"
-                  size="sm"
-                />
-                <span>{{ row.error_summary }}</span>
-              </div>
-              <span class="aj-section-sub">
-                对象：<code class="aj-mono">{{ row.target_entity_key }}</code>
+            <AjChannelChip
+              v-if="extractChannelCode(row)"
+              :channel="extractChannelCode(row)"
+              size="sm"
+            />
+            <span v-else class="aj-section-sub">全渠道</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="负责人" width="176">
+          <template #default="{ row }">
+            <div class="assignee-stack">
+              <span class="assignee-cell">
+                <span class="aj-avatar-xs">{{ (row.resp_user_name || '责').slice(0, 1) }}</span>
+                <span>{{ row.resp_user_name || '待指派' }}</span>
               </span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="责任人" width="128">
-          <template #default="{ row }">
-            <span class="assignee-cell">
-              <span class="aj-avatar-xs">{{ (row.resp_user_name || '责').slice(0, 1) }}</span>
-              <span>{{ row.resp_user_name || `UID#${row.assignee_user_id}` }}</span>
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="136" align="center">
-          <template #default="{ row }">
-            <div class="cell-stack" style="align-items: center">
               <StatusBadge
                 :status="statusToBadge(row.ticket_status)"
                 :label="formatAlertStatusLabel(row.ticket_status)"
               />
-              <StatusBadge v-if="row.gm_supervised_flag" status="danger" label="已督办" />
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="136" fixed="right" align="right">
+
+        <el-table-column label="流转操作" width="210" fixed="right" align="right">
           <template #default="{ row }">
-            <el-button
-              type="primary"
-              size="small"
-              :data-testid="`open-drawer-btn-${row.ticket_no}`"
-              @click="openSuperviseDrawer(row)"
-            >
-              督办 / 双签
-            </el-button>
+            <div class="row-actions">
+              <button
+                v-if="getSourceFlow(row)"
+                type="button"
+                class="aj-flow-link"
+                :data-testid="`alert-source-flow-${row.ticket_no}`"
+                @click="goToFlow(getSourceFlow(row)!.path, getSourceFlow(row)!.query)"
+              >
+                {{ getSourceFlow(row)!.label }} ↗
+              </button>
+              <el-button
+                type="primary"
+                plain
+                :data-testid="`open-drawer-btn-${row.ticket_no}`"
+                @click="openSuperviseDrawer(row)"
+              >
+                督办
+              </el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -1011,10 +963,6 @@ onMounted(() => {
       </div>
     </section>
 
-    <footer v-if="overview?.ai_disclaimer" class="disclaimer-footer" data-testid="ai-disclaimer">
-      {{ overview.ai_disclaimer }}
-    </footer>
-
     <AlertSuperviseDrawer
       v-model="drawerVisible"
       :ticket-no="activeTicketNo"
@@ -1025,158 +973,50 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.zone-red-panel {
-  border-left: 3px solid var(--aj-risk-high);
-}
-
-.zone-red-panel__head {
-  margin-bottom: 14px;
-}
-
-.red-title-group {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.red-title-text {
-  font-size: 13.5px;
-  color: var(--aj-ink-2);
-}
-
-.red-title-text strong {
-  color: var(--aj-risk-high-ink);
-}
-
-.red-alert-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-  gap: 12px;
-}
-
-.red-alert-card {
-  padding: 14px 16px;
-  border-radius: var(--aj-r-md);
-  background-color: var(--aj-surface-sunken);
-  border: 1px solid var(--aj-line);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  transition:
-    border-color var(--aj-dur-hover) var(--aj-ease-standard),
-    background-color var(--aj-dur-hover) var(--aj-ease-standard);
-}
-
-.red-alert-card:hover {
-  border-color: rgba(229, 72, 77, 0.35);
-  background-color: var(--aj-surface);
-}
-
-.red-card-top,
-.red-card-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.code-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.red-card-no {
-  font-size: 13px;
-  color: var(--aj-ink);
-}
-
-.red-card-summary {
-  font-size: 13.5px;
-  color: var(--aj-ink);
-  line-height: 1.5;
-}
-
-.red-card-assignee,
-.assignee-cell {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--aj-ink-2);
-}
-
-.aj-avatar-xs {
-  width: 24px;
-  height: 24px;
-  border-radius: var(--aj-r-full);
-  background-color: var(--aj-hero);
-  color: var(--aj-on-hero);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.zone-clear-panel {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 14px 20px;
-}
-
 .dept-cell {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  color: var(--aj-ink);
+}
+
+.dept-name--total,
+.dept-num--total {
+  font-weight: 600;
   color: var(--aj-ink);
 }
 
 .risk-stack-cell {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
-.risk-pills-row {
+.risk-meta-line {
   display: flex;
   align-items: center;
-  gap: 5px;
-}
-
-.risk-chip {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: var(--aj-r-full);
-}
-
-.risk-chip.is-red {
-  background: var(--aj-risk-high-tint);
-  color: var(--aj-risk-high-ink);
-}
-
-.risk-chip.is-amber {
-  background: var(--aj-sun-tint);
-  color: var(--aj-sun-ink);
-}
-
-.risk-chip.is-blue {
-  background: var(--aj-cobalt-tint);
-  color: var(--aj-cobalt-ink);
-}
-
-.risk-chip.is-zero {
-  background: var(--aj-surface-sunken);
+  gap: 6px;
+  font-size: 12px;
   color: var(--aj-ink-3);
-  font-weight: 400;
+}
+
+.risk-text.is-red {
+  color: var(--aj-risk-high-ink);
+  font-weight: 500;
+}
+
+.risk-text.is-amber {
+  color: var(--aj-sun-ink);
+  font-weight: 500;
+}
+
+.risk-text.is-blue {
+  color: var(--aj-cobalt-ink);
+  font-weight: 500;
+}
+
+.risk-sep {
+  color: var(--aj-line-strong);
 }
 
 .risk-bar-track {
@@ -1219,65 +1059,27 @@ onMounted(() => {
 }
 
 .trend-pct {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--aj-ink);
+  min-width: 44px;
 }
 
-.cockpit-aside {
+.cockpit-chart-card {
   display: flex;
   flex-direction: column;
-  gap: var(--aj-gap);
+  justify-content: space-between;
+  gap: 16px;
 }
 
-.aside-warn-ic {
-  color: var(--aj-risk-high);
-  width: 16px;
-  height: 16px;
-  font-size: 16px;
-  flex-shrink: 0;
-}
-
-.summary-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.summary-row-btn {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 12px 14px;
-  border-radius: var(--aj-r-md);
-  border: 1px solid var(--aj-line);
-  background-color: var(--aj-surface-sunken);
-  text-align: left;
-  cursor: pointer;
-  width: 100%;
-  transition:
-    background-color var(--aj-dur-hover) var(--aj-ease-standard),
-    border-color var(--aj-dur-hover) var(--aj-ease-standard),
-    transform var(--aj-dur-hover) var(--aj-ease-standard);
-}
-
-.summary-row-btn:hover {
-  background-color: var(--aj-surface);
-  border-color: var(--aj-line-strong);
-  transform: translateY(-1px);
-}
-
-.summary-row-top {
+.report-quick-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-.summary-row-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--aj-ink);
+  padding-top: 14px;
+  border-top: 1px solid var(--aj-grid);
+  flex-wrap: wrap;
 }
 
 .feed-title-wrap {
@@ -1287,12 +1089,35 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
-.filter-bar {
+.filter-popover-body {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.filter-popover-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.filter-popover-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--aj-ink-2);
+}
+
+.filter-popover-checks {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
+  gap: 16px;
+}
+
+.filter-popover-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid var(--aj-grid);
 }
 
 .cell-stack {
@@ -1301,35 +1126,69 @@ onMounted(() => {
   gap: 4px;
 }
 
-.summary-line {
+.alert-summary-main {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--aj-ink);
+  line-height: 1.5;
+}
+
+.alert-summary-meta {
+  font-size: 12px;
+  color: var(--aj-ink-3);
+}
+
+.assignee-stack {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.assignee-cell {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
+  font-size: 13px;
   color: var(--aj-ink);
+}
+
+.aj-avatar-xs {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--aj-r-full);
+  background-color: var(--aj-hero);
+  color: var(--aj-on-hero);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
 .pager-bar {
   display: flex;
   justify-content: flex-end;
-  margin-top: 14px;
-}
-
-.disclaimer-footer {
-  font-size: 12px;
-  color: var(--aj-ink-3);
-  padding: 2px 4px;
+  margin-top: 16px;
 }
 
 :deep(.matrix-total-row) {
-  background-color: var(--aj-surface-sunken) !important;
-  font-weight: 600;
+  background-color: var(--aj-surface-sunken);
 }
 
 :deep(.matrix-selected-row) {
-  background-color: var(--aj-cobalt-tint) !important;
+  background-color: var(--aj-cobalt-tint);
 }
 
 :deep(.matrix-highlighted-row) {
-  background-color: var(--aj-sun-tint) !important;
+  background-color: rgba(45, 91, 255, 0.04);
 }
 </style>

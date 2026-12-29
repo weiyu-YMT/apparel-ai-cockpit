@@ -93,7 +93,6 @@ function openModule(path: string): void {
     <AjPageHeader
       :title="pageHeading"
       :subtitle="subtitleText"
-      :page-id="typeof route.meta.pageId === 'string' ? route.meta.pageId : ''"
     >
       <template #meta>
         <StatusBadge
@@ -289,7 +288,7 @@ function openModule(path: string): void {
 }
 
 .module-card__id {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--aj-cobalt-ink);
 }

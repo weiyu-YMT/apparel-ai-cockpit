@@ -1,11 +1,12 @@
 /* ==========================================================================
- * Atelier Jewel v2 — Design System Tokens & Core Primitives
- * Authoritative source: docs/design-system/DESIGN.md & tokens.css
+ * Atelier Jewel v3 — Design System Tokens & Core Primitives
+ * Color palette preserved 100%; upgraded typography (Latin-first variable fonts),
+ * strict 5-step type scale, and airy 8pt spatial rhythm.
  * Strict motion policy: NEVER use `transition: all`; honor prefers-reduced-motion.
  * ========================================================================== */
 
 :root {
-  /* 1. 中性骨架 (Neutral Skeleton) */
+  /* 1. 中性骨架 (Neutral Skeleton — Preserved 100%) */
   --aj-canvas: #eceae6;
   --aj-surface: #ffffff;
   --aj-surface-sunken: #f6f5f2;
@@ -14,6 +15,7 @@
   --aj-ink-2: #5f5a53;
   --aj-ink-3: #78736b;
   --aj-line: #e6e3de;
+  --aj-line-subtle: #ece9e4;
   --aj-line-strong: #d6d2cb;
   --aj-grid: #efede9;
   --aj-hero: #1c1d1f;
@@ -63,39 +65,46 @@
   --aj-ch-wechat-chip: var(--aj-cobalt);
   --aj-ch-xhs-chip: var(--aj-violet-ink);
 
-  /* 4. 字体层级 */
+  /* 4. 字体层级（Latin-first variable fonts -> CJK; strict 5-step scale） */
   --aj-font-sans:
-    'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', -apple-system, 'Segoe UI', sans-serif;
+    'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', 'Inter Variable', 'Inter', -apple-system,
+    BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC', sans-serif;
   --aj-font-num:
-    'SF Pro Display', 'Segoe UI Variable Display', -apple-system, 'PingFang SC', sans-serif;
+    'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', 'Inter Variable', 'Inter', -apple-system,
+    'PingFang SC', sans-serif;
   --aj-font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-  --aj-fs-kpi-hero: 34px;
-  --aj-fs-kpi: 30px;
-  --aj-fs-page: 24px;
-  --aj-fs-card: 16px;
+  /* Strict 5-step scale (min size = 12px) */
+  --aj-fs-kpi-hero: 36px;
+  --aj-fs-kpi: 32px;
+  --aj-fs-page: 22px;
+  --aj-fs-card: 15px;
   --aj-fs-body: 14px;
   --aj-fs-label: 13px;
   --aj-fs-caption: 12px;
 
-  /* 5. 间距与尺寸 */
+  /* 5. 8pt 间距与舒展呼吸尺度 */
   --aj-sp-1: 4px;
   --aj-sp-2: 8px;
   --aj-sp-3: 12px;
   --aj-sp-4: 16px;
   --aj-sp-5: 20px;
   --aj-sp-6: 24px;
+  --aj-sp-7: 28px;
   --aj-sp-8: 32px;
+  --aj-sp-9: 36px;
   --aj-sp-10: 40px;
 
   --aj-sidebar-w: 68px;
-  --aj-page-pad: 32px;
-  --aj-gap: 16px;
-  --aj-card-pad: 20px;
-  --aj-row: 52px;
-  --aj-row-compact: 44px;
+  --aj-topbar-h: 64px;
+  --aj-page-pad: 32px 36px 44px;
+  --aj-section-gap: 24px;
+  --aj-gap: 20px;
+  --aj-card-pad: 24px 28px;
+  --aj-row: 56px;
+  --aj-row-compact: 48px;
   --aj-control-h: 36px;
-  --aj-control-h-sm: 30px;
+  --aj-control-h-sm: 32px;
 
   /* 6. 圆角 */
   --aj-r-xs: 4px;
@@ -142,9 +151,11 @@ body {
   color: var(--aj-ink);
   font-family: var(--aj-font-sans);
   font-size: var(--aj-fs-body);
-  line-height: 1.57;
+  font-weight: 400;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 :focus-visible {
@@ -154,7 +165,7 @@ body {
 }
 
 /* ==========================================================================
- * Reusable Layout & Surface Utilities
+ * Reusable Layout & Surface Utilities (8pt Breathing Rhythm)
  * ========================================================================== */
 
 .aj-page {
@@ -163,7 +174,7 @@ body {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--aj-gap);
+  gap: var(--aj-section-gap);
 }
 
 .aj-card,
@@ -192,22 +203,37 @@ body {
 
 .aj-grid-main-aside {
   display: grid;
-  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
-  gap: var(--aj-gap);
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+  gap: var(--aj-section-gap);
 }
 
 .aj-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--aj-gap);
+  gap: var(--aj-section-gap);
+}
+
+.aj-master-detail {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: var(--aj-section-gap);
+  align-items: start;
+}
+
+.aj-toolbar-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .aj-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--aj-sp-3);
-  margin-bottom: var(--aj-sp-3);
+  gap: var(--aj-sp-4);
+  margin-bottom: var(--aj-sp-4);
   flex-wrap: wrap;
 }
 
@@ -215,25 +241,90 @@ body {
   margin: 0;
   font-size: var(--aj-fs-card);
   font-weight: 600;
+  letter-spacing: -0.01em;
   line-height: 1.4;
   color: var(--aj-ink);
 }
 
 .aj-section-sub {
   font-size: var(--aj-fs-caption);
+  font-weight: 400;
   color: var(--aj-ink-3);
+  line-height: 1.4;
 }
 
-/* 等宽数字（指标/金额/百分比）—— 禁用代码等宽字体展示金额 */
+/* 等宽数字（指标/金额/百分比）—— Plus Jakarta Sans / Inter Tabular Figures */
 .aj-num {
   font-family: var(--aj-font-num);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 
 /* 技术哈希/Trace ID 专用等宽字体 */
 .aj-mono {
   font-family: var(--aj-font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+ * Cross-Page Flow Link & Collapsible Insight Bar (Atelier Jewel v3)
+ * ========================================================================== */
+
+.aj-flow-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--aj-r-full);
+  background-color: transparent;
+  color: var(--aj-ink-2);
+  font-family: var(--aj-font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--aj-dur-hover) var(--aj-ease-standard),
+    color var(--aj-dur-hover) var(--aj-ease-standard),
+    transform var(--aj-dur-hover) var(--aj-ease-standard);
+}
+
+.aj-flow-link:hover {
+  background-color: var(--aj-surface-sunken);
+  color: var(--aj-hero);
+}
+
+.aj-flow-link--accent {
+  color: var(--aj-cobalt-ink);
+}
+
+.aj-flow-link--accent:hover {
+  background-color: var(--aj-cobalt-tint);
+  color: var(--aj-cobalt-ink);
+}
+
+.aj-collapsible-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+  padding: 10px 18px;
+  border-radius: 12px;
+  background-color: var(--aj-surface);
+  border: 1px solid var(--aj-line);
+  box-shadow: var(--aj-e1);
+  color: var(--aj-ink-2);
+  font-size: var(--aj-fs-label);
+  line-height: 1.5;
+}
+
+.aj-collapsible-bar--sunken {
+  background-color: var(--aj-surface-sunken);
+  box-shadow: none;
 }
 
 /* ==========================================================================
@@ -247,9 +338,9 @@ body {
   height: 24px;
   padding: 0 10px;
   border-radius: var(--aj-r-full);
-  font-size: var(--aj-fs-label);
+  font-size: var(--aj-fs-caption);
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.4;
   white-space: nowrap;
 }
 
@@ -474,6 +565,16 @@ body {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .aj-grid-main-aside {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 1024px) {
+  :root {
+    --aj-page-pad: 20px;
+    --aj-card-pad: 20px;
+  }
+  .aj-master-detail {
     grid-template-columns: 1fr;
   }
 }

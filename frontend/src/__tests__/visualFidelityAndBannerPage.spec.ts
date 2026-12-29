@@ -114,7 +114,7 @@ describe('DEV-026 PAGE-008 原图WORM留档/色差叠影审核 (API-018/019) & P
     document.body.innerHTML = ''
   })
 
-  it('PAGE-008 ARCHIVE_RAW: 未留档原图触发 42213 前置红线拦截并锁定放行；上传原图至 raw-vault 后展示不可篡改 SHA-256 锁标', async () => {
+  it('PAGE-008 ARCHIVE_RAW: 未留档原图触发 42213 前置红线拦截并锁定放行；抽屉上传原图后右上角展示「原图已锁定 ⓘ」气泡', async () => {
     const authStore = useAuthStore()
     authStore.token = 'jwt-designer'
     authStore.user = makeDesignerUser()
@@ -188,20 +188,24 @@ describe('DEV-026 PAGE-008 原图WORM留档/色差叠影审核 (API-018/019) & P
         expect(wrapper.find('[data-testid="visual-color-fidelity-pane"]').exists()).toBe(true)
       })
 
-      // 1. 未归档实拍原图时：展示缺失前置警示 + 锁定【通过放行】按钮
+      // 1. 未归档实拍原图时：展示缺失前置提示 + 锁定【通过保真审核】按钮
       expect(wrapper.find('[data-testid="raw-missing-badge"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="raw-prereq-warning"]').exists()).toBe(true)
       const passBtn = wrapper.find('[data-testid="audit-pass-btn"]').element as HTMLButtonElement
       expect(passBtn.disabled).toBe(true)
 
-      // 2. 直接触发白底图流水线 -> 展示 42213 前置红线拦截横幅
+      // 2. 打开「素材与裁切库」抽屉，直接触发白底图流水线 -> 展示 42213 前置红线拦截提示
+      await wrapper.find('[data-testid="open-studio-assets-drawer-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="run-white-bg-btn"]').exists()).toBe(true)
+      })
       await wrapper.find('[data-testid="run-white-bg-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="visual-42213-banner"]').exists()).toBe(true)
       })
       expect(wrapper.find('[data-testid="visual-42213-banner"]').text()).toContain('42213')
 
-      // 3. 上传实拍原图至 raw-vault -> 展示 SHA-256 WORM 锁标与保险库 URL
+      // 3. 在抽屉内上传实拍原图至 raw-vault -> 右上角「原图已锁定 ⓘ」气泡内收纳指纹与归档位置
       const fidelityPane = wrapper.findComponent(VisualColorFidelityPane)
       const fakeRawFile = new File([new Uint8Array([137, 80, 78, 71])], 'studio_raw.png', {
         type: 'image/png',
@@ -211,8 +215,9 @@ describe('DEV-026 PAGE-008 原图WORM留档/色差叠影审核 (API-018/019) & P
 
       await vi.waitFor(() => {
         expect(archiveSpy).toHaveBeenCalledWith('SPU-2026AW-088', fakeRawFile, 1)
-        expect(wrapper.find('[data-testid="raw-sha256-badge"]').exists()).toBe(true)
+        expect(wrapper.find('[data-testid="raw-lock-popover-trigger"]').exists()).toBe(true)
       })
+      expect(wrapper.find('[data-testid="raw-lock-popover-trigger"]').text()).toContain('原图已锁定')
       expect(wrapper.find('[data-testid="raw-sha256-badge"]').text()).toContain('a1b2c3d4e5f6')
       expect(wrapper.find('[data-testid="raw-vault-url-text"]').text()).toContain(
         's3://raw-vault/SPU-2026AW-088/v1_raw.png',
@@ -336,6 +341,9 @@ describe('DEV-026 PAGE-008 原图WORM留档/色差叠影审核 (API-018/019) & P
 
       // 2. 光影基准配置保存 (SET_BENCHMARK)
       await wrapper.find('[data-testid="toggle-benchmark-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="save-benchmark-btn"]').exists()).toBe(true)
+      })
       await wrapper.find('[data-testid="save-benchmark-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(auditSpy).toHaveBeenCalledTimes(1)
@@ -350,7 +358,7 @@ describe('DEV-026 PAGE-008 原图WORM留档/色差叠影审核 (API-018/019) & P
         }),
       )
 
-      // 3. 测算返回 ΔE=5.42 (>2.50) & SSIM=0.9410 (<0.98) -> 红灯超标横幅 + 强锁【通过放行】按钮
+      // 3. 测算返回 ΔE=5.42 (>2.50) & SSIM=0.9410 (<0.98) -> 红灯超标横幅 + 强锁【通过保真审核】按钮
       await wrapper.find('[data-testid="audit-evaluate-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="color-fidelity-violation-banner"]').exists()).toBe(true)
@@ -360,7 +368,7 @@ describe('DEV-026 PAGE-008 原图WORM留档/色差叠影审核 (API-018/019) & P
       const passBtn = wrapper.find('[data-testid="audit-pass-btn"]').element as HTMLButtonElement
       expect(passBtn.disabled).toBe(true)
 
-      // 4. 驳回返修并触发 CHK-032 红灯工单 + degraded_to_manual 人工核对清单
+      // 4. 退回重修并触发 CHK-032 红灯工单 + degraded_to_manual 人工核对清单
       wrapper.vm.auditComment = '驼色偏白且袖口纹理糊化，退回设计师重修'
       await wrapper.find('[data-testid="audit-reject-red-btn"]').trigger('click')
       await vi.waitFor(() => {
@@ -389,7 +397,7 @@ describe('DEV-026 PAGE-008 原图WORM留档/色差叠影审核 (API-018/019) & P
     }
   })
 
-  it('PAGE-010 Tab 5 BANNER_LINK: 四渠道首页海报死链巡检触发 CHK-017、反爬降级渲染《视觉装修岗每日巡店打卡单》且零成本泄漏', async () => {
+  it('PAGE-010 线上巡店 -> 首页海报检测: 四渠道首页海报死链巡检触发 CHK-017、反爬降级渲染《视觉装修岗每日巡店打卡单》且零成本泄漏', async () => {
     const authStore = useAuthStore()
     authStore.token = 'jwt-designer'
     authStore.user = makeDesignerUser()
@@ -497,7 +505,7 @@ describe('DEV-026 PAGE-008 原图WORM留档/色差叠影审核 (API-018/019) & P
     })
 
     try {
-      // 切换至 Tab 5 首页海报死链巡检
+      // 切换至线上巡店 -> 首页海报检测
       wrapper.vm.activeTab = 'bannerPatrol'
       await nextTick()
 
@@ -507,7 +515,7 @@ describe('DEV-026 PAGE-008 原图WORM留档/色差叠影审核 (API-018/019) & P
       })
 
       expect(wrapper.find('[data-testid="banner-http-2"]').text()).toContain('HTTP 404')
-      expect(wrapper.find('[data-testid="banner-result-2"]').text()).toContain('DEAD_LINK')
+      expect(wrapper.find('[data-testid="banner-result-2"]').text()).toContain('链接失效')
 
       // 触发即时 BANNER_LINK 巡检 -> 展示 CHK-017 工单 + 反爬降级《视觉装修岗每日巡店打卡单》
       await wrapper.find('[data-testid="run-banner-patrol-btn"]').trigger('click')
@@ -613,15 +621,18 @@ describe('DEV-026 PAGE-008 原图WORM留档/色差叠影审核 (API-018/019) & P
     })
 
     try {
-      // Step 1: SET_BENCHMARK v1 -> v2
+      // Step 1: 打开基准与裁切抽屉 -> SET_BENCHMARK v1 -> v2
       await wrapper.find('[data-testid="toggle-benchmark-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="save-benchmark-btn"]').exists()).toBe(true)
+      })
       await wrapper.find('[data-testid="save-benchmark-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(auditSpy).toHaveBeenCalledTimes(1)
       })
       expect(auditSpy.mock.calls[0]?.[0]?.version).toBe(1)
 
-      // Step 2: ARCHIVE_RAW v2 -> v3（应携带 version=2 并清除旧 v2 lastAuditResp，不滞留旧指标/旧版本）
+      // Step 2: ARCHIVE_RAW v2 -> v3（应携带 version=2 并清除旧 v2 lastAuditResp，不滞留旧指标）
       const rawFile = new File([new Uint8Array([1, 2, 3])], 'raw.png', { type: 'image/png' })
       wrapper.vm.selectedRawFile = rawFile
       await wrapper.find('[data-testid="archive-raw-upload-btn"]').trigger('click')
@@ -630,7 +641,7 @@ describe('DEV-026 PAGE-008 原图WORM留档/色差叠影审核 (API-018/019) & P
       })
       expect(wrapper.find('[data-testid="color-fidelity-violation-banner"]').exists()).toBe(false)
 
-      // Step 3: measureUploadWhiteBg 必须发送最新 version=3（绝非滞留的 2！）
+      // Step 3: measureUploadWhiteBg 必须发送最新 version=3
       const wbFile = new File([new Uint8Array([4, 5, 6])], 'wb.png', { type: 'image/png' })
       wrapper.vm.selectedWhiteBgFile = wbFile
       await wrapper.find('[data-testid="measure-upload-btn"]').trigger('click')

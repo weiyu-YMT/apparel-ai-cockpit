@@ -38,12 +38,12 @@ function goPrev(): void {
     <div class="aj-card forbidden-card">
       <span class="aj-pill aj-pill--danger forbidden-badge">
         <el-icon><Lock /></el-icon>
-        <span>HTTP 403 · 访问已拦截</span>
+        <span>访问权限受限</span>
       </span>
 
-      <h1 class="forbidden-card__title">无权访问当前视图</h1>
+      <h1 class="forbidden-card__title">无权访问当前页面</h1>
       <p class="forbidden-card__desc">
-        您当前岗位角色无权访问该视图（如需跨组协办请联系系统管理员分配角色权限）。
+        您当前岗位角色暂未开通该视图权限，如需跨组协作请联系系统管理员配置角色。
       </p>
 
       <dl class="forbidden-meta">

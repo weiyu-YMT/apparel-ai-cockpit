@@ -1,23 +1,27 @@
 <script setup lang="ts">
-import { computed, getCurrentInstance, ref } from 'vue'
+import { computed, ref } from 'vue'
 import AjPageHeader from '@/components/AjPageHeader.vue'
 import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import OpsKnowledgeAndBenchmarkPanel from '@/components/OpsKnowledgeAndBenchmarkPanel.vue'
 import OpsReviewClusterPanel from '@/components/OpsReviewClusterPanel.vue'
 import OpsWorkProgressPanel from '@/components/OpsWorkProgressPanel.vue'
 import { useAuthStore } from '@/stores/authStore'
+import { useCrossPageFlow } from '@/utils/crossPageFlows'
 
 const authStore = useAuthStore()
+const { readFlowQuery } = useCrossPageFlow()
 
 const canReadReviews = computed<boolean>(() =>
   authStore.hasPerm(['ops:reviews:analyze', 'ops:reviews:read']),
 )
 const canWriteProgress = computed<boolean>(() => authStore.hasPerm('ops:knowledge:write'))
 
+const flowQuery = readFlowQuery()
+const initialKeyword = ref<string>(flowQuery.spu || flowQuery.keyword || '')
+
 function resolveInitialTab(): 'reviews' | 'progress' | 'knowledge' {
-  const inst = getCurrentInstance()
-  const rawTab = inst?.appContext.config.globalProperties?.$route?.query?.tab
-  if (rawTab === 'knowledge') {
+  const rawTab = flowQuery.tab
+  if (rawTab === 'knowledge' || rawTab === 'benchmark') {
     return 'knowledge'
   }
   if (rawTab === 'progress' && canWriteProgress.value) {
@@ -34,12 +38,12 @@ const activeTab = ref<'reviews' | 'progress' | 'knowledge'>(resolveInitialTab())
 const tabOptions = computed<AjSegmentedOption[]>(() => {
   const opts: AjSegmentedOption[] = []
   if (canReadReviews.value) {
-    opts.push({ value: 'reviews', label: '三渠道脱敏评价聚类', testId: 'page012-tab-reviews' })
+    opts.push({ value: 'reviews', label: '本品评价', testId: 'page012-tab-reviews' })
   }
   if (canWriteProgress.value) {
-    opts.push({ value: 'progress', label: '周月工作进度汇报', testId: 'page012-tab-progress' })
+    opts.push({ value: 'progress', label: '工作进度', testId: 'page012-tab-progress' })
   }
-  opts.push({ value: 'knowledge', label: '竞品差评对标与知识中台', testId: 'page012-tab-knowledge' })
+  opts.push({ value: 'knowledge', label: '竞品对标与知识库', testId: 'page012-tab-knowledge' })
   return opts
 })
 
@@ -51,27 +55,36 @@ defineExpose({
 <template>
   <div class="aj-page ops-insight-page" data-testid="ops-insight-progress-page">
     <AjPageHeader
-      title="评价洞察、工作进度与知识中台"
-      subtitle="入库前 100% 脱敏买家隐私信息，联动三渠道七维评价情感聚类、周月进度督办 (CHK-013) 与高频异常 SOP 沉淀 (CHK-014)"
-      page-id="PAGE-012"
-      badge="红线 #1 PII 脱敏"
+      title="评价洞察与知识库"
+      status-pill="隐私自动脱敏"
+      status-tone="info"
+      subtitle="入库前自动掩码买家昵称、手机号与收货地址，聚合多渠道七维评价体验、周月进度汇报与可复用经验库"
     >
       <template #actions>
         <AjSegmented
           v-model="activeTab"
           :options="tabOptions"
           tone="dark"
-          aria-label="运营洞察与知识中台切换"
+          aria-label="运营洞察与知识库切换"
           data-testid="page012-tabs"
         />
       </template>
     </AjPageHeader>
 
-    <OpsReviewClusterPanel v-if="canReadReviews && activeTab === 'reviews'" />
+    <OpsReviewClusterPanel
+      v-if="canReadReviews && activeTab === 'reviews'"
+      :initial-keyword="initialKeyword"
+    />
 
-    <OpsWorkProgressPanel v-else-if="canWriteProgress && activeTab === 'progress'" />
+    <OpsWorkProgressPanel
+      v-else-if="canWriteProgress && activeTab === 'progress'"
+      :initial-keyword="initialKeyword"
+    />
 
-    <OpsKnowledgeAndBenchmarkPanel v-else-if="activeTab === 'knowledge'" />
+    <OpsKnowledgeAndBenchmarkPanel
+      v-else-if="activeTab === 'knowledge'"
+      :initial-keyword="initialKeyword"
+    />
   </div>
 </template>
 
@@ -79,6 +92,6 @@ defineExpose({
 .ops-insight-page {
   display: flex;
   flex-direction: column;
-  gap: var(--aj-gap);
+  gap: var(--aj-section-gap);
 }
 </style>

@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { Delete, Download, Edit, Plus, Refresh, Upload, WarningFilled } from '@element-plus/icons-vue'
+import {
+  ArrowDown,
+  Delete,
+  Edit,
+  Plus,
+  Refresh,
+  Upload,
+  WarningFilled,
+} from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { triggerBrowserBlobDownload } from '@/api/products'
 import {
@@ -21,6 +29,7 @@ import ExcelImportDrawer, { type ExcelImportOutcome } from '@/components/ExcelIm
 import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/authStore'
+import { formatHumanTime, useCrossPageFlow } from '@/utils/crossPageFlows'
 
 interface CompetitorDraftRow {
   record_id: string
@@ -35,6 +44,8 @@ interface CompetitorDraftRow {
 }
 
 const authStore = useAuthStore()
+const { goToFlow } = useCrossPageFlow()
+
 const canReadCompetitor = computed<boolean>(() =>
   authStore.hasPerm(['reports:competitor:generate', 'reports:sales:read']),
 )
@@ -46,6 +57,8 @@ const loading = ref<boolean>(false)
 const loadError = ref<string>('')
 const report = ref<CompetitorReportResponse | null>(null)
 const highlightedRefId = ref<string>('')
+const sourceLedgerExpanded = ref<boolean>(false)
+const suggestionsExpanded = ref<boolean>(false)
 
 const importVisible = ref<boolean>(false)
 const manualDrawerVisible = ref<boolean>(false)
@@ -100,7 +113,7 @@ const displayMatrix = computed<CompetitorMatrixItem[]>(() => {
     brand_code: item.brand_code,
     shop_name: item.shop_name,
     collection_status: 'NOT_COLLECTED',
-    status_label: '当期未采集，暂不臆造结论',
+    status_label: '当期未采集，暂不外推结论',
     new_spu_cnt: null,
     avg_price: null,
     price_band: '',
@@ -143,6 +156,27 @@ const observedPriceBand = computed<string>(() => {
 const activeSourceRef = computed(
   () => report.value?.data_source_refs.find((r) => r.record_id === highlightedRefId.value) ?? null,
 )
+
+const adviceHeadline = computed<string>(() => {
+  const raw =
+    report.value?.ai_action_advice ||
+    report.value?.ai_response_suggestions[0]?.title ||
+    '基于实采白名单店铺数据生成应对策略'
+  return raw.length > 78 ? `${raw.slice(0, 78)}…` : raw
+})
+
+function formatAvgPrice(raw: string | null | undefined): string {
+  if (!raw) return '—'
+  const num = Number(raw)
+  if (!Number.isFinite(num)) {
+    return `¥${raw}`
+  }
+  const hasDecimals = Math.abs(num - Math.round(num)) > 0.001
+  return `¥${num.toLocaleString('zh-CN', {
+    minimumFractionDigits: hasDecimals ? 1 : 0,
+    maximumFractionDigits: hasDecimals ? 2 : 0,
+  })}`
+}
 
 function shopSparkData(shop: CompetitorMatrixItem): number[] {
   const base = Math.max(8, shop.new_spu_cnt ?? 12)
@@ -204,7 +238,7 @@ async function uploadCompetitorExcelHandler(file: File): Promise<ExcelImportOutc
     )
     report.value = data
     return {
-      successSummary: `竞品周/月报生成完成：${data.period_code} 已采集 ${data.covered_shops.length}/5 家（未采集 ${data.missing_shops.length} 家已防幻觉留白）`,
+      successSummary: `竞品周/月报生成完成：${data.period_code} 已实采 ${data.covered_shops.length}/5 家`,
       errors: [],
     }
   } catch (err: unknown) {
@@ -318,9 +352,7 @@ async function handleSubmitManual(): Promise<void> {
     manualDirty.value = false
     unsavedGuard.clearSavedDraft()
     manualDrawerVisible.value = false
-    ElMessage.success(
-      `五大竞品分析完成：已采集 ${data.covered_shops.length}/5 家，缺失 ${data.missing_shops.length} 家已防幻觉留白`,
-    )
+    ElMessage.success(`五大竞品分析完成：已实采 ${data.covered_shops.length}/5 家`)
   } catch (err: unknown) {
     manualError.value = err instanceof Error ? err.message : '生成五大竞品分析周/月报失败'
   } finally {
@@ -330,12 +362,19 @@ async function handleSubmitManual(): Promise<void> {
 
 function handleTraceSourceRecord(refId: string): void {
   highlightedRefId.value = refId
+  sourceLedgerExpanded.value = true
 }
 
 function priorityBadgeStatus(priority: string): BadgeStatus {
   if (priority === 'HIGH') return 'danger'
   if (priority === 'MEDIUM') return 'warning'
   return 'info'
+}
+
+function handleMoreCommand(cmd: string): void {
+  if (cmd === 'template') {
+    void handleDownloadTemplate()
+  }
 }
 
 onMounted(() => {
@@ -358,77 +397,111 @@ defineExpose({
 
 <template>
   <section class="competitor-panel" data-testid="competitor-report-panel">
-    <!-- 顶部周期筛选与操作工具栏 -->
-    <div class="aj-panel toolbar-panel">
-      <div class="toolbar-row">
-        <div class="filter-group">
-          <el-radio-group
-            v-model="filters.period_type"
-            size="small"
-            data-testid="competitor-period-type"
-            @change="handlePeriodTypeChange"
+    <!-- 简洁内联筛选与操作条（无多余工具白卡） -->
+    <div class="competitor-inline-bar">
+      <div class="aj-toolbar-inline">
+        <el-radio-group
+          v-model="filters.period_type"
+          data-testid="competitor-period-type"
+          @change="handlePeriodTypeChange"
+        >
+          <el-radio-button value="WEEKLY">周报</el-radio-button>
+          <el-radio-button value="MONTHLY">月报</el-radio-button>
+        </el-radio-group>
+
+        <el-input
+          v-model="filters.period_code"
+          placeholder="周期 2026-W52"
+          style="width: 148px"
+          data-testid="competitor-period-input"
+          @keyup.enter="fetchSummary"
+        />
+
+        <el-button
+          plain
+          :icon="Refresh"
+          :loading="loading"
+          data-testid="competitor-refresh-btn"
+          @click="fetchSummary"
+        >
+          刷新
+        </el-button>
+
+        <div v-if="report && report.history_periods.length > 0" class="history-pills">
+          <button
+            v-for="p in report.history_periods.slice(0, 4)"
+            :key="p"
+            type="button"
+            class="history-pill aj-num"
+            :class="{ 'is-active': filters.period_code === p }"
+            @click="handlePickHistoryPeriod(p)"
           >
-            <el-radio-button value="WEEKLY">竞品周报</el-radio-button>
-            <el-radio-button value="MONTHLY">竞品月报</el-radio-button>
-          </el-radio-group>
-          <el-input
-            v-model="filters.period_code"
-            size="small"
-            placeholder="周期编码 (如 2026-W52 / 2026-12)"
-            style="width: 175px"
-            data-testid="competitor-period-input"
-            @keyup.enter="fetchSummary"
-          />
-          <el-button
-            size="small"
-            plain
-            :icon="Refresh"
-            :loading="loading"
-            data-testid="competitor-refresh-btn"
-            @click="fetchSummary"
-          >
-            查询刷新
-          </el-button>
+            {{ p }}
+          </button>
         </div>
 
-        <div class="btn-group">
-          <el-button size="small" plain :icon="Download" @click="handleDownloadTemplate">
-            下载模板 (.xlsx)
+        <StatusBadge
+          v-if="report?.degraded_to_manual"
+          status="warning"
+          label="已降级展示实采摘要"
+          data-testid="competitor-degraded-badge"
+        />
+      </div>
+
+      <div class="aj-toolbar-inline">
+        <button
+          type="button"
+          class="aj-flow-link aj-flow-link--accent"
+          data-testid="competitor-goto-benchmark"
+          @click="goToFlow('/ops/insight-progress', { tab: 'benchmark' })"
+        >
+          查看差评对标 →
+        </button>
+
+        <el-button
+          v-if="canGenerateCompetitor"
+          plain
+          :icon="Upload"
+          data-testid="open-competitor-import-btn"
+          @click="importVisible = true"
+        >
+          导入
+        </el-button>
+
+        <el-button
+          v-if="canGenerateCompetitor"
+          type="primary"
+          :icon="Edit"
+          data-testid="open-competitor-manual-btn"
+          @click="openManualDrawer"
+        >
+          录入观测
+        </el-button>
+
+        <el-dropdown trigger="click" @command="handleMoreCommand">
+          <el-button plain>
+            更多 <el-icon class="el-icon--right"><ArrowDown /></el-icon>
           </el-button>
-          <el-button
-            v-if="canGenerateCompetitor"
-            size="small"
-            plain
-            :icon="Upload"
-            data-testid="open-competitor-import-btn"
-            @click="importVisible = true"
-          >
-            导入数据 (.xlsx)
-          </el-button>
-          <el-button
-            v-if="canGenerateCompetitor"
-            size="small"
-            type="primary"
-            :icon="Edit"
-            data-testid="open-competitor-manual-btn"
-            @click="openManualDrawer"
-          >
-            录入观测并生成周/月报
-          </el-button>
-        </div>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="template">下载模板 (.xlsx)</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </div>
 
-    <!-- 4-Card KPI Strip (1 Charcoal Hero + 3 White Cards matching 03-page002-reports-competitors.jpg) -->
+    <!-- 4 张高呼吸感 KPI（直接承载覆盖率与未采集计数，消除冗余横幅） -->
     <div class="aj-kpi-grid">
       <AjKpiCard
         variant="hero"
-        label="白名单覆盖率"
+        label="白名单已实采"
         :value="`${coveredCount} / 5`"
         unit="家"
-        delta="全结论绑定原文 ID"
+        delta="全结论绑定原文证据"
         delta-tone="champagne"
         :spark-data="[3, 4, 4, 5, 4, Math.max(1, coveredCount)]"
+        test-id="competitor-covered-tag"
       />
       <AjKpiCard
         label="实采上新均量"
@@ -444,61 +517,22 @@ defineExpose({
       <AjKpiCard
         label="主力公开均价带"
         :value="observedPriceBand"
-        delta="对齐本牌核心带"
+        delta="对标核心价位"
         delta-tone="up"
       />
       <AjKpiCard
-        label="防幻觉校验"
-        value="100% 通过"
+        label="未采集留白保护"
+        :value="`${missingCount} 家`"
         dot-tone="success"
-        :delta="missingCount > 0 ? `未采集 ${missingCount} 家留白禁臆造` : '5 家白名单全量实采'"
+        :delta="missingCount > 0 ? '缺数不外推臆造' : '5 家白名单全量实采'"
         delta-tone="up"
+        test-id="competitor-missing-tag"
       />
-    </div>
-
-    <!-- 覆盖度与防幻觉规则摘要条 -->
-    <div class="aj-panel coverage-strip" data-testid="competitor-coverage-strip">
-      <div class="coverage-tags">
-        <span class="aj-pill aj-pill--info">白名单固定 5 家（JNBY / AP / 致知 / 麦檬 / moco）</span>
-        <StatusBadge
-          status="success"
-          :label="`当期已采集 ${coveredCount} / 5 家`"
-          data-testid="competitor-covered-tag"
-        />
-        <StatusBadge
-          :status="missingCount > 0 ? 'warning' : 'muted'"
-          :label="`未采集禁幻觉留白 ${missingCount} 家`"
-          data-testid="competitor-missing-tag"
-        />
-        <span v-if="report" class="aj-pill aj-pill--muted aj-num">
-          状态：{{ report.publish_status }} · V{{ report.version }}
-        </span>
-        <StatusBadge
-          v-if="report?.degraded_to_manual"
-          status="warning"
-          label="AI 10s 超时降级 · 已展示原始实采结构化摘要"
-          data-testid="competitor-degraded-badge"
-        />
-      </div>
-
-      <div v-if="report && report.history_periods.length > 0" class="history-pills">
-        <span class="aj-section-sub">历史期次：</span>
-        <button
-          v-for="p in report.history_periods.slice(0, 6)"
-          :key="p"
-          type="button"
-          class="history-pill aj-num"
-          :class="{ 'is-active': filters.period_code === p }"
-          @click="handlePickHistoryPeriod(p)"
-        >
-          {{ p }}
-        </button>
-      </div>
     </div>
 
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
 
-    <!-- 五大竞品白名单卡片矩阵（全部 5 家恒定展示，缺数店铺显式标未采集禁幻觉） -->
+    <!-- 五大竞品极简卡片矩阵（moco 缺数沉底虚线留白） -->
     <div class="competitor-grid" data-testid="competitor-matrix-grid">
       <article
         v-for="shop in displayMatrix"
@@ -509,19 +543,21 @@ defineExpose({
       >
         <header class="shop-card__head">
           <div class="shop-title-wrap">
-            <strong class="shop-brand">{{ shop.shop_name }}</strong>
+            <span class="shop-brand">{{ shop.shop_name }}</span>
             <div class="shop-badges-row">
               <AjChannelChip channel="TMALL" size="sm" />
               <StatusBadge
                 :status="shop.collection_status === 'COLLECTED' ? 'success' : 'warning'"
-                :label="shop.collection_status === 'COLLECTED' ? '已实采' : '未采集 · 禁幻觉留白'"
+                :label="shop.collection_status === 'COLLECTED' ? '已实采' : '当期未采集'"
               />
             </div>
           </div>
-          <div v-if="shop.collected_at" class="shop-time aj-num">{{ shop.collected_at }}</div>
+          <div v-if="shop.collected_at" class="shop-time aj-num">
+            采集于 {{ formatHumanTime(shop.collected_at) }}
+          </div>
         </header>
 
-        <!-- 未采集空态（绝不捏造任何销量/价格） -->
+        <!-- 未采集安静虚线留白（绝不臆造价格或销量） -->
         <div
           v-if="shop.collection_status !== 'COLLECTED'"
           class="shop-missing-body"
@@ -529,157 +565,178 @@ defineExpose({
         >
           <el-icon class="missing-ic"><WarningFilled /></el-icon>
           <div>
-            <strong>当期未采集（NOT_COLLECTED）</strong>
-            <p>{{ shop.status_label || '本期暂无观测记录，系统严禁编造销量与价格结论。' }}</p>
+            <div class="missing-title">当期未采集</div>
+            <p>{{ shop.status_label || '本期暂无实采观测记录，系统暂不外推销量与价格结论。' }}</p>
           </div>
         </div>
 
-        <!-- 已实采结构化指标 + 绑定原文证据 ID 的洞察 -->
+        <!-- 已实采 3 组核心数字 + 迷你趋势 + 原文快照按钮 -->
         <div v-else class="shop-collected-body">
           <div class="shop-kpi-row">
             <div class="shop-kpi">
-              <span>上新</span>
-              <strong class="aj-num">{{ shop.new_spu_cnt !== null ? `${shop.new_spu_cnt}款` : '未采' }}</strong>
+              <span class="shop-kpi-label">上新</span>
+              <span class="shop-kpi-val aj-num">{{ shop.new_spu_cnt !== null ? `${shop.new_spu_cnt}款` : '—' }}</span>
             </div>
             <div class="shop-kpi">
-              <span>均价</span>
-              <strong class="aj-num">{{ shop.avg_price ? `¥${shop.avg_price}` : '未采' }}</strong>
+              <span class="shop-kpi-label">均价</span>
+              <span class="shop-kpi-val aj-num">{{ formatAvgPrice(shop.avg_price) }}</span>
             </div>
             <div class="shop-kpi">
-              <span>头部爆款</span>
-              <strong class="aj-num">{{ shop.top_hot_sales_qty ?? '未采' }}</strong>
+              <span class="shop-kpi-label">爆款周销</span>
+              <span class="shop-kpi-val aj-num">{{ shop.top_hot_sales_qty ?? '—' }}</span>
             </div>
           </div>
 
           <div class="shop-spark-wrap">
-            <AjSparkline :data="shopSparkData(shop)" color="#2D5BFF" :width="180" :height="32" />
+            <AjSparkline :data="shopSparkData(shop)" color="#2D5BFF" :width="180" :height="30" />
           </div>
 
           <div v-if="shop.price_band || shop.promo_mechanism" class="shop-meta-lines">
-            <div v-if="shop.price_band"><strong>价格带：</strong>{{ shop.price_band }}</div>
-            <div v-if="shop.promo_mechanism"><strong>促销：</strong>{{ shop.promo_mechanism }}</div>
+            <div v-if="shop.price_band">价格带：{{ shop.price_band }}</div>
+            <div v-if="shop.promo_mechanism">促销：{{ shop.promo_mechanism }}</div>
           </div>
 
           <div v-if="shop.negative_keywords.length > 0" class="shop-neg-tags">
-            <span class="mini-label">高频槽点：</span>
-            <span v-for="kw in shop.negative_keywords" :key="kw" class="aj-pill aj-pill--danger">
+            <span v-for="kw in shop.negative_keywords.slice(0, 3)" :key="kw" class="aj-pill aj-pill--danger">
               {{ kw }}
             </span>
           </div>
 
-          <div v-if="shop.insights.length > 0" class="shop-insights">
-            <div v-for="(ins, idx) in shop.insights" :key="idx" class="insight-line">
-              <div class="insight-title">{{ ins.title }}</div>
-              <p class="insight-detail">{{ ins.detail }}</p>
-              <div class="source-ref-row">
-                <span class="mini-label">原文证据：</span>
-                <button
-                  v-for="rid in ins.source_record_ids"
-                  :key="rid"
-                  type="button"
-                  class="ref-chip aj-mono"
-                  :class="{ 'is-selected': highlightedRefId === rid }"
-                  :data-testid="`source-ref-chip-${rid}`"
-                  @click="handleTraceSourceRecord(rid)"
-                >
-                  {{ rid }}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div v-if="shop.source_record_ids.length > 0" class="shop-foot-refs">
-            <button
-              v-for="rid in shop.source_record_ids"
-              :key="rid"
-              type="button"
-              class="ref-chip aj-mono"
-              :class="{ 'is-selected': highlightedRefId === rid }"
-              @click="handleTraceSourceRecord(rid)"
-            >
-              原文 {{ rid }}
-            </button>
+          <!-- 原文证据回溯按钮（点击自动展开原文快照台账并高亮） -->
+          <div class="shop-foot-refs">
+            <template v-if="shop.insights.length > 0">
+              <button
+                v-for="rid in shop.insights.flatMap((ins) => ins.source_record_ids)"
+                :key="`ins-${rid}`"
+                type="button"
+                class="ref-chip aj-mono"
+                :class="{ 'is-selected': highlightedRefId === rid }"
+                :data-testid="`source-ref-chip-${rid}`"
+                @click="handleTraceSourceRecord(rid)"
+              >
+                原文快照 {{ rid }} ▸
+              </button>
+            </template>
+            <template v-else-if="shop.source_record_ids.length > 0">
+              <button
+                v-for="rid in shop.source_record_ids"
+                :key="`shop-${rid}`"
+                type="button"
+                class="ref-chip aj-mono"
+                :class="{ 'is-selected': highlightedRefId === rid }"
+                :data-testid="`source-ref-chip-${rid}`"
+                @click="handleTraceSourceRecord(rid)"
+              >
+                原文快照 {{ rid }} ▸
+              </button>
+            </template>
           </div>
         </div>
       </article>
     </div>
 
-    <!-- AI 应对建议（每条强制绑定原文证据 ID） -->
+    <!-- 单行可折叠 AI 应对策略摘要条 -->
     <div
       v-if="report && (report.ai_response_suggestions.length > 0 || report.ai_action_advice)"
-      class="aj-panel suggestions-card"
+      class="collapse-block"
       data-testid="competitor-suggestions-card"
     >
-      <div class="aj-section-head">
-        <h4 class="aj-section-title">AI 预检 · 本周应对策略与原文证据</h4>
-        <span class="aj-pill aj-pill--violet">RULE-005 AI 预检 · 人工复核</span>
-      </div>
+      <button
+        type="button"
+        class="aj-collapsible-bar collapse-trigger"
+        data-testid="competitor-suggestions-toggle"
+        @click="suggestionsExpanded = !suggestionsExpanded"
+      >
+        <div class="collapse-left">
+          <span class="aj-pill aj-pill--violet">AI 应对策略</span>
+          <span class="collapse-headline">{{ adviceHeadline }}</span>
+        </div>
+        <span class="collapse-caret">{{ suggestionsExpanded ? '收起 ▾' : '展开详情 ▸' }}</span>
+      </button>
 
-      <p v-if="report.ai_action_advice" class="advice-summary">{{ report.ai_action_advice }}</p>
-
-      <div v-if="report.ai_response_suggestions.length > 0" class="suggestion-list">
-        <div
-          v-for="sug in report.ai_response_suggestions"
-          :key="sug.suggestion_id"
-          class="suggestion-item"
-          :data-testid="`competitor-suggestion-${sug.suggestion_id}`"
-        >
-          <div class="suggestion-head">
-            <StatusBadge :status="priorityBadgeStatus(sug.priority)" :label="sug.priority" />
-            <strong class="suggestion-title">{{ sug.title }}</strong>
-            <span class="aj-section-sub">{{ sug.target_shop_names.join('、') }}</span>
-          </div>
-          <p class="suggestion-detail">{{ sug.action_detail }}</p>
-          <div class="source-ref-row">
-            <span class="mini-label">引用原文证据：</span>
-            <button
-              v-for="rid in sug.source_record_ids"
-              :key="rid"
-              type="button"
-              class="ref-chip aj-mono"
-              :class="{ 'is-selected': highlightedRefId === rid }"
-              @click="handleTraceSourceRecord(rid)"
-            >
-              {{ rid }}
-            </button>
+      <div v-if="suggestionsExpanded" class="aj-panel collapse-body">
+        <p v-if="report.ai_action_advice" class="advice-summary">{{ report.ai_action_advice }}</p>
+        <div v-if="report.ai_response_suggestions.length > 0" class="suggestion-list">
+          <div
+            v-for="sug in report.ai_response_suggestions"
+            :key="sug.suggestion_id"
+            class="suggestion-item"
+            :data-testid="`competitor-suggestion-${sug.suggestion_id}`"
+          >
+            <div class="suggestion-head">
+              <StatusBadge :status="priorityBadgeStatus(sug.priority)" :label="sug.priority" />
+              <span class="suggestion-title">{{ sug.title }}</span>
+              <span class="aj-section-sub">{{ sug.target_shop_names.join('、') }}</span>
+            </div>
+            <p class="suggestion-detail">{{ sug.action_detail }}</p>
+            <div class="source-ref-row">
+              <button
+                v-for="rid in sug.source_record_ids"
+                :key="rid"
+                type="button"
+                class="ref-chip aj-mono"
+                :class="{ 'is-selected': highlightedRefId === rid }"
+                @click="handleTraceSourceRecord(rid)"
+              >
+                原文快照 {{ rid }} ▸
+              </button>
+            </div>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- 原文证据回溯面板 -->
+    <!-- 单行可折叠原文实采快照台账（点击任意卡片的原文快照芯片即自动展开并高亮对应记录） -->
     <div
       v-if="report && report.data_source_refs.length > 0"
-      class="aj-panel refs-card"
+      class="collapse-block"
       data-testid="competitor-source-refs-card"
     >
-      <div class="aj-section-head">
-        <h4 class="aj-section-title">可核验原文采集记录台账 ({{ report.data_source_refs.length }} 条)</h4>
-        <span v-if="activeSourceRef" class="aj-pill aj-pill--info" data-testid="traced-source-ref-banner">
-          正在核验：{{ activeSourceRef.record_id }} · {{ activeSourceRef.shop_name }}
-        </span>
-      </div>
-      <div class="refs-list">
-        <div
-          v-for="refItem in report.data_source_refs"
-          :key="refItem.record_id"
-          class="ref-row"
-          :class="{ 'is-highlighted': highlightedRefId === refItem.record_id }"
-          :data-testid="`source-ref-row-${refItem.record_id}`"
-        >
-          <code class="ref-code aj-mono">{{ refItem.record_id }}</code>
-          <span class="aj-pill aj-pill--muted">{{ refItem.shop_name }}</span>
-          <span class="ref-summary">{{ refItem.summary }}</span>
-          <span v-if="refItem.collected_at" class="aj-section-sub aj-num">{{ refItem.collected_at }}</span>
+      <button
+        type="button"
+        class="aj-collapsible-bar collapse-trigger"
+        data-testid="competitor-refs-toggle"
+        @click="sourceLedgerExpanded = !sourceLedgerExpanded"
+      >
+        <div class="collapse-left">
+          <span class="aj-pill aj-pill--info">原文快照 ({{ report.data_source_refs.length }})</span>
+          <span
+            v-if="activeSourceRef"
+            class="aj-pill aj-pill--muted"
+            data-testid="traced-source-ref-banner"
+          >
+            正在核验：{{ activeSourceRef.record_id }} · {{ activeSourceRef.shop_name }}
+          </span>
+          <span v-else class="collapse-headline">点击卡片中的原文标签或展开查看可核验实采记录</span>
+        </div>
+        <span class="collapse-caret">{{ sourceLedgerExpanded ? '收起 ▾' : '原文快照 ▸' }}</span>
+      </button>
+
+      <div v-if="sourceLedgerExpanded" class="aj-panel collapse-body">
+        <div class="refs-list">
+          <div
+            v-for="refItem in report.data_source_refs"
+            :key="refItem.record_id"
+            class="ref-row"
+            :class="{ 'is-highlighted': highlightedRefId === refItem.record_id }"
+            :data-testid="`source-ref-row-${refItem.record_id}`"
+          >
+            <code class="ref-code aj-mono">{{ refItem.record_id }}</code>
+            <span class="aj-pill aj-pill--muted">{{ refItem.shop_name }}</span>
+            <span class="ref-summary">{{ refItem.summary }}</span>
+            <span v-if="refItem.collected_at" class="aj-section-sub aj-num">
+              {{ formatHumanTime(refItem.collected_at) }}
+            </span>
+          </div>
         </div>
       </div>
     </div>
 
-    <!-- Excel 批量导入抽屉 (42202 精确定位) -->
+    <!-- Excel 批量导入抽屉 -->
     <ExcelImportDrawer
       v-model="importVisible"
-      title="批量导入五大竞品监测表 (.xlsx · API-006)"
-      description="仅接受白名单 5 家旗舰店（JNBY / AP / 致知 / 麦檬 / moco），未导入的店铺自动标为未采集不臆造数据。"
+      title="批量导入五大竞品监测表"
+      description="仅接受白名单 5 家旗舰店（JNBY / AP / 致知 / 麦檬 / moco），未导入店铺自动标为当期未采集。"
       :download-template-handler="downloadCompetitorReportTemplate"
       template-filename="competitor_monitor_template.xlsx"
       :upload-handler="uploadCompetitorExcelHandler"
@@ -688,7 +745,7 @@ defineExpose({
     <!-- 手工录入观测抽屉 -->
     <el-drawer
       v-model="manualDrawerVisible"
-      title="录入五大竞品观测并生成周/月报 (API-006)"
+      title="录入竞品观测并生成周/月报"
       size="680px"
       data-testid="competitor-manual-drawer"
     >
@@ -697,29 +754,28 @@ defineExpose({
         :title="manualError"
         type="error"
         show-icon
-        style="margin-bottom: 12px"
+        style="margin-bottom: 14px"
       />
-      <el-form label-position="top" size="small">
+      <el-form label-position="top">
         <div class="form-row-3">
           <el-form-item label="统计周期类型">
             <el-select v-model="manualForm.period_type" @change="manualDirty = true">
-              <el-option label="周报 (WEEKLY)" value="WEEKLY" />
-              <el-option label="月报 (MONTHLY)" value="MONTHLY" />
+              <el-option label="竞品周报" value="WEEKLY" />
+              <el-option label="竞品月报" value="MONTHLY" />
             </el-select>
           </el-form-item>
           <el-form-item label="周期编码" required>
             <el-input v-model="manualForm.period_code" @input="manualDirty = true" />
           </el-form-item>
-          <el-form-item label="是否直接发布">
+          <el-form-item label="直接发布">
             <el-switch v-model="manualForm.publish" @change="manualDirty = true" />
           </el-form-item>
         </div>
 
         <div v-for="(row, idx) in manualForm.rows" :key="idx" class="manual-row-card">
           <div class="manual-row-head">
-            <strong>竞品观测记录 #{{ idx + 1 }}</strong>
+            <span class="manual-row-title">竞品观测记录 #{{ idx + 1 }}</span>
             <el-button
-              size="small"
               link
               type="danger"
               :icon="Delete"
@@ -740,7 +796,7 @@ defineExpose({
                 />
               </el-select>
             </el-form-item>
-            <el-form-item label="原文观测 ID">
+            <el-form-item label="原文观测编号">
               <el-input v-model="row.record_id" placeholder="OBS-JNBY-001" @input="manualDirty = true" />
             </el-form-item>
             <el-form-item label="上新款数">
@@ -776,7 +832,7 @@ defineExpose({
           </el-form-item>
         </div>
 
-        <el-button size="small" plain :icon="Plus" @click="addManualRow">
+        <el-button plain :icon="Plus" @click="addManualRow">
           新增一家竞品观测记录
         </el-button>
       </el-form>
@@ -790,7 +846,7 @@ defineExpose({
             data-testid="submit-competitor-manual-btn"
             @click="handleSubmitManual"
           >
-            生成五大竞品分析报告
+            生成分析报告
           </el-button>
         </div>
       </template>
@@ -802,52 +858,30 @@ defineExpose({
 .competitor-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--aj-gap);
+  gap: var(--aj-section-gap, 24px);
 }
 
-.toolbar-panel {
-  padding: 14px 18px;
-}
-
-.toolbar-row {
+.competitor-inline-bar {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 }
 
-.filter-group,
-.btn-group {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.coverage-strip {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 12px 18px;
-}
-
-.coverage-tags,
 .history-pills {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
 .history-pill {
   border: 1px solid var(--aj-line);
-  background-color: var(--aj-surface-sunken);
+  background-color: var(--aj-surface);
   color: var(--aj-ink-2);
   border-radius: var(--aj-r-full);
-  padding: 3px 10px;
+  padding: 4px 10px;
   font-size: 12px;
   cursor: pointer;
   transition:
@@ -865,7 +899,7 @@ defineExpose({
 .competitor-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: var(--aj-gap);
+  gap: var(--aj-gap, 20px);
 }
 
 @media (max-width: 1380px) {
@@ -887,10 +921,10 @@ defineExpose({
 }
 
 .shop-card {
-  padding: 18px;
+  padding: 22px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   border: 1px solid var(--aj-line);
 }
 
@@ -901,7 +935,7 @@ defineExpose({
 .shop-card__head {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .shop-title-wrap {
@@ -924,14 +958,14 @@ defineExpose({
 }
 
 .shop-time {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--aj-ink-3);
 }
 
 .shop-missing-body {
   flex: 1;
-  min-height: 148px;
-  padding: 16px 14px;
+  min-height: 152px;
+  padding: 18px 14px;
   border-radius: var(--aj-r-md);
   border: 1.5px dashed var(--aj-line-strong);
   background-color: var(--aj-surface-sunken);
@@ -942,7 +976,7 @@ defineExpose({
   text-align: center;
   gap: 8px;
   color: var(--aj-ink-2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .missing-ic {
@@ -950,39 +984,51 @@ defineExpose({
   color: var(--aj-sun-ink);
 }
 
+.missing-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--aj-ink);
+}
+
 .shop-missing-body p {
   margin: 4px 0 0;
+  font-size: 12px;
   color: var(--aj-ink-3);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .shop-collected-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  flex: 1;
 }
 
 .shop-kpi-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
 }
 
 .shop-kpi {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
+  min-width: 64px;
+  flex: 1 1 64px;
 }
 
-.shop-kpi span {
-  font-size: 11.5px;
+.shop-kpi-label {
+  font-size: 12px;
   color: var(--aj-ink-3);
+  white-space: nowrap;
 }
 
-.shop-kpi strong {
+.shop-kpi-val {
   font-size: 14px;
   font-weight: 600;
   color: var(--aj-ink);
+  white-space: nowrap;
 }
 
 .shop-spark-wrap {
@@ -994,7 +1040,8 @@ defineExpose({
   color: var(--aj-ink-2);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
+  line-height: 1.5;
 }
 
 .shop-neg-tags,
@@ -1003,42 +1050,22 @@ defineExpose({
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
 }
 
-.mini-label {
-  font-size: 11.5px;
-  color: var(--aj-ink-3);
-}
-
-.shop-insights {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.shop-foot-refs {
+  margin-top: auto;
   padding-top: 8px;
   border-top: 1px solid var(--aj-grid);
 }
 
-.insight-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--aj-ink);
-}
-
-.insight-detail {
-  margin: 3px 0 6px;
-  font-size: 12px;
-  color: var(--aj-ink-2);
-  line-height: 1.5;
-}
-
 .ref-chip {
-  border: 1px solid rgba(45, 91, 255, 0.25);
+  border: 1px solid rgba(45, 91, 255, 0.24);
   background-color: var(--aj-cobalt-tint);
   color: var(--aj-cobalt-ink);
   border-radius: var(--aj-r-full);
-  padding: 2px 9px;
-  font-size: 11px;
+  padding: 3px 10px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition:
@@ -1052,9 +1079,49 @@ defineExpose({
   color: #ffffff;
 }
 
+.collapse-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.collapse-trigger {
+  width: 100%;
+  text-align: left;
+}
+
+.collapse-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.collapse-headline {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--aj-ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collapse-caret {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--aj-ink-2);
+  flex-shrink: 0;
+}
+
+.collapse-body {
+  padding: 20px 24px;
+}
+
 .advice-summary {
-  margin: 0 0 12px;
-  font-size: 13.5px;
+  margin: 0 0 14px;
+  font-size: 14px;
   color: var(--aj-ink-2);
   line-height: 1.6;
 }
@@ -1067,13 +1134,13 @@ defineExpose({
 }
 
 .suggestion-item {
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-surface-sunken);
   border: 1px solid var(--aj-line);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .suggestion-head {
@@ -1084,15 +1151,16 @@ defineExpose({
 }
 
 .suggestion-title {
-  font-size: 13.5px;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--aj-ink);
 }
 
 .suggestion-detail {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--aj-ink-2);
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 .ref-row {
@@ -1100,11 +1168,11 @@ defineExpose({
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md);
   border: 1px solid var(--aj-line);
   background-color: var(--aj-surface-sunken);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .ref-row.is-highlighted {
@@ -1123,35 +1191,41 @@ defineExpose({
 }
 
 .manual-row-card {
-  padding: 14px;
+  padding: 16px;
   border-radius: var(--aj-r-md);
   border: 1px solid var(--aj-line);
   background-color: var(--aj-surface-sunken);
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .manual-row-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+}
+
+.manual-row-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--aj-ink);
 }
 
 .form-row-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .form-row-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
 }
 </style>

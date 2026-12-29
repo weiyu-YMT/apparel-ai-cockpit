@@ -225,6 +225,10 @@ describe('DEV-018 PAGE-011 四渠道同源可售库存公式抽算 & 四档超�
       expect(wrapper.find('[data-testid="ch-douyin-SKU-B-NEW-L"]').text()).toBe('45')
       expect(wrapper.find('[data-testid="ch-tmall-SKU-B-NEW-L"]').text()).toBe('27')
 
+      // 跨页业务流转链接：断码款支持「去发起追单 →」，销退高退货款支持「高退货 · 转客服品控 ↗」
+      expect(wrapper.find('[data-testid="flow-reorder-SKU-C-OLD-M"]').text()).toContain('去发起追单')
+      expect(wrapper.find('[data-testid="flow-cs-qc-SKU-C-OLD-M"]').text()).toContain('转客服品控')
+
       // 点击公式抽算 -> 展示完整公式与红线 #4 剔除 500 件虚高拦截单说明
       await wrapper.find('[data-testid="formula-btn-SKU-C-OLD-M"]').trigger('click')
       await vi.waitFor(() => {

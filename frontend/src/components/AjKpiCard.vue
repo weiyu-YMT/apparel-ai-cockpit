@@ -198,9 +198,9 @@ function handleClick(): void {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  min-height: 126px;
-  padding: var(--aj-card-pad);
-  border-radius: var(--aj-r-lg);
+  min-height: 140px;
+  padding: var(--aj-card-pad, 24px 28px);
+  border-radius: var(--aj-r-lg, 16px);
   box-shadow: var(--aj-e1);
   border: 0;
   text-align: left;
@@ -243,9 +243,10 @@ function handleClick(): void {
 .aj-kpi__label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: var(--aj-fs-label);
-  font-weight: 400;
+  gap: 7px;
+  font-size: var(--aj-fs-caption, 12px);
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--aj-ink-2);
 }
 
@@ -284,18 +285,20 @@ function handleClick(): void {
   display: flex;
   align-items: baseline;
   gap: 4px;
-  margin-top: 10px;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
+  margin-top: 14px;
+  font-family: var(--aj-font-num);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
 }
 
 .aj-kpi__val {
-  font-size: var(--aj-fs-kpi);
+  font-size: var(--aj-fs-kpi, 32px);
   font-weight: 600;
 }
 
 .aj-kpi--hero .aj-kpi__val {
-  font-size: var(--aj-fs-kpi-hero);
+  font-size: var(--aj-fs-kpi-hero, 36px);
+  font-weight: 600;
 }
 
 .aj-kpi__prefix {
@@ -305,8 +308,9 @@ function handleClick(): void {
 }
 
 .aj-kpi__unit {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
+  letter-spacing: 0;
   color: var(--aj-ink-2);
 }
 
@@ -318,16 +322,16 @@ function handleClick(): void {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 8px;
-  margin-top: 12px;
-  min-height: 24px;
+  gap: 10px;
+  margin-top: 16px;
+  min-height: 26px;
 }
 
 .aj-kpi__delta {
   display: inline-flex;
   align-items: center;
-  height: 22px;
-  padding: 0 8px;
+  min-height: 24px;
+  padding: 0 9px;
   border-radius: var(--aj-r-sm);
   font-size: 12px;
   font-weight: 500;

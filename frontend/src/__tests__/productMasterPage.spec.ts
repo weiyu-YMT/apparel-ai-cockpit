@@ -455,10 +455,13 @@ describe('DEV-009 PAGE-004 商品主数据与标准规范中心全套组件与�
       expect(wrapper.html()).toContain('SPU-2026AW-088')
     })
 
-    // 主表不含采购成本价列与成本数值
+    // 主表为 100% 全宽（无常驻右侧洗唛栏），不含采购成本价列与成本数值，也不外露 CHK-055 研发码
+    expect(wrapper.find('[data-testid="pm-compliance-inspector"]').exists()).toBe(false)
     expect(wrapper.html()).not.toContain('采购成本价')
     expect(wrapper.html()).not.toContain('320.00')
-    expect(wrapper.html()).toContain('已暂停推广 · CHK-055')
+    expect(wrapper.html()).toContain('已暂停推广')
+    expect(wrapper.find('[data-testid="flow-to-visual-SPU-2026AW-088"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="flow-to-live-SPU-2026AW-088"]').exists()).toBe(true)
 
     // 打开详情抽屉 -> 校验 CS-only 隐藏采购成本价、大促底价与主供应商 ID
     await wrapper.vm.openEditDrawer(makeSampleSpuSummary(), 'basic')
@@ -632,7 +635,114 @@ describe('DEV-009 PAGE-004 商品主数据与标准规范中心全套组件与�
       perm_codes: ['product:spu:read', 'product:spu:write', 'product:spu:compliance', 'product:erp:sync'],
       mask_cost_price: true,
     })
-    await router.push('/products/master')
+    await router.push('/products/master?spu=SPU-2026AW-088')
     expect(router.currentRoute.value.name).toBe('ProductMaster')
+
+    // 校验跨页带参直达 ?spu=SPU-2026AW-088 自动过滤并唤起三页签详情抽屉，且点击「去配视觉 →」正确跳转
+    vi.spyOn(productsApi, 'listSpus').mockResolvedValue({
+      total: 1,
+      page: 1,
+      page_size: 20,
+      records: [makeSampleSpuSummary({ promotion_paused: false })],
+    })
+    vi.spyOn(productsApi, 'getSpuDetail').mockResolvedValue(makeSampleSpuDetail())
+
+    const flowWrapper = mount(ProductMasterView, {
+      attachTo: document.body,
+      global: {
+        plugins: [
+          ElementPlus,
+          router,
+          {
+            install(app) {
+              registerDirectives(app)
+            },
+          },
+        ],
+      },
+    })
+
+    await vi.waitFor(() => {
+      expect(flowWrapper.vm.editDrawerVisible).toBe(true)
+      expect(flowWrapper.vm.editForm.spu_code).toBe('SPU-2026AW-088')
+    })
+    const pushSpy = vi.spyOn(router, 'push')
+    await flowWrapper.find('[data-testid="flow-to-visual-SPU-2026AW-088"]').trigger('click')
+    expect(pushSpy).toHaveBeenCalledWith({
+      path: '/visual/packages',
+      query: { spu: 'SPU-2026AW-088' },
+    })
+    flowWrapper.unmount()
+  })
+
+  it('防御性打开详情抽屉：当后端返回的 fabric_composition_json 缺失 fibers 或为对象映射结构时不抛异常并正常渲染洗唛页签', async () => {
+    const authStore = useAuthStore()
+    authStore.setToken('gm-token')
+    authStore.setUser({
+      user_id: 1,
+      username: 'gm',
+      name: '总经理',
+      dept_code: 'GM',
+      dept_name: '总经办',
+      tier_level: 'GM',
+      available_tiers: ['GM'],
+      roles: ['ROLE_GM'],
+      managed_channels: [],
+      perm_codes: ['product:spu:read', 'product:spu:write', 'product:spu:compliance'],
+      mask_cost_price: false,
+    })
+
+    const weirdDetail: SpuDetailItem = {
+      ...makeSampleSpuDetail(),
+      spu_code: 'SPU-DEMO-26AW-004',
+      // 模拟种子数据中缺失 fibers 或对象映射结构
+      fabric_composition_json: [
+        { part: '面料' } as never,
+        { part: '里料', fibers: { 聚酯纤维: 100 } } as never,
+      ],
+    }
+    vi.spyOn(productsApi, 'listSpus').mockResolvedValue({
+      total: 1,
+      page: 1,
+      page_size: 20,
+      records: [makeSampleSpuSummary({ spu_code: 'SPU-DEMO-26AW-004' })],
+    })
+    vi.spyOn(productsApi, 'getSpuDetail').mockResolvedValue(weirdDetail)
+
+    const wrapper = mount(ProductMasterView, {
+      attachTo: document.body,
+      global: {
+        plugins: [
+          ElementPlus,
+          {
+            install(app) {
+              registerDirectives(app)
+            },
+          },
+        ],
+      },
+    })
+
+    try {
+      await vi.waitFor(() => {
+        expect(wrapper.html()).toContain('SPU-DEMO-26AW-004')
+      })
+
+      await wrapper.vm.openEditDrawer(
+        makeSampleSpuSummary({ spu_code: 'SPU-DEMO-26AW-004' }),
+        'compliance',
+      )
+      await nextTick()
+
+      expect(wrapper.vm.editDrawerVisible).toBe(true)
+      expect(wrapper.vm.editActiveTab).toBe('compliance')
+      expect(wrapper.vm.editForm.fabric_composition_json).toEqual([
+        { part: '面料', fibers: [] },
+        { part: '里料', fibers: [{ name: '聚酯纤维', pct: 100 }] },
+      ])
+      expect(document.body.querySelector('[data-testid="fabric-composition-editor"]')).not.toBeNull()
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

@@ -13,6 +13,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import {
   ACTIVE_EXEC_STANDARDS,
   evaluateStandardClientHints,
+  normalizeFabricParts,
   type FabricPartComposition,
 } from '@/utils/apparelStandards'
 
@@ -74,15 +75,17 @@ const clientHints = computed(() =>
 )
 
 const enteredCompositionSummary = computed<string>(() => {
-  if (!props.fabricComposition.length) {
+  const parts = normalizeFabricParts(props.fabricComposition)
+  if (!parts.length) {
     return '尚未录入部位成分'
   }
-  return props.fabricComposition
+  return parts
     .map((part) => {
-      const fibersText = part.fibers
+      const fibers = Array.isArray(part.fibers) ? part.fibers : []
+      const fibersText = fibers
         .map((f) => `${f.name || '未填'}${f.pct !== '' && f.pct !== undefined ? `${f.pct}%` : ''}`)
         .join(' ')
-      return `${part.part || '未命名部位'}：${fibersText}`
+      return `${part.part || '未命名部位'}：${fibersText || '待录入'}`
     })
     .join('；')
 })
@@ -108,7 +111,7 @@ function extractViolationsFromError(err: ApiBizError): string[] {
 
 async function handleRunCompliance(): Promise<void> {
   if (!props.spuCode.trim()) {
-    serverError.value = '请先在第一步保存商品货号 (SPU) 后再执行 AI 预检合规校验'
+    serverError.value = '请先在基础尺码页保存商品货号后再执行吊牌识别核验'
     return
   }
 
@@ -134,9 +137,8 @@ async function handleRunCompliance(): Promise<void> {
     emit('validated', result)
   } catch (err: unknown) {
     if (err instanceof ApiBizError) {
-      serverError.value = `[${err.code}] ${err.message}`
+      serverError.value = err.message
       serverViolations.value = extractViolationsFromError(err)
-      // 完整提取后端 42210/42209 错误载荷中的 OCR 差异、未核实材质词、违禁词与推荐标题
       if (err.data && typeof err.data === 'object') {
         const errData = err.data as Record<string, unknown>
         const forbiddenRaw = Array.isArray(errData.forbidden_words_hit)
@@ -177,7 +179,7 @@ async function handleRunCompliance(): Promise<void> {
     } else if (err instanceof Error) {
       serverError.value = err.message
     } else {
-      serverError.value = 'AI 预检合规校验请求异常'
+      serverError.value = '吊牌识别与合规校验请求异常'
     }
   } finally {
     validating.value = false
@@ -209,11 +211,11 @@ defineExpose({
   <div class="compliance-panel" data-testid="compliance-ocr-panel">
     <div class="compliance-panel__section">
       <div class="compliance-panel__section-head">
-        <span class="compliance-panel__section-title">执行标准与 GB 18401 安全类别（REQ-010）</span>
+        <span class="compliance-panel__section-title">执行标准与安全技术类别</span>
       </div>
 
-      <el-row :gutter="12">
-        <el-col :xs="24" :sm="14">
+      <el-row :gutter="16">
+        <el-col :xs="24" :sm="13">
           <div class="field-item">
             <label class="field-label">服装执行标准号</label>
             <el-select
@@ -222,7 +224,6 @@ defineExpose({
               filterable
               allow-create
               default-first-option
-              size="small"
               placeholder="选择现行国标/行标或手工输入（如 GB/T 2665-2017）"
               style="width: 100%"
               data-testid="exec-standard-select"
@@ -238,28 +239,26 @@ defineExpose({
           </div>
         </el-col>
 
-        <el-col :xs="24" :sm="10">
+        <el-col :xs="24" :sm="11">
           <div class="field-item">
             <label class="field-label">GB 18401 安全技术类别</label>
             <el-radio-group
               :model-value="safetyCategory"
               :disabled="readonly"
-              size="small"
               data-testid="safety-category-group"
               @update:model-value="
                 (val: string | number | boolean | undefined) =>
                   emit('update:safetyCategory', String(val) as SafetyCategory)
               "
             >
-              <el-radio-button value="A">A类（婴幼儿）</el-radio-button>
-              <el-radio-button value="B">B类（直接接触皮肤）</el-radio-button>
-              <el-radio-button value="C">C类（非直接接触）</el-radio-button>
+              <el-radio-button value="A">A类 婴幼儿</el-radio-button>
+              <el-radio-button value="B">B类 直接接触</el-radio-button>
+              <el-radio-button value="C">C类 非直接接触</el-radio-button>
             </el-radio-group>
           </div>
         </el-col>
       </el-row>
 
-      <!-- 客户端前置合规提示 -->
       <el-alert
         v-if="clientHints.isDeprecated"
         type="error"
@@ -271,7 +270,6 @@ defineExpose({
         <template #default>
           <el-button
             v-if="!readonly && clientHints.recommendedReplacement"
-            size="small"
             type="danger"
             plain
             data-testid="replace-deprecated-std-btn"
@@ -291,15 +289,14 @@ defineExpose({
         :title="clientHints.safetyViolation"
       />
 
-      <el-row :gutter="12">
+      <el-row :gutter="16">
         <el-col :xs="24" :sm="12">
           <div class="field-item">
-            <label class="field-label">质检报告链接 (qc_report_url)</label>
+            <label class="field-label">质检报告附件链接</label>
             <el-input
               :model-value="qcReportUrl"
               :disabled="readonly"
-              size="small"
-              placeholder="可选：质检报告 OSS 链接"
+              placeholder="可选：质检报告文件链接"
               @update:model-value="(val: string) => emit('update:qcReportUrl', val)"
             />
           </div>
@@ -307,12 +304,11 @@ defineExpose({
 
         <el-col v-if="originType === 'IMPORTED'" :xs="24" :sm="12">
           <div class="field-item">
-            <label class="field-label is-required">进口报关单附件链接 (customs_decl_url)</label>
+            <label class="field-label is-required">进口报关单附件链接</label>
             <el-input
               :model-value="customsDeclUrl"
               :disabled="readonly"
-              size="small"
-              placeholder="进口商品必填：报关单 OSS 链接"
+              placeholder="进口商品必填：报关单文件链接"
               data-testid="customs-decl-input"
               @update:model-value="(val: string) => emit('update:customsDeclUrl', val)"
             />
@@ -332,19 +328,18 @@ defineExpose({
 
     <div class="compliance-panel__section">
       <div class="compliance-panel__section-head">
-        <span class="compliance-panel__section-title">AI 预检 · 实拍吊牌 OCR 比对与防打假校验（REQ-011）</span>
-        <StatusBadge status="violet" label="AI 预检 · 支持人工复核" />
+        <span class="compliance-panel__section-title">实拍吊牌识别与防打假比对</span>
+        <StatusBadge status="violet" label="智能预检 · 支持人工复核" />
       </div>
 
-      <el-row :gutter="12">
+      <el-row :gutter="16">
         <el-col :xs="24" :sm="12">
           <div class="field-item">
-            <label class="field-label">吊牌 / 水洗唛实拍图 URL</label>
+            <label class="field-label">吊牌 / 水洗唛实拍图链接</label>
             <el-input
               :model-value="hangtagImgUrl"
               :disabled="readonly"
-              size="small"
-              placeholder="输入 OSS 吊牌原图地址，触发 10 秒超时保护 OCR 核对"
+              placeholder="输入吊牌实拍图地址，自动核对成分与材质词"
               data-testid="hangtag-img-input"
               @update:model-value="(val: string) => emit('update:hangtagImgUrl', val)"
             />
@@ -352,20 +347,19 @@ defineExpose({
         </el-col>
         <el-col :xs="24" :sm="12">
           <div class="field-item">
-            <label class="field-label">已录入洗唛成分实时摘要</label>
+            <label class="field-label">当前录入洗唛成分摘要</label>
             <div class="summary-preview aj-num">{{ enteredCompositionSummary }}</div>
           </div>
         </el-col>
       </el-row>
 
       <div class="field-item">
-        <label class="field-label">吊牌 OCR 提取原文（可选，便于联调与人工抽检复核）</label>
+        <label class="field-label">吊牌文字识别原文（可选，供人工核对）</label>
         <el-input
           v-model="hangtagOcrText"
           :disabled="readonly"
           type="textarea"
           :rows="2"
-          size="small"
           placeholder="例如：面料：绵羊毛85% 桑蚕丝15% | 里料：聚酯纤维100%"
           data-testid="hangtag-ocr-textarea"
         />
@@ -374,22 +368,20 @@ defineExpose({
       <div v-if="!readonly && canRunCompliance" class="compliance-panel__run-bar">
         <el-button
           type="primary"
-          size="small"
           :icon="MagicStick"
           :loading="validating"
           :disabled="!spuCode.trim()"
           data-testid="run-compliance-btn"
           @click="handleRunCompliance"
         >
-          {{ validating ? 'AI 预检与吊牌 OCR 校验中...' : '执行 AI 预检 · 吊牌 OCR 与防打假校验 (API-010)' }}
+          {{ validating ? '吊牌识别与合规核验中...' : '执行吊牌识别与合规核验' }}
         </el-button>
         <span class="compliance-panel__hint">
-          10 秒算力熔断保护：OCR 超时自动切换至人工复核清单，不阻塞上新排期
+          识别超时 10 秒将自动切换至人工核对清单，不阻塞上新排期
         </span>
       </div>
     </div>
 
-    <!-- 服务端拦截错误 -->
     <el-alert
       v-if="serverError"
       type="error"
@@ -405,20 +397,19 @@ defineExpose({
       </template>
     </el-alert>
 
-    <!-- 校验结果展示区 -->
     <div v-if="lastResult" class="result-box" data-testid="compliance-result-box">
       <div class="result-box__status-row">
         <StatusBadge
           :status="lastResult.std_check_status === 'PASS' ? 'success' : 'danger'"
-          :label="`执行标准/安全类别：${lastResult.std_check_status}`"
+          :label="`执行标准：${lastResult.std_check_status === 'PASS' ? '核验通过' : '待修正'}`"
         />
         <StatusBadge
           :status="lastResult.comp_check_status === 'PASS' ? 'success' : 'danger'"
-          :label="`洗唛成分/标题防打假：${lastResult.comp_check_status}`"
+          :label="`吊牌识别与标题：${lastResult.comp_check_status === 'PASS' ? '一致通过' : '存在差异'}`"
         />
         <StatusBadge
           :status="lastResult.master_status === 'VALIDATED_ACTIVE' ? 'success' : 'muted'"
-          :label="`主数据状态：${lastResult.master_status}`"
+          :label="`主档状态：${lastResult.master_status === 'VALIDATED_ACTIVE' ? '已生效' : '待核验'}`"
         />
         <StatusBadge
           v-if="lastResult.downstream_recheck_triggered"
@@ -427,7 +418,6 @@ defineExpose({
         />
       </div>
 
-      <!-- 10秒熔断降级人工自检清单 -->
       <div
         v-if="lastResult.degraded_to_manual"
         class="degraded-box"
@@ -435,15 +425,11 @@ defineExpose({
       >
         <div class="degraded-box__head">
           <el-icon><WarningFilled /></el-icon>
-          <strong>
-            AI 预检吊牌 OCR 超时降级人工核对模式（{{
-              lastResult.degraded_reason || 'OCR 引擎 >10s 熔断'
-            }}）
-          </strong>
+          <span class="degraded-box__title">
+            吊牌识别超时已切换人工核对模式（{{ lastResult.degraded_reason || '识别响应超 10 秒' }}）
+          </span>
         </div>
-        <p class="degraded-box__desc">
-          已无缝切换为人工复核清单，请逐项人工核对吊牌原图后勾选确认：
-        </p>
+        <p class="degraded-box__desc">请逐项核对吊牌实拍图后勾选确认：</p>
         <div class="checklist-items">
           <label
             v-for="(item, idx) in lastResult.manual_checklist"
@@ -469,35 +455,33 @@ defineExpose({
         </div>
       </div>
 
-      <!-- OCR 逐部位比对差异警告 -->
       <div
         v-if="lastResult.ocr_diff_warnings.length > 0"
         class="diff-warning-box"
         data-testid="ocr-diff-warnings"
       >
-        <div class="diff-warning-box__title">AI 预检 · 吊牌 OCR 与录入成分比对差异提示</div>
+        <div class="diff-warning-box__title">吊牌识别与系统录入成分差异对比</div>
         <div class="diff-side-by-side">
           <div class="diff-col">
-            <div class="diff-col__head">吊牌 OCR 识别预警明细</div>
+            <div class="diff-col__head">吊牌识别提示</div>
             <ul class="diff-list">
               <li v-for="(warn, idx) in lastResult.ocr_diff_warnings" :key="idx">{{ warn }}</li>
             </ul>
           </div>
           <div class="diff-col">
-            <div class="diff-col__head">当前系统录入成分摘要</div>
+            <div class="diff-col__head">系统当前录入成分</div>
             <div class="diff-col__text aj-num">{{ enteredCompositionSummary }}</div>
           </div>
         </div>
       </div>
 
-      <!-- 标题违禁词与合规推荐标题一键采纳 -->
       <div
         v-if="lastResult.forbidden_words_hit.length > 0 || lastResult.normalized_title_suggestion"
         class="title-suggestion-box"
         data-testid="title-suggestion-box"
       >
         <div v-if="lastResult.forbidden_words_hit.length > 0" class="forbidden-row">
-          <span class="forbidden-label">命中极限词 / 受控材质词：</span>
+          <span class="forbidden-label">命中极限词 / 未核实材质词：</span>
           <span
             v-for="word in lastResult.forbidden_words_hit"
             :key="word"
@@ -510,14 +494,13 @@ defineExpose({
 
         <div v-if="lastResult.normalized_title_suggestion" class="suggestion-row">
           <div class="suggestion-text">
-            <span class="suggestion-label">AI 预检合规推荐标题：</span>
-            <strong data-testid="normalized-title-text">
+            <span class="suggestion-label">合规推荐标题：</span>
+            <span class="suggestion-title" data-testid="normalized-title-text">
               {{ lastResult.normalized_title_suggestion }}
-            </strong>
+            </span>
           </div>
           <el-button
             v-if="!readonly"
-            size="small"
             plain
             :icon="Check"
             data-testid="apply-title-suggestion-btn"
@@ -535,29 +518,29 @@ defineExpose({
 .compliance-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .compliance-panel__section {
-  padding: 14px 16px;
-  border-radius: 12px;
+  padding: 18px 20px;
+  border-radius: var(--aj-r-lg, 16px);
   border: 1px solid var(--aj-line, #e6e3de);
   background-color: var(--aj-surface-sunken, #f6f5f2);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .compliance-panel__section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .compliance-panel__section-title {
-  font-size: var(--aj-fs-body, 14px);
+  font-size: var(--aj-fs-card, 15px);
   font-weight: 600;
   color: var(--aj-ink, #1f1f1f);
 }
@@ -565,11 +548,11 @@ defineExpose({
 .field-item {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .field-label {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
   color: var(--aj-ink-2, #5f5a53);
   font-weight: 500;
 }
@@ -580,43 +563,45 @@ defineExpose({
 }
 
 .summary-preview {
-  min-height: 30px;
-  padding: 6px 10px;
-  border-radius: var(--aj-r-sm, 6px);
+  min-height: var(--aj-control-h, 36px);
+  padding: 7px 12px;
+  border-radius: var(--aj-r-md, 10px);
   border: 1px solid var(--aj-line, #e6e3de);
   background-color: var(--aj-surface, #ffffff);
-  font-size: 12px;
+  font-size: var(--aj-fs-body, 14px);
   color: var(--aj-ink, #1f1f1f);
   line-height: 1.5;
+  display: flex;
+  align-items: center;
 }
 
 .compliance-panel__run-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
 .compliance-panel__hint {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
   color: var(--aj-ink-3, #78736b);
 }
 
 .violation-list {
   margin: 6px 0 0;
   padding-left: 18px;
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
   line-height: 1.6;
 }
 
 .result-box {
-  padding: 14px 16px;
-  border-radius: 12px;
+  padding: 18px 20px;
+  border-radius: var(--aj-r-lg, 16px);
   border: 1px solid var(--aj-line, #e6e3de);
   background-color: var(--aj-surface, #ffffff);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .result-box__status-row {
@@ -627,111 +612,115 @@ defineExpose({
 }
 
 .degraded-box {
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: var(--aj-r-md, 10px);
   background-color: var(--aj-sun-tint, #fff6db);
   border: 1px solid rgba(255, 184, 0, 0.36);
   color: var(--aj-sun-ink, #8a6100);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .degraded-box__head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  gap: 8px;
+  font-size: var(--aj-fs-body, 14px);
+}
+
+.degraded-box__title {
+  font-weight: 500;
 }
 
 .degraded-box__desc {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
 }
 
 .checklist-items {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .checklist-item {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--aj-fs-body, 14px);
   color: var(--aj-ink, #1f1f1f);
   cursor: pointer;
 }
 
 .diff-warning-box {
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: var(--aj-r-md, 10px);
   background-color: var(--aj-risk-high-tint, #fdecec);
   border: 1px solid rgba(229, 72, 77, 0.28);
 }
 
 .diff-warning-box__title {
-  font-size: 13px;
+  font-size: var(--aj-fs-body, 14px);
   font-weight: 600;
   color: var(--aj-risk-high-ink, #b42318);
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .diff-side-by-side {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .diff-col {
   background-color: var(--aj-surface, #ffffff);
   border: 1px solid rgba(229, 72, 77, 0.2);
-  border-radius: var(--aj-r-sm, 6px);
-  padding: 10px 12px;
+  border-radius: var(--aj-r-md, 10px);
+  padding: 12px 14px;
 }
 
 .diff-col__head {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--aj-fs-caption, 12px);
+  font-weight: 500;
   color: var(--aj-ink-2, #5f5a53);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .diff-list {
   margin: 0;
   padding-left: 16px;
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
   color: var(--aj-risk-high-ink, #b42318);
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 .diff-col__text {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
   color: var(--aj-ink, #1f1f1f);
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 .title-suggestion-box {
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: var(--aj-r-md, 10px);
   background-color: var(--aj-emerald-tint, #e0f5ef);
   border: 1px solid rgba(0, 166, 126, 0.28);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .forbidden-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .forbidden-label {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--aj-fs-caption, 12px);
+  font-weight: 500;
   color: var(--aj-risk-high-ink, #b42318);
 }
 
@@ -739,17 +728,21 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
 .suggestion-text {
-  font-size: 13px;
+  font-size: var(--aj-fs-body, 14px);
   color: var(--aj-ink, #1f1f1f);
 }
 
 .suggestion-label {
   color: var(--aj-emerald-ink, #00785b);
+  font-weight: 500;
+}
+
+.suggestion-title {
   font-weight: 500;
 }
 </style>

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
+  ArrowDown,
   Check,
   Close,
   Delete,
   Download,
+  Filter,
   Lock,
   Plus,
   Refresh,
@@ -36,32 +38,57 @@ import { shouldAnimateRouteEnter } from '@/composables/useAtelierMotion'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { buildAjBarGradient, buildAjTooltip } from '@/utils/ajCharts'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
+import { useCrossPageFlow } from '@/utils/crossPageFlows'
 
+const props = withDefaults(
+  defineProps<{
+    initialKeyword?: string
+  }>(),
+  {
+    initialKeyword: '',
+  },
+)
+
+const { goToFlow } = useCrossPageFlow()
 const animateEnter = shouldAnimateRouteEnter('page012-reviews')
 
 const CHANNELS: { code: ReviewChannelCode; label: string }[] = [
-  { code: 'DOUYIN', label: '抖音旗舰店' },
   { code: 'TMALL', label: '天猫旗舰店' },
+  { code: 'DOUYIN', label: '抖音旗舰店' },
   { code: 'WECHAT_VIDEO', label: '微信视频号' },
   { code: 'XIAOHONGSHU', label: '小红书旗舰店' },
 ]
 
+const CHANNEL_LABELS: Record<string, string> = {
+  TMALL: '天猫',
+  DOUYIN: '抖音',
+  WECHAT_VIDEO: '视频号',
+  XIAOHONGSHU: '小红书',
+}
+
 const CHANNEL_SEG_OPTIONS: AjSegmentedOption[] = [
-  { value: '', label: '全三渠道' },
-  { value: 'DOUYIN', label: '抖音' },
+  { value: '', label: '全部渠道' },
   { value: 'TMALL', label: '天猫' },
+  { value: 'DOUYIN', label: '抖音' },
   { value: 'WECHAT_VIDEO', label: '视频号' },
+  { value: 'XIAOHONGSHU', label: '小红书' },
+]
+
+const DETAIL_SUBTAB_OPTIONS: AjSegmentedOption[] = [
+  { value: 'sentiment', label: '七维情感与卖点', testId: 'review-subtab-sentiment' },
+  { value: 'samples', label: '脱敏买家秀与原评', testId: 'review-subtab-samples' },
 ]
 
 const loadingList = ref<boolean>(false)
 const listError = ref<string>('')
 const insights = ref<ReviewClusterResponse[]>([])
 const activeInsight = ref<ReviewClusterResponse | null>(null)
+const detailSubTab = ref<'sentiment' | 'samples'>('sentiment')
 const importDrawerVisible = ref<boolean>(false)
 
 const filters = reactive({
   channel_code: '' as '' | ReviewChannelCode,
-  keyword: '',
+  keyword: props.initialKeyword || '',
   period_code: '',
   page: 1,
   page_size: 20,
@@ -104,7 +131,7 @@ const clusterForm = reactive({
 
 const clusterUnsavedGuard = useUnsavedGuard({
   formKey: 'page012:review-cluster-submit',
-  label: '三渠道爆款评价聚类录入表单',
+  label: '评价聚类录入表单',
   isDirty: () => submitDrawerVisible.value && submitDirty.value,
   getDraftPayload: () => ({
     spu_code: clusterForm.spu_code,
@@ -113,14 +140,39 @@ const clusterUnsavedGuard = useUnsavedGuard({
   }),
 })
 
-// 脱敏评价抽样列定义 (0 成本字段)
+// 脱敏评价抽样列定义 (5 列呼吸版，0 成本字段)
 const sampleColumns: SmartBizTableColumn[] = [
-  { prop: 'channel_code', label: '渠道', width: 96, align: 'center', slotName: 'channelCol' },
-  { prop: 'buyer_nick_masked', label: '脱敏买家', width: 145, slotName: 'nickCol' },
-  { prop: 'content_masked', label: '脱敏评价正文 (0 明文手机号/地址)', minWidth: 280, slotName: 'contentCol' },
-  { prop: 'pii_redacted_types', label: 'PII 脱敏标记', width: 165, slotName: 'piiCol' },
-  { prop: 'sentiment', label: '情感状态', width: 138, align: 'center', slotName: 'sentCol' },
+  { prop: 'channel_code', label: '渠道', width: 105, align: 'center', slotName: 'channelCol' },
+  { prop: 'buyer_nick_masked', label: '脱敏买家', width: 150, slotName: 'nickCol' },
+  { prop: 'content_masked', label: '脱敏评价正文', minWidth: 280, slotName: 'contentCol' },
+  { prop: 'pii_redacted_types', label: '隐私掩码项', width: 170, slotName: 'piiCol' },
+  { prop: 'sentiment', label: '体验倾向', width: 140, align: 'center', slotName: 'sentCol' },
 ]
+
+const PII_LABELS: Record<string, string> = {
+  NICK: '昵称',
+  PHONE: '手机号',
+  ADDRESS: '收货地址',
+  WECHAT: '微信号',
+  ID_CARD: '证件号',
+}
+
+function piiTypeLabel(raw: string): string {
+  return PII_LABELS[raw] ?? raw
+}
+
+function sentimentLabel(raw: string): string {
+  if (raw === 'POSITIVE') return '好评'
+  if (raw === 'NEGATIVE') return '差评'
+  return '中评'
+}
+
+function coveredChannelText(codes: string[]): string {
+  if (!codes || codes.length === 0) {
+    return '多渠道覆盖'
+  }
+  return codes.map((c) => CHANNEL_LABELS[c] ?? c).join(' · ')
+}
 
 function asSampleRow(row: Record<string, unknown>): MaskedReviewSample {
   return row as unknown as MaskedReviewSample
@@ -128,6 +180,10 @@ function asSampleRow(row: Record<string, unknown>): MaskedReviewSample {
 
 const sampleTableRows = computed<Record<string, unknown>[]>(
   () => (activeInsight.value?.masked_review_samples ?? []) as unknown as Record<string, unknown>[],
+)
+
+const representativeSample = computed<MaskedReviewSample | null>(
+  () => activeInsight.value?.masked_review_samples?.[0] ?? null,
 )
 
 const clusterChartOption = computed<ECBasicOption | null>(() => {
@@ -149,7 +205,7 @@ const clusterChartOption = computed<ECBasicOption | null>(() => {
       itemHeight: 8,
       textStyle: { color: '#5F5A53', fontSize: 12 },
     },
-    grid: { left: 40, right: 16, top: 34, bottom: 26 },
+    grid: { left: 40, right: 16, top: 36, bottom: 28 },
     xAxis: {
       type: 'category',
       data: labels,
@@ -225,7 +281,7 @@ async function fetchInsights(): Promise<void> {
       activeInsight.value = null
     }
   } catch (err: unknown) {
-    listError.value = err instanceof Error ? err.message : '加载爆款评价洞察列表失败'
+    listError.value = err instanceof Error ? err.message : '加载评价洞察列表失败'
   } finally {
     loadingList.value = false
   }
@@ -336,7 +392,7 @@ async function handleSubmitCluster(): Promise<void> {
     clusterUnsavedGuard.clearSavedDraft()
     submitDrawerVisible.value = false
     ElMessage.success(
-      `评价聚类完成：共分析 ${res.total_reviews_cnt} 条评价（已完成 100% 买家 PII 脱敏入库）`,
+      `评价聚类完成：共分析 ${res.total_reviews_cnt} 条评价（已完成买家隐私脱敏入库）`,
     )
     await fetchInsights()
   } catch (err: unknown) {
@@ -359,7 +415,7 @@ async function uploadReviewsExcel(file: File): Promise<ExcelImportOutcome> {
     activeInsight.value = res
     await fetchInsights()
     return {
-      successSummary: `成功导入并聚类 ${res.total_reviews_cnt} 条脱敏评价（SPU ${res.spu_code}）`,
+      successSummary: `成功导入并聚类 ${res.total_reviews_cnt} 条脱敏评价（${res.spu_code}）`,
       errors: [],
     }
   } catch (err: unknown) {
@@ -385,7 +441,7 @@ async function handleDownloadTemplate(): Promise<void> {
       URL.revokeObjectURL(url)
     }
   } catch {
-    ElMessage.error('下载三渠道评价导入模板失败')
+    ElMessage.error('下载评价导入模板失败')
   }
 }
 
@@ -398,6 +454,7 @@ defineExpose({
   clusterForm,
   insights,
   activeInsight,
+  detailSubTab,
   fetchInsights,
   openSubmitDrawer,
   handleSubmitCluster,
@@ -407,306 +464,373 @@ defineExpose({
 
 <template>
   <div class="review-cluster-panel" data-testid="ops-review-cluster-panel">
-    <!-- 顶部渠道切换与操作栏 -->
-    <section class="aj-panel toolbar-row">
+    <!-- 顶部 4-Card KPI 行（封顶 4 张卡） -->
+    <section v-if="activeInsight" class="aj-kpi-grid" aria-label="评价聚类核心指标">
+      <AjKpiCard
+        variant="hero"
+        label="本期分析评价"
+        :value="activeInsight.total_reviews_cnt"
+        unit="条"
+        :delta="coveredChannelText(activeInsight.channels_covered)"
+        delta-tone="champagne"
+        :spark-data="[18, 24, 21, 31, 29, Math.max(3, activeInsight.total_reviews_cnt)]"
+        :animate-enter="animateEnter"
+        :stagger-index="0"
+      />
+      <AjKpiCard
+        label="综合好评率"
+        :value="`${activeInsight.positive_rate_pct}%`"
+        :delta="`好评 ${activeInsight.positive_cnt} · 中评 ${activeInsight.neutral_cnt}`"
+        delta-tone="up"
+        :ring-percent="Number(activeInsight.positive_rate_pct) || 0"
+        ring-color="#00A67E"
+        :animate-enter="animateEnter"
+        :stagger-index="1"
+      />
+      <AjKpiCard
+        label="隐私自动脱敏"
+        :value="`昵称 ${activeInsight.pii_redaction_summary.masked_nick_cnt} / 手机 ${activeInsight.pii_redaction_summary.masked_phone_cnt}`"
+        dot-tone="info"
+        :delta="`地址 ${activeInsight.pii_redaction_summary.masked_address_cnt} · 微信 ${activeInsight.pii_redaction_summary.masked_wechat_cnt} · 已掩码`"
+        delta-tone="neutral"
+        test-id="pii-redaction-summary-card"
+        :animate-enter="animateEnter"
+        :stagger-index="2"
+      />
+      <AjKpiCard
+        label="负向差评预警"
+        :value="`${activeInsight.negative_rate_pct}%`"
+        dot-tone="danger"
+        :pulse="activeInsight.negative_cnt > 0"
+        :delta="`差评 ${activeInsight.negative_cnt} 条`"
+        :delta-tone="activeInsight.negative_cnt > 0 ? 'down' : 'up'"
+        :spark-data="[4, 3, 5, 2, 3, Math.max(1, activeInsight.negative_cnt)]"
+        spark-color="#FFB800"
+        :animate-enter="animateEnter"
+        :stagger-index="3"
+      />
+    </section>
+
+    <!-- 顶部清爽工具栏 -->
+    <section class="aj-panel aj-toolbar-inline">
       <div class="filter-group">
         <AjSegmented
           v-model="filters.channel_code"
           :options="CHANNEL_SEG_OPTIONS"
-          size="sm"
-          aria-label="三渠道筛选"
+          aria-label="渠道筛选"
           data-testid="review-channel-switcher"
           @change="fetchInsights"
         />
 
-        <el-input
-          v-model="filters.keyword"
-          size="small"
-          clearable
-          placeholder="按 SPU 货号或款名筛选"
-          style="width: 200px"
-          @keyup.enter="fetchInsights"
-        >
-          <template #prefix>
-            <el-icon><Search /></el-icon>
+        <el-popover placement="bottom-start" :width="280" trigger="click">
+          <template #reference>
+            <el-button plain :icon="Filter">
+              <span>筛选{{ filters.keyword || filters.period_code ? ' (已启用)' : '' }}</span>
+              <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+            </el-button>
           </template>
-        </el-input>
+          <div class="popover-filter-box">
+            <span class="sub-line">按款号或款名筛选</span>
+            <el-input
+              v-model="filters.keyword"
+              clearable
+              placeholder="输入 SPU 或商品名称"
+              @keyup.enter="fetchInsights"
+            >
+              <template #prefix>
+                <el-icon><Search /></el-icon>
+              </template>
+            </el-input>
+            <span class="sub-line">归集周期</span>
+            <el-input
+              v-model="filters.period_code"
+              clearable
+              placeholder="如 2026-W52"
+              @keyup.enter="fetchInsights"
+            />
+          </div>
+        </el-popover>
 
-        <el-button size="small" plain :icon="Refresh" :loading="loadingList" @click="fetchInsights">
+        <el-button plain :icon="Refresh" :loading="loadingList" @click="fetchInsights">
           刷新
         </el-button>
       </div>
 
       <div class="btn-group">
-        <el-button size="small" plain :icon="Download" @click="handleDownloadTemplate">
-          下载模板 (.xlsx)
+        <el-button plain :icon="Download" @click="handleDownloadTemplate">
+          下载模板
         </el-button>
         <el-button
           v-perm="'ops:reviews:analyze'"
-          size="small"
           plain
           :icon="Upload"
           data-testid="open-review-import-btn"
           @click="importDrawerVisible = true"
         >
-          导入评价 (.xlsx)
+          导入评价
         </el-button>
         <el-button
           v-perm="'ops:reviews:analyze'"
-          size="small"
           type="primary"
           :icon="Plus"
           data-testid="open-review-submit-btn"
           @click="openSubmitDrawer"
         >
-          运行情感聚类
+          更新聚类
         </el-button>
       </div>
     </section>
 
     <el-alert v-if="listError" :title="listError" type="error" show-icon />
 
-    <!-- 洞察报告切换条 -->
-    <div v-if="insights.length > 0" class="insight-pills" data-testid="review-insight-list">
-      <button
-        v-for="item in insights"
-        :key="item.insight_id"
-        type="button"
-        class="insight-pill"
-        :class="{ 'is-active': activeInsight?.insight_id === item.insight_id }"
-        :data-testid="`select-insight-${item.spu_code}`"
-        @click="activeInsight = item"
-      >
-        <strong class="aj-num">{{ item.spu_code }}</strong>
-        <span>{{ item.spu_name }} ({{ item.period_code }})</span>
-        <StatusBadge status="success" :label="`好评 ${item.positive_rate_pct}%`" />
-      </button>
-    </div>
-
-    <!-- 选中报告详情仪表盘 -->
-    <template v-if="activeInsight">
-      <!-- 4-Card KPI 行：唯一 1 张深炭主卡 + 3 张白卡 -->
-      <section class="aj-kpi-grid" aria-label="三渠道评价聚类核心指标">
-        <AjKpiCard
-          variant="hero"
-          label="本期分析评价"
-          :value="activeInsight.total_reviews_cnt"
-          unit="条"
-          :delta="`覆盖：${activeInsight.channels_covered.join(' / ')}`"
-          delta-tone="champagne"
-          :spark-data="[18, 24, 21, 31, 29, Math.max(3, activeInsight.total_reviews_cnt)]"
-          :animate-enter="animateEnter"
-          :stagger-index="0"
-        />
-        <AjKpiCard
-          label="综合好评率"
-          :value="`${activeInsight.positive_rate_pct}%`"
-          :delta="`好评 ${activeInsight.positive_cnt} · 中评 ${activeInsight.neutral_cnt}`"
-          delta-tone="up"
-          :ring-percent="Number(activeInsight.positive_rate_pct) || 0"
-          ring-color="#00A67E"
-          :animate-enter="animateEnter"
-          :stagger-index="1"
-        />
-        <AjKpiCard
-          label="入库前 PII 脱敏"
-          :value="`昵称 ${activeInsight.pii_redaction_summary.masked_nick_cnt} / 手机 ${activeInsight.pii_redaction_summary.masked_phone_cnt}`"
-          dot-tone="info"
-          :delta="`地址 ${activeInsight.pii_redaction_summary.masked_address_cnt} · 微信 ${activeInsight.pii_redaction_summary.masked_wechat_cnt} · 100% 掩码`"
-          delta-tone="neutral"
-          test-id="pii-redaction-summary-card"
-          :animate-enter="animateEnter"
-          :stagger-index="2"
-        />
-        <AjKpiCard
-          label="负向差评预警"
-          :value="`${activeInsight.negative_rate_pct}%`"
-          dot-tone="danger"
-          :pulse="activeInsight.negative_cnt > 0"
-          :delta="`差评 ${activeInsight.negative_cnt} 条`"
-          :delta-tone="activeInsight.negative_cnt > 0 ? 'down' : 'up'"
-          :spark-data="[4, 3, 5, 2, 3, Math.max(1, activeInsight.negative_cnt)]"
-          spark-color="#FFB800"
-          :animate-enter="animateEnter"
-          :stagger-index="3"
-        />
-      </section>
-
-      <!-- 七维情感聚类图表 + 卖点与脱敏买家秀 -->
-      <div class="aj-grid-main-aside">
-        <div class="aj-panel sub-card">
-          <div class="aj-section-head">
-            <div>
-              <h3 class="aj-section-title">七维度服装评价情感聚类</h3>
-              <span class="aj-section-sub">自动归纳面料、版型、尺码、色差与做工维度的正负向原声</span>
+    <!-- 左 260px 款号评价选择栏 + 右 双子页签分流详情卡 -->
+    <div v-if="activeInsight" class="aj-master-detail">
+      <!-- 左侧：款号评价列表 -->
+      <aside class="aj-panel style-selector-card" data-testid="review-insight-list">
+        <div class="selector-head">
+          <h3 class="aj-section-title">款号评价</h3>
+          <span class="aj-section-sub">{{ insights.length }} 款</span>
+        </div>
+        <div class="style-list">
+          <button
+            v-for="item in insights"
+            :key="item.insight_id"
+            type="button"
+            class="style-item"
+            :class="{ 'is-active': activeInsight?.insight_id === item.insight_id }"
+            :data-testid="`select-insight-${item.spu_code}`"
+            @click="activeInsight = item"
+          >
+            <div class="style-item__top">
+              <span class="style-item__name">{{ item.spu_name || item.spu_code }}</span>
             </div>
+            <div class="style-item__meta">
+              <span class="sub-line aj-num">{{ item.spu_code }}</span>
+              <StatusBadge status="success" :label="`好评 ${item.positive_rate_pct}%`" />
+            </div>
+          </button>
+        </div>
+      </aside>
+
+      <!-- 右侧：双子页签详情面板 ([七维情感与卖点 | 脱敏买家秀与原评]) -->
+      <div class="aj-panel detail-main-card">
+        <div class="detail-top-bar">
+          <AjSegmented
+            v-model="detailSubTab"
+            :options="DETAIL_SUBTAB_OPTIONS"
+            aria-label="评价详情子页签"
+            data-testid="review-detail-subtabs"
+          />
+
+          <div class="covered-chips">
             <StatusBadge
               v-if="activeInsight.degraded_to_manual"
               status="warning"
-              label="AI 10s 超时安全降级（词典规则聚类）"
+              label="词典规则聚类降级"
               data-testid="review-degraded-badge"
             />
+            <AjChannelChip
+              v-for="ch in activeInsight.channels_covered"
+              :key="ch"
+              :channel="ch"
+              size="sm"
+            />
           </div>
-          <EChartPanel
-            :option="clusterChartOption"
-            height="250px"
-            test-id="review-cluster-chart"
-          />
-          <p v-if="activeInsight.ai_action_advice" class="advice-text">
-            <strong>AI 预检运营建议：</strong>{{ activeInsight.ai_action_advice }}
-          </p>
         </div>
 
-        <!-- 《卖点-买家需求清单》 -->
-        <div class="aj-panel sub-card" data-testid="selling-pain-list-card">
-          <div class="aj-section-head">
-            <h3 class="aj-section-title">AI 预检 · 卖点-买家需求清单 (REQ-032)</h3>
-            <StatusBadge status="violet" label="AI 预检" />
-          </div>
-
-          <div class="two-col">
-            <div class="points-col">
-              <div class="points-title text-ok">核心卖点</div>
-              <div
-                v-for="(sp, idx) in activeInsight.selling_points"
-                :key="idx"
-                class="point-item point-item--ok"
-              >
-                <div class="point-head">
-                  <strong>{{ sp.tag }}</strong>
-                  <span class="aj-pill aj-pill--success aj-num">{{ sp.mention_cnt }}次</span>
-                </div>
-                <div class="sub-line">{{ sp.sample_quotes[0] || sp.theme_label }}</div>
+        <!-- 子页签 1：七维情感与卖点 -->
+        <div v-show="detailSubTab === 'sentiment'" class="sentiment-split">
+          <div class="chart-col">
+            <div class="aj-section-head">
+              <div>
+                <h3 class="aj-section-title">七维情感分布</h3>
+                <span class="aj-section-sub">归纳版型、面料、尺码、色差、做工与包装体验</span>
               </div>
-              <div v-if="activeInsight.selling_points.length === 0" class="sub-line">暂无正向卖点</div>
             </div>
-
-            <div class="points-col">
-              <div class="points-title text-danger">买家痛点与需求</div>
-              <div
-                v-for="(pp, idx) in activeInsight.buyer_pain_points"
-                :key="idx"
-                class="point-item point-item--danger"
-              >
-                <div class="point-head">
-                  <strong>{{ pp.tag }}</strong>
-                  <span class="aj-pill aj-pill--danger aj-num">{{ pp.mention_cnt }}次</span>
-                </div>
-                <div class="sub-line">{{ pp.sample_quotes[0] || pp.theme_label }}</div>
-              </div>
-              <div v-if="activeInsight.buyer_pain_points.length === 0" class="sub-line">暂无集中痛点</div>
+            <EChartPanel
+              :option="clusterChartOption"
+              height="270px"
+              test-id="review-cluster-chart"
+            />
+            <div v-if="activeInsight.ai_action_advice" class="aj-collapsible-bar aj-collapsible-bar--sunken">
+              <span>运营调优建议：{{ activeInsight.ai_action_advice }}</span>
             </div>
           </div>
+
+          <div class="points-side" data-testid="selling-pain-list-card">
+            <div class="points-group">
+              <div class="points-title text-ok">核心正向卖点</div>
+              <div class="pill-cloud">
+                <div
+                  v-for="(sp, idx) in activeInsight.selling_points"
+                  :key="idx"
+                  class="point-item point-item--ok"
+                >
+                  <div class="point-head">
+                    <span class="point-tag">{{ sp.tag }}</span>
+                    <span class="aj-pill aj-pill--success aj-num">{{ sp.mention_cnt }}次</span>
+                  </div>
+                  <div class="sub-line">{{ sp.sample_quotes[0] || sp.theme_label }}</div>
+                </div>
+                <span v-if="activeInsight.selling_points.length === 0" class="sub-line">暂无正向卖点</span>
+              </div>
+            </div>
+
+            <div class="points-group">
+              <div class="points-title text-danger">主要负向痛点</div>
+              <div class="pill-cloud">
+                <div
+                  v-for="(pp, idx) in activeInsight.buyer_pain_points"
+                  :key="idx"
+                  class="point-item point-item--danger"
+                >
+                  <div class="point-head">
+                    <span class="point-tag">{{ pp.tag }}</span>
+                    <span class="aj-pill aj-pill--danger aj-num">{{ pp.mention_cnt }}次</span>
+                  </div>
+                  <div class="sub-line">{{ pp.sample_quotes[0] || pp.theme_label }}</div>
+                </div>
+                <span v-if="activeInsight.buyer_pain_points.length === 0" class="sub-line">暂无集中痛点</span>
+              </div>
+            </div>
+
+            <div v-if="representativeSample" class="rep-quote-block">
+              <div class="points-title">脱敏代表原评</div>
+              <div class="rep-quote-box">
+                <span class="aj-num">{{ representativeSample.buyer_nick_masked }}</span>：{{ representativeSample.content_masked }}
+              </div>
+            </div>
+
+            <div class="flow-actions-row">
+              <button
+                type="button"
+                class="aj-flow-link aj-flow-link--accent"
+                data-testid="flow-to-product-size"
+                @click="goToFlow('/products/master', { spu: activeInsight.spu_code })"
+              >
+                去优化主档尺码 ↗
+              </button>
+              <button
+                type="button"
+                class="aj-flow-link aj-flow-link--accent"
+                data-testid="flow-to-cs-script"
+                @click="goToFlow('/cs/assistant', { mode: 'modeB', spu: activeInsight.spu_code })"
+              >
+                沉淀客服话术 →
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 子页签 2：脱敏买家秀与原评 -->
+        <div v-show="detailSubTab === 'samples'" class="samples-stack">
+          <section
+            v-if="activeInsight.masked_look_imgs.length > 0"
+            class="look-section"
+            data-testid="masked-look-gallery"
+          >
+            <div class="aj-section-head">
+              <div>
+                <h3 class="aj-section-title">脱敏买家秀穿搭墙</h3>
+                <span class="aj-section-sub">共 {{ activeInsight.masked_look_imgs.length }} 张 · 面部隐私已打码保护</span>
+              </div>
+            </div>
+            <div class="look-grid">
+              <div
+                v-for="(img, idx) in activeInsight.masked_look_imgs"
+                :key="`${img.img_url}-${idx}`"
+                class="look-card"
+              >
+                <div class="look-head">
+                  <AjChannelChip :channel="img.channel_code" size="sm" />
+                  <span
+                    class="aj-pill"
+                    :class="img.is_face_privacy_masked ? 'aj-pill--info' : 'aj-pill--warning'"
+                    data-testid="look-privacy-badge"
+                  >
+                    <el-icon><Lock /></el-icon>
+                    <span>{{ img.is_face_privacy_masked ? '人脸隐私已打码' : '待复核打码' }}</span>
+                  </span>
+                </div>
+                <div class="look-uri aj-mono">{{ img.img_url }}</div>
+                <div class="sub-line">
+                  买家：<span>{{ img.buyer_nick_masked }}</span> · 点赞 <span class="aj-num">{{ img.likes_cnt }}</span>
+                </div>
+                <div v-if="img.caption_masked" class="look-caption">{{ img.caption_masked }}</div>
+              </div>
+            </div>
+          </section>
+
+          <section class="samples-table-section">
+            <div class="aj-section-head">
+              <h3 class="aj-section-title">脱敏评价原声抽样</h3>
+              <span class="aj-section-sub">全部买家昵称、手机号与收货地址入库前已完成掩码</span>
+            </div>
+            <SmartBizTable
+              :data="sampleTableRows"
+              :columns="sampleColumns"
+              row-key="review_id"
+              data-testid="masked-reviews-table"
+            >
+              <template #channelCol="{ row }">
+                <AjChannelChip :channel="asSampleRow(row).channel_code" size="sm" />
+              </template>
+              <template #nickCol="{ row }">
+                <div class="buyer-cell">
+                  <span class="buyer-avatar">{{ surnameChar(asSampleRow(row).buyer_nick_masked) }}</span>
+                  <span class="aj-num">{{ asSampleRow(row).buyer_nick_masked }}</span>
+                </div>
+              </template>
+              <template #contentCol="{ row }">
+                <span>{{ asSampleRow(row).content_masked }}</span>
+              </template>
+              <template #piiCol="{ row }">
+                <div class="pii-tags">
+                  <span
+                    v-for="pt in asSampleRow(row).pii_redacted_types"
+                    :key="pt"
+                    class="aj-pill aj-pill--info"
+                  >
+                    {{ piiTypeLabel(pt) }}
+                  </span>
+                  <span v-if="asSampleRow(row).pii_redacted_types.length === 0" class="sub-line">无敏感项</span>
+                </div>
+              </template>
+              <template #sentCol="{ row }">
+                <StatusBadge
+                  :status="sentimentBadgeStatus(asSampleRow(row).sentiment)"
+                  :label="`${sentimentLabel(asSampleRow(row).sentiment)} · ${asSampleRow(row).rating}★`"
+                />
+              </template>
+            </SmartBizTable>
+          </section>
         </div>
       </div>
+    </div>
 
-      <!-- 脱敏买家秀穿搭墙 -->
-      <section
-        v-if="activeInsight.masked_look_imgs.length > 0"
-        class="aj-panel sub-card"
-        data-testid="masked-look-gallery"
-      >
-        <div class="aj-section-head">
-          <div>
-            <h3 class="aj-section-title">三渠道脱敏买家秀穿搭墙</h3>
-            <span class="aj-section-sub">共 {{ activeInsight.masked_look_imgs.length }} 张 · 面部隐私已打码保护</span>
-          </div>
-        </div>
-        <div class="look-grid">
-          <div
-            v-for="(img, idx) in activeInsight.masked_look_imgs"
-            :key="`${img.img_url}-${idx}`"
-            class="look-card"
-          >
-            <div class="look-head">
-              <AjChannelChip :channel="img.channel_code" size="sm" />
-              <span
-                class="aj-pill"
-                :class="img.is_face_privacy_masked ? 'aj-pill--info' : 'aj-pill--warning'"
-                data-testid="look-privacy-badge"
-              >
-                <el-icon><Lock /></el-icon>
-                <span>{{ img.is_face_privacy_masked ? '面部隐私已打码 · 人脸隐私已打码' : '待复核打码' }}</span>
-              </span>
-            </div>
-            <div class="look-uri aj-mono">{{ img.img_url }}</div>
-            <div class="sub-line">
-              买家：<strong>{{ img.buyer_nick_masked }}</strong> · 点赞 <span class="aj-num">{{ img.likes_cnt }}</span>
-            </div>
-            <div v-if="img.caption_masked" class="look-caption">{{ img.caption_masked }}</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 脱敏评价抽样明细表 -->
-      <section class="aj-panel sub-card">
-        <div class="aj-section-head">
-          <h3 class="aj-section-title">脱敏评价抽样明细</h3>
-          <span class="aj-section-sub">全部买家昵称、手机号、收货地址入库前已 100% 掩码</span>
-        </div>
-        <SmartBizTable
-          :data="sampleTableRows"
-          :columns="sampleColumns"
-          density="compact"
-          row-key="review_id"
-          data-testid="masked-reviews-table"
-        >
-          <template #channelCol="{ row }">
-            <AjChannelChip :channel="asSampleRow(row).channel_code" size="sm" />
-          </template>
-          <template #nickCol="{ row }">
-            <div class="buyer-cell">
-              <span class="buyer-avatar">{{ surnameChar(asSampleRow(row).buyer_nick_masked) }}</span>
-              <span class="aj-num">{{ asSampleRow(row).buyer_nick_masked }}</span>
-            </div>
-          </template>
-          <template #contentCol="{ row }">
-            <span>{{ asSampleRow(row).content_masked }}</span>
-          </template>
-          <template #piiCol="{ row }">
-            <div class="pii-tags">
-              <span
-                v-for="pt in asSampleRow(row).pii_redacted_types"
-                :key="pt"
-                class="aj-pill aj-pill--info"
-              >
-                {{ pt }}
-              </span>
-              <span v-if="asSampleRow(row).pii_redacted_types.length === 0" class="sub-line">无敏感词</span>
-            </div>
-          </template>
-          <template #sentCol="{ row }">
-            <StatusBadge
-              :status="sentimentBadgeStatus(asSampleRow(row).sentiment)"
-              :label="`${asSampleRow(row).sentiment} · ${asSampleRow(row).rating}★`"
-            />
-          </template>
-        </SmartBizTable>
-      </section>
-    </template>
     <div v-else class="aj-panel empty-hint">
-      暂无爆款评价洞察报告，请点击「导入评价 (.xlsx)」或「运行情感聚类」。
+      暂无爆款评价洞察报告，请点击右上角「导入评价」或「更新聚类」。
     </div>
 
     <!-- 录入评价聚类抽屉 -->
     <el-drawer
       v-model="submitDrawerVisible"
-      title="录入三渠道爆款评价并执行 AI 脱敏聚类 (API-028 SELF_CLUSTER)"
+      title="录入多渠道评价并执行脱敏聚类"
       size="580px"
       data-testid="review-cluster-drawer"
     >
       <div v-if="submit42218Error" class="error-banner-red" data-testid="review-42218-banner">
-        <strong>42218 评价渠道/货号映射不一致：</strong>{{ submit42218Error }}
+        <span>42218 评价渠道或货号映射不一致：{{ submit42218Error }}</span>
       </div>
       <el-alert
         v-if="submitGeneralError"
         :title="submitGeneralError"
         type="error"
         show-icon
-        style="margin-bottom: 10px"
+        style="margin-bottom: 12px"
       />
 
-      <el-form label-position="top" size="small">
+      <el-form label-position="top">
         <div class="two-col">
           <el-form-item label="标准货号 SPU" required>
             <el-input
@@ -716,31 +840,29 @@ defineExpose({
               @input="submitDirty = true"
             />
           </el-form-item>
-          <el-form-item label="归集周期 (如 2026-W52)">
+          <el-form-item label="归集周期（如 2026-W52）">
             <el-input v-model="clusterForm.period_code" @input="submitDirty = true" />
           </el-form-item>
         </div>
 
         <div v-for="(row, idx) in clusterForm.rows" :key="idx" class="draft-review-card">
           <div class="draft-review-head">
-            <strong>评价 #{{ idx + 1 }}</strong>
+            <span class="point-tag">评价 #{{ idx + 1 }}</span>
             <el-button
               v-if="clusterForm.rows.length > 1"
               :icon="Delete"
               circle
               plain
               type="danger"
-              size="small"
               @click="removeReviewRow(idx)"
             />
           </div>
           <div class="two-col">
-            <el-select v-model="row.channel_code" size="small" @change="submitDirty = true">
+            <el-select v-model="row.channel_code" @change="submitDirty = true">
               <el-option v-for="ch in CHANNELS" :key="ch.code" :label="ch.label" :value="ch.code" />
             </el-select>
             <el-input
               v-model="row.buyer_nick"
-              size="small"
               placeholder="买家昵称（入库前自动脱敏）"
               @input="submitDirty = true"
             />
@@ -749,25 +871,23 @@ defineExpose({
             v-model="row.content"
             type="textarea"
             :rows="2"
-            size="small"
-            placeholder="评价内容（系统入库前自动抹除手机号/地址/微信号）"
+            placeholder="评价内容（入库前自动抹除手机号、地址与微信号）"
             :data-testid="`cluster-review-content-${idx}`"
             @input="submitDirty = true"
           />
           <div class="two-col">
             <el-input
               v-model="row.buyer_show_url"
-              size="small"
-              placeholder="可选：脱敏买家秀图片 URL"
+              placeholder="可选：脱敏买家秀图片链接"
               @input="submitDirty = true"
             />
-            <el-checkbox v-model="row.is_face_privacy_masked" size="small">
-              人脸/隐私已打码确认
+            <el-checkbox v-model="row.is_face_privacy_masked">
+              人脸与隐私已打码确认
             </el-checkbox>
           </div>
         </div>
 
-        <el-button size="small" plain :icon="Plus" @click="addReviewRow">新增评价行</el-button>
+        <el-button plain :icon="Plus" @click="addReviewRow">新增评价行</el-button>
       </el-form>
 
       <template #footer>
@@ -780,7 +900,7 @@ defineExpose({
             data-testid="submit-review-cluster-btn"
             @click="handleSubmitCluster"
           >
-            脱敏入库并执行聚类
+            脱敏入库并更新聚类
           </el-button>
         </div>
       </template>
@@ -788,8 +908,8 @@ defineExpose({
 
     <ExcelImportDrawer
       v-model="importDrawerVisible"
-      title="批量导入三渠道爆款评价 (.xlsx / .csv)"
-      description="所有买家昵称、手机号、收货地址将在写入数据库前自动 100% 脱敏；格式异常或缺失必填列返回 42202 逐行定位。"
+      title="批量导入多渠道评价 (.xlsx / .csv)"
+      description="所有买家昵称、手机号、收货地址将在写入数据库前自动脱敏；格式异常或缺失必填列返回逐行报错。"
       accept=".xlsx,.csv"
       :template-columns="['spu_code', 'channel_code', 'buyer_nick', 'rating', 'content', 'buyer_show_urls']"
       :download-template-handler="downloadReviewsTemplate"
@@ -803,10 +923,138 @@ defineExpose({
 .review-cluster-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--aj-gap);
+  gap: var(--aj-section-gap);
 }
 
-.toolbar-row,
+.filter-group,
+.btn-group,
+.covered-chips,
+.pii-tags,
+.buyer-cell,
+.flow-actions-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.popover-filter-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px;
+}
+
+.style-selector-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.selector-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.style-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.style-item {
+  width: 100%;
+  text-align: left;
+  padding: 14px 16px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
+  color: var(--aj-ink);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition:
+    border-color var(--aj-dur-hover) var(--aj-ease-standard),
+    background-color var(--aj-dur-hover) var(--aj-ease-standard),
+    box-shadow var(--aj-dur-hover) var(--aj-ease-standard);
+}
+
+.style-item:hover {
+  background-color: var(--aj-surface-hover);
+  border-color: var(--aj-line-strong);
+}
+
+.style-item.is-active {
+  background-color: var(--aj-surface);
+  border-color: var(--aj-ink);
+  box-shadow: var(--aj-e1);
+}
+
+.style-item__name {
+  font-size: var(--aj-fs-body);
+  font-weight: 500;
+  color: var(--aj-ink);
+}
+
+.style-item__meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.detail-main-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.detail-top-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--aj-line);
+}
+
+.sentiment-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: var(--aj-section-gap);
+  align-items: start;
+}
+
+.chart-col,
+.points-side,
+.samples-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.points-group,
+.rep-quote-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pill-cloud {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.points-title {
+  font-size: var(--aj-fs-label);
+  font-weight: 600;
+  color: var(--aj-ink);
+}
+
 .point-head,
 .look-head,
 .draft-review-head {
@@ -814,79 +1062,22 @@ defineExpose({
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-}
-
-.filter-group,
-.btn-group,
-.insight-pills,
-.pii-tags,
-.buyer-cell {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
 }
 
-.insight-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  border-radius: var(--aj-r-md);
-  border: 1px solid var(--aj-line);
-  background-color: var(--aj-surface);
+.point-tag {
+  font-weight: 500;
   color: var(--aj-ink);
-  font-size: 12.5px;
-  cursor: pointer;
-  transition:
-    border-color var(--aj-dur-hover) var(--aj-ease-standard),
-    box-shadow var(--aj-dur-hover) var(--aj-ease-standard);
-}
-
-.insight-pill.is-active {
-  border-color: var(--aj-ink);
-  box-shadow: var(--aj-e1);
-}
-
-.sub-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.two-col {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.advice-text {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: var(--aj-r-md);
-  background-color: var(--aj-surface-sunken);
-  font-size: 12.5px;
-  color: var(--aj-ink-2);
-  line-height: 1.55;
-}
-
-.points-col {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.points-title {
-  font-size: 12.5px;
-  font-weight: 600;
 }
 
 .point-item {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
   border: 1px solid var(--aj-line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .point-item--ok {
@@ -899,41 +1090,57 @@ defineExpose({
   border-color: rgba(232, 69, 139, 0.22);
 }
 
-.look-grid {
+.rep-quote-box {
+  padding: 12px 14px;
+  border-radius: var(--aj-r-md);
+  border: 1px solid var(--aj-line);
+  background-color: var(--aj-surface-sunken);
+  font-size: var(--aj-fs-label);
+  color: var(--aj-ink);
+  line-height: 1.6;
+}
+
+.two-col {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
+.look-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
 .look-card {
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: var(--aj-r-md);
   border: 1px solid var(--aj-line);
   background-color: var(--aj-surface-sunken);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 12.5px;
+  gap: 8px;
+  font-size: var(--aj-fs-label);
 }
 
 .look-uri {
-  font-size: 11.5px;
+  font-size: var(--aj-fs-caption);
   color: var(--aj-ink-2);
   word-break: break-all;
 }
 
 .look-caption {
   color: var(--aj-ink);
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .buyer-avatar {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border-radius: var(--aj-r-full);
   background-color: #e9e5de;
   color: var(--aj-ink-2);
-  font-size: 11.5px;
+  font-size: var(--aj-fs-caption);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -942,33 +1149,33 @@ defineExpose({
 }
 
 .draft-review-card {
-  padding: 10px 12px;
-  margin-bottom: 10px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
   border-radius: var(--aj-r-md);
   border: 1px solid var(--aj-line);
   background-color: var(--aj-surface-sunken);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .error-banner-red {
-  padding: 10px 12px;
-  margin-bottom: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-risk-high-tint);
   border: 1px solid rgba(229, 72, 77, 0.3);
   color: var(--aj-risk-high-ink);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label);
 }
 
 .sub-line {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption);
   color: var(--aj-ink-3);
 }
 
 .empty-hint {
-  font-size: 13px;
+  font-size: var(--aj-fs-body);
   color: var(--aj-ink-3);
   text-align: center;
 }
@@ -984,7 +1191,13 @@ defineExpose({
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 12px;
+}
+
+@media (max-width: 1120px) {
+  .sentiment-split {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 960px) {

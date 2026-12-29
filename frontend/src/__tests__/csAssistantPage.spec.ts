@@ -198,22 +198,27 @@ describe('DEV-012 PAGE-014 一线客服款号参数秒查与一键复制话术�
     })
 
     const fullText = wrapper.text()
-    // 完整展示核心接待参数
+    // 完整展示核心接待参数与三子页签（标准话术 / 成分与尺码 / 次品闭环）
     expect(fullText).toContain('18 ms')
-    expect(fullText).toContain('Redis 热点缓存命中')
-    expect(fullText).toContain('面料：绵羊毛85.0% 桑蚕丝15.0%')
-    expect(fullText).toContain('100cm')
-    expect(fullText).toContain('建议专业干洗，不可机洗')
-    expect(fullText).toContain('SKU-2026AW-088-C01-M')
+    expect(fullText).toContain('热点缓存命中')
     expect(fullText).toContain('蒸汽挂烫机熨烫说明')
     expect(fullText).toContain('48小时内发货')
+    expect(wrapper.find('[data-testid="cs-flow-to-inventory"]').exists()).toBe(true)
+
+    // 切换至「成分与尺码」子页签校验吊牌成分、尺码表、洗护与 SKU 库存
+    await wrapper.find('[data-testid="cs-subtab-specs"]').trigger('click')
+    await nextTick()
+    expect(wrapper.text()).toContain('面料：绵羊毛85.0% 桑蚕丝15.0%')
+    expect(wrapper.text()).toContain('100cm')
+    expect(wrapper.text()).toContain('建议专业干洗，不可机洗')
+    expect(wrapper.text()).toContain('SKU-2026AW-088-C01-M')
 
     // 4 项一键复制快捷话术全部渲染
     for (const code of ['COMPOSITION', 'SIZE', 'WASH_CARE', 'SHIPPING_STOCK']) {
       expect(wrapper.find(`[data-testid="quick-snippet-${code}"]`).exists()).toBe(true)
     }
 
-    // 零成本、零内部底价、零供应商字段泄漏断言
+    // 零成本、零内部底价、零供应商字段、零 DRAFT 研发枚举泄漏断言
     const html = wrapper.html()
     for (const forbidden of [
       '采购成本',
@@ -223,6 +228,8 @@ describe('DEV-012 PAGE-014 一线客服款号参数秒查与一键复制话术�
       'promo_floor_price',
       'primary_supplier_id',
       'settlement_terms_json',
+      'DRAFT',
+      'pgvector',
     ]) {
       expect(fullText).not.toContain(forbidden)
       expect(html).not.toContain(forbidden)

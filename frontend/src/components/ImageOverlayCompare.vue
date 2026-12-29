@@ -13,7 +13,7 @@ const props = withDefaults(
     rawUrl: '',
     candidateUrl: '',
     rawLabel: '实拍原图',
-    candidateLabel: '锁纹理白底图',
+    candidateLabel: '白底成品',
     rawSha256: null,
   },
 )
@@ -59,14 +59,8 @@ const canRenderCandidateImg = computed<boolean>(
   () => isRenderableUrl(props.candidateUrl) && !candidateImgError.value,
 )
 
-const shortHash = computed<string>(() => {
-  if (!props.rawSha256) {
-    return ''
-  }
-  return props.rawSha256.length > 16
-    ? `${props.rawSha256.slice(0, 12)}…${props.rawSha256.slice(-4)}`
-    : props.rawSha256
-})
+const hasRawArchived = computed<boolean>(() => Boolean(props.rawSha256 || props.rawUrl))
+const hasCandidateAsset = computed<boolean>(() => Boolean(props.candidateUrl))
 
 const overlayLayerStyle = computed<Record<string, string>>(() => ({
   opacity: String(Math.max(0, Math.min(100, overlayOpacity.value)) / 100),
@@ -135,7 +129,7 @@ onBeforeUnmount(() => {
       class="compare-stage"
       :class="{ 'is-split-mode': compareMode === 'split', 'is-dragging': dragging }"
     >
-      <!-- 底层：实拍原图 (WORM 只读保险库) -->
+      <!-- 底层：实拍原图 -->
       <div class="stage-layer stage-layer--raw" data-testid="compare-raw-layer">
         <img
           v-if="canRenderRawImg"
@@ -146,14 +140,31 @@ onBeforeUnmount(() => {
           @error="rawImgError = true"
         />
         <div v-else class="stage-placeholder stage-placeholder--raw">
+          <svg
+            class="placeholder-garment"
+            width="56"
+            height="72"
+            viewBox="0 0 32 42"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M12.5 8.5L9.5 11L6.5 22L10 23L11.2 16.5L10.5 34.5H21.5L20.8 16.5L22 23L25.5 22L22.5 11L19.5 8.5L16 12L12.5 8.5Z"
+              stroke="#78736B"
+              stroke-width="1.2"
+              stroke-linejoin="round"
+            />
+            <path d="M16 12V34.5" stroke="#A8A39B" stroke-width="1" />
+          </svg>
           <div class="placeholder-title">{{ rawLabel }}</div>
-          <div class="placeholder-uri aj-mono">{{ rawUrl || '未归档实拍原图' }}</div>
-          <div v-if="shortHash" class="placeholder-hash aj-mono">SHA-256: {{ shortHash }}</div>
+          <div class="placeholder-sub">
+            {{ hasRawArchived ? '原图已锁定留档，支持像素级比对' : '请从素材与裁切图库上传实拍原图' }}
+          </div>
         </div>
         <span class="corner-badge corner-badge--left">{{ rawLabel }}</span>
       </div>
 
-      <!-- 顶层：白底图候选成品（叠影透明度或左右卷帘） -->
+      <!-- 顶层：白底图候选成品（叠影透明度或左右滑动比对） -->
       <div
         v-if="compareMode === 'overlay'"
         class="stage-layer stage-layer--candidate"
@@ -169,8 +180,26 @@ onBeforeUnmount(() => {
           @error="candidateImgError = true"
         />
         <div v-else class="stage-placeholder stage-placeholder--candidate">
+          <svg
+            class="placeholder-garment"
+            width="56"
+            height="72"
+            viewBox="0 0 32 42"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M12.5 8.5L9.5 11L6.5 22L10 23L11.2 16.5L10.5 34.5H21.5L20.8 16.5L22 23L25.5 22L22.5 11L19.5 8.5L16 12L12.5 8.5Z"
+              stroke="#A8A39B"
+              stroke-width="1.2"
+              stroke-linejoin="round"
+            />
+            <path d="M16 12V34.5" stroke="#D6D2CB" stroke-width="1" />
+          </svg>
           <div class="placeholder-title">{{ candidateLabel }}</div>
-          <div class="placeholder-uri aj-mono">{{ candidateUrl || '未提供白底图候选成品' }}</div>
+          <div class="placeholder-sub">
+            {{ hasCandidateAsset ? '纯白底候选成品已就绪' : '生成或载入白底成品后在此比对' }}
+          </div>
         </div>
         <span class="corner-badge corner-badge--right">{{ candidateLabel }}</span>
       </div>
@@ -190,13 +219,31 @@ onBeforeUnmount(() => {
             @error="candidateImgError = true"
           />
           <div v-else class="stage-placeholder stage-placeholder--candidate">
+            <svg
+              class="placeholder-garment"
+              width="56"
+              height="72"
+              viewBox="0 0 32 42"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M12.5 8.5L9.5 11L6.5 22L10 23L11.2 16.5L10.5 34.5H21.5L20.8 16.5L22 23L25.5 22L22.5 11L19.5 8.5L16 12L12.5 8.5Z"
+                stroke="#A8A39B"
+                stroke-width="1.2"
+                stroke-linejoin="round"
+              />
+              <path d="M16 12V34.5" stroke="#D6D2CB" stroke-width="1" />
+            </svg>
             <div class="placeholder-title">{{ candidateLabel }}</div>
-            <div class="placeholder-uri aj-mono">{{ candidateUrl || '未提供白底图候选成品' }}</div>
+            <div class="placeholder-sub">
+              {{ hasCandidateAsset ? '纯白底候选成品已就绪' : '生成或载入白底成品后在此比对' }}
+            </div>
           </div>
           <span class="corner-badge corner-badge--right">{{ candidateLabel }}</span>
         </div>
 
-        <!-- 白色垂直分割线 + 38px 圆形拖拽柄 -->
+        <!-- 白色垂直分割线 + 40px 圆形拖拽柄 -->
         <div
           class="split-divider"
           :style="dividerStyle"
@@ -209,12 +256,12 @@ onBeforeUnmount(() => {
             aria-label="左右拖动对比分割线"
             @pointerdown.stop.prevent="startSplitDrag"
           >
-            <span class="split-handle__arrows" aria-hidden="true">◀ ▶</span>
+            <span class="split-handle__arrows" aria-hidden="true">↔</span>
           </button>
         </div>
       </template>
 
-      <!-- DESIGN.md 唯一允许使用毛玻璃的浮层：白底图对比画布底部浮动胶囊工具条 -->
+      <!-- 全站唯一允许毛玻璃的浮层：白底图对比画布底部浮动胶囊工具条 -->
       <div class="frosted-floating-bar" role="toolbar" aria-label="视觉对比浮动工具条">
         <div class="mode-pills" role="group" aria-label="视觉对比模式">
           <button
@@ -241,7 +288,7 @@ onBeforeUnmount(() => {
 
         <div v-if="compareMode === 'overlay'" class="slider-control">
           <label for="overlay-opacity-range" class="slider-label">
-            透明度 <strong class="aj-num">{{ overlayOpacity }}%</strong>
+            叠影 <span class="slider-num aj-num">{{ overlayOpacity }}%</span>
           </label>
           <input
             id="overlay-opacity-range"
@@ -257,7 +304,7 @@ onBeforeUnmount(() => {
 
         <div v-else class="slider-control">
           <label for="split-curtain-range" class="slider-label">
-            分割线 <strong class="aj-num">{{ splitPercent }}%</strong>
+            分界 <span class="slider-num aj-num">{{ splitPercent }}%</span>
           </label>
           <input
             id="split-curtain-range"
@@ -283,11 +330,11 @@ onBeforeUnmount(() => {
 
 .compare-stage {
   position: relative;
-  height: 320px;
-  border-radius: 14px;
+  height: 432px;
+  border-radius: var(--aj-r-lg, 16px);
   overflow: hidden;
   border: 1px solid var(--aj-line, #e6e3de);
-  background: linear-gradient(90deg, #cbc2b5 0%, #dcd5ca 50%, #ffffff 50%, #ffffff 100%);
+  background: linear-gradient(90deg, #d4ccc0 0%, #e1dbd1 50%, #ffffff 50%, #ffffff 100%);
   user-select: none;
 }
 
@@ -312,17 +359,17 @@ onBeforeUnmount(() => {
 .stage-placeholder {
   width: 100%;
   height: 100%;
-  padding: 20px;
+  padding: 24px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .stage-placeholder--raw {
-  background: linear-gradient(135deg, #e7e1d7 0%, #ded7cb 100%);
+  background: linear-gradient(135deg, #e7e1d7 0%, #ddd6ca 100%);
   color: var(--aj-ink, #1f1f1f);
 }
 
@@ -331,51 +378,46 @@ onBeforeUnmount(() => {
   color: var(--aj-ink, #1f1f1f);
 }
 
+.placeholder-garment {
+  opacity: 0.75;
+}
+
 .placeholder-title {
-  font-size: 14px;
+  font-size: var(--aj-fs-card, 15px);
   font-weight: 600;
+  color: var(--aj-ink, #1f1f1f);
 }
 
-.placeholder-uri {
-  font-size: 11px;
+.placeholder-sub {
+  font-size: var(--aj-fs-caption, 12px);
   color: var(--aj-ink-2, #5f5a53);
-  word-break: break-all;
-  max-width: 85%;
-}
-
-.placeholder-hash {
-  font-size: 11px;
-  color: var(--aj-emerald-ink, #00785b);
-  background-color: var(--aj-emerald-tint, #e0f5ef);
-  padding: 2px 10px;
-  border-radius: var(--aj-r-full, 9999px);
+  max-width: 320px;
 }
 
 .corner-badge {
   position: absolute;
-  top: 12px;
+  top: 16px;
   padding: 4px 12px;
-  border-radius: var(--aj-r-sm, 6px);
-  font-size: 12px;
+  border-radius: var(--aj-r-full, 9999px);
+  font-size: var(--aj-fs-caption, 12px);
   font-weight: 500;
   pointer-events: none;
   box-shadow: var(--aj-e1);
 }
 
 .corner-badge--left {
-  left: 12px;
+  left: 16px;
   background-color: rgba(255, 255, 255, 0.92);
   color: var(--aj-ink, #1f1f1f);
 }
 
 .corner-badge--right {
-  right: 12px;
-  background-color: rgba(255, 255, 255, 0.94);
+  right: 16px;
+  background-color: rgba(255, 255, 255, 0.96);
   border: 1px solid var(--aj-line, #e6e3de);
   color: var(--aj-ink, #1f1f1f);
 }
 
-/* 白色垂直分割线 + 38px 圆形拖拽柄 */
 .split-divider {
   position: absolute;
   top: 0;
@@ -383,7 +425,7 @@ onBeforeUnmount(() => {
   width: 2px;
   margin-left: -1px;
   background-color: #ffffff;
-  box-shadow: 0 0 12px rgba(28, 29, 31, 0.32);
+  box-shadow: 0 0 12px rgba(28, 29, 31, 0.28);
   cursor: ew-resize;
   z-index: 3;
 }
@@ -393,8 +435,8 @@ onBeforeUnmount(() => {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   border: 2px solid #ffffff;
   background-color: #ffffff;
@@ -413,30 +455,29 @@ onBeforeUnmount(() => {
 }
 
 .split-handle__arrows {
-  font-size: 10px;
-  letter-spacing: 2px;
+  font-size: 14px;
+  font-weight: 500;
   line-height: 1;
 }
 
-/* 唯一允许毛玻璃的浮动底部胶囊工具条 */
 .frosted-floating-bar {
   position: absolute;
   left: 50%;
-  bottom: 14px;
+  bottom: 16px;
   transform: translateX(-50%);
   z-index: 4;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 5px 12px 5px 6px;
+  gap: 12px;
+  padding: 6px 14px 6px 6px;
   border-radius: var(--aj-r-full, 9999px);
-  background: rgba(28, 29, 31, 0.78);
+  background: rgba(28, 29, 31, 0.8);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: var(--aj-e3);
   color: #ffffff;
-  max-width: calc(100% - 24px);
+  max-width: calc(100% - 32px);
 }
 
 .mode-pills {
@@ -446,13 +487,13 @@ onBeforeUnmount(() => {
 }
 
 .mode-pill {
-  height: 28px;
-  padding: 0 12px;
+  height: 30px;
+  padding: 0 14px;
   border: none;
   border-radius: var(--aj-r-full, 9999px);
   background: transparent;
   color: rgba(255, 255, 255, 0.78);
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -468,7 +509,6 @@ onBeforeUnmount(() => {
 .mode-pill.is-active {
   background-color: rgba(255, 255, 255, 0.18);
   color: #ffffff;
-  font-weight: 600;
 }
 
 .toolbar-sep {
@@ -485,14 +525,24 @@ onBeforeUnmount(() => {
 }
 
 .slider-label {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.86);
+  font-size: var(--aj-fs-caption, 12px);
+  color: rgba(255, 255, 255, 0.88);
   white-space: nowrap;
 }
 
+.slider-num {
+  font-weight: 600;
+}
+
 .range-input {
-  width: 112px;
+  width: 108px;
   accent-color: #ffffff;
   cursor: pointer;
+}
+
+@media (max-width: 768px) {
+  .compare-stage {
+    height: 336px;
+  }
 }
 </style>

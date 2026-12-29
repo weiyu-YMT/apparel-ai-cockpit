@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { Check, Close, Edit, Plus, Refresh, WarningFilled } from '@element-plus/icons-vue'
+import { Check, Close, Edit, Filter, Plus, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import {
   listRiskBanners,
@@ -18,6 +18,7 @@ import SmartBizTable from '@/components/SmartBizTable.vue'
 import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import type { SmartBizTableColumn } from '@/utils/costMasking'
+import { formatHumanTime } from '@/utils/crossPageFlows'
 
 const CHANNELS: { code: RiskChannelCode; label: string }[] = [
   { code: 'TMALL', label: '天猫旗舰店' },
@@ -44,14 +45,13 @@ const patrolling = ref<boolean>(false)
 const lastPatrolResp = ref<PatrolScanResponse | null>(null)
 const manualCheckStates = ref<Record<number, boolean>>({})
 
+// 精简为 5 列高呼吸感主表（0 成本字段）
 const bannerColumns: SmartBizTableColumn[] = [
-  { prop: 'channel_code', label: '渠道与坑位', width: 175, fixed: 'left', slotName: 'slotCol' },
-  { prop: 'target_jump_url', label: '落地跳转链接', minWidth: 230, slotName: 'jumpUrlCol' },
-  { prop: 'expected_spu_code', label: '预期落地款号 / 主题词', width: 185, slotName: 'expectedCol' },
-  { prop: 'last_http_status', label: 'HTTP 状态码', width: 118, align: 'center', slotName: 'httpCol' },
-  { prop: 'patrol_result', label: '巡检结论 (CHK-017)', width: 195, align: 'center', slotName: 'resultCol' },
-  { prop: 'is_online', label: '在线状态', width: 96, align: 'center', slotName: 'onlineCol' },
-  { prop: 'actions', label: '操作', width: 90, fixed: 'right', slotName: 'rowActions' },
+  { prop: 'channel_code', label: '渠道与坑位', minWidth: 210, slotName: 'slotCol' },
+  { prop: 'expected_spu_code', label: '预期落地款号与链接', minWidth: 260, slotName: 'expectedCol' },
+  { prop: 'last_http_status', label: '响应状态', width: 130, align: 'center', slotName: 'httpCol' },
+  { prop: 'patrol_result', label: '检测结论', width: 190, align: 'center', slotName: 'resultCol' },
+  { prop: 'actions', label: '操作', width: 108, align: 'right', slotName: 'rowActions' },
 ]
 
 const bannerTableRows = computed<Record<string, unknown>[]>(
@@ -82,7 +82,7 @@ const manualChecklist = computed<BannerManualCheckItem[]>(() => {
       slot_code: b.slot_code,
       target_jump_url: b.target_jump_url,
       expected_spu_code: b.expected_spu_code,
-      reason: '平台反爬拦截或抓取超时，已自动降级为人工打卡核查',
+      reason: '平台反爬拦截或访问超时，已自动降级为人工打卡核验',
       checklist_title: '视觉装修岗每日巡店打卡单',
     }))
 })
@@ -117,12 +117,12 @@ function patrolResultBadgeStatus(res: BannerPatrolResultStatus): BadgeStatus {
 
 function patrolResultLabel(res: BannerPatrolResultStatus): string {
   if (res === 'OK') {
-    return '可达且匹配 (OK)'
+    return '正常可达'
   }
   if (res === 'DEAD_LINK') {
-    return '死链/不可达 (DEAD_LINK)'
+    return '链接失效'
   }
-  return '落地货号错配 (TARGET_MISMATCH)'
+  return '落地款号错配'
 }
 
 async function fetchBanners(): Promise<void> {
@@ -150,6 +150,14 @@ function handleSearch(): void {
   void fetchBanners()
 }
 
+function handleResetFilters(): void {
+  filters.channel_code = ''
+  filters.patrol_result = ''
+  filters.online_only = true
+  filters.page = 1
+  void fetchBanners()
+}
+
 async function handleRunBannerPatrol(): Promise<void> {
   patrolling.value = true
   try {
@@ -165,25 +173,23 @@ async function handleRunBannerPatrol(): Promise<void> {
       total.value = res.banner_patrol_results.length
     }
     if (res.banner_degraded_to_manual) {
-      ElMessage.warning('部分渠道触及平台反爬/抓取超时，已自动生成《视觉装修岗每日巡店打卡单》')
+      ElMessage.warning('部分渠道触及平台反爬或超时，已自动生成《视觉装修岗每日巡店打卡单》')
     } else if (chk017Hits.value.length > 0) {
-      ElMessage.warning(`首页海报死链巡检发现 ${chk017Hits.value.length} 项异常并派发 CHK-017 工单`)
+      ElMessage.warning(`海报巡检发现 ${chk017Hits.value.length} 项链接失效或错配异常`)
     } else {
-      ElMessage.success(`首页海报巡检通过：扫描 ${res.scanned_cnt} 个在线坑位均可达且落地页匹配`)
+      ElMessage.success(`海报巡检通过：扫描 ${res.scanned_cnt} 个在线坑位均可达且落地页匹配`)
     }
     if (!res.banner_patrol_results || res.banner_patrol_results.length === 0) {
       await fetchBanners()
     }
   } catch (err: unknown) {
-    ElMessage.error(err instanceof Error ? err.message : '首页海报死链巡检执行失败')
+    ElMessage.error(err instanceof Error ? err.message : '首页海报巡检执行失败')
   } finally {
     patrolling.value = false
   }
 }
 
-// =========================================================================
-// 登记 / 编辑首页海报坑位抽屉
-// =========================================================================
+// 登记 / 维护首页海报坑位抽屉
 const editDrawerVisible = ref<boolean>(false)
 const editSubmitting = ref<boolean>(false)
 const editDirty = ref<boolean>(false)
@@ -241,7 +247,7 @@ function openBannerDrawer(row?: BannerPatrolItem): void {
 async function handleSaveBanner(): Promise<void> {
   editError.value = ''
   if (!editForm.slot_code.trim() || !editForm.target_jump_url.trim()) {
-    editError.value = '请填写坑位编码与目标落地跳转链接'
+    editError.value = '请填写海报坑位名称与目标落地跳转链接'
     return
   }
   editSubmitting.value = true
@@ -296,99 +302,105 @@ defineExpose({
 
 <template>
   <div class="banner-patrol-panel" data-testid="banner-patrol-panel">
-    <div class="aj-section-head">
+    <div class="aj-toolbar-inline">
       <div>
-        <h3 class="aj-section-title">四渠道首页海报死链与落地页货号匹配巡检 (CHK-017)</h3>
-        <span class="aj-section-sub">每日 09:05 自动巡检在线坑位，触及反爬自动切换人工打卡清单</span>
+        <h3 class="aj-section-title">四渠道首页海报链接与落地款号检测</h3>
+        <span class="aj-section-sub">每日定时巡检在线海报，触及平台反爬自动切换人工核验打卡单</span>
       </div>
+
       <div class="btn-group">
-        <el-button
+        <el-popover placement="bottom-end" :width="280" trigger="click">
+          <template #reference>
+            <button type="button" class="aj-btn aj-btn--secondary">
+              <el-icon><Filter /></el-icon>
+              <span>筛选与探测 ▾</span>
+            </button>
+          </template>
+          <div class="popover-filter-stack">
+            <el-select
+              v-model="filters.channel_code"
+              clearable
+              placeholder="全部四渠道"
+              style="width: 100%"
+              @change="handleSearch"
+            >
+              <el-option v-for="ch in CHANNELS" :key="ch.code" :label="ch.label" :value="ch.code" />
+            </el-select>
+
+            <el-select
+              v-model="filters.patrol_result"
+              clearable
+              placeholder="全部检测结论"
+              style="width: 100%"
+              @change="handleSearch"
+            >
+              <el-option label="正常可达" value="OK" />
+              <el-option label="链接失效" value="DEAD_LINK" />
+              <el-option label="落地款号错配" value="TARGET_MISMATCH" />
+            </el-select>
+
+            <el-checkbox v-model="filters.online_only" @change="handleSearch">
+              仅看在线海报
+            </el-checkbox>
+
+            <el-switch
+              v-model="filters.probe_live_urls"
+              active-text="开启实网探测"
+              inactive-text="快照快速校验"
+              data-testid="banner-probe-live-switch"
+            />
+
+            <div class="popover-filter-actions">
+              <el-button plain @click="handleResetFilters">重置</el-button>
+              <el-button type="primary" @click="handleSearch">应用</el-button>
+            </div>
+          </div>
+        </el-popover>
+
+        <button type="button" class="aj-btn aj-btn--ghost" @click="fetchBanners">
+          <el-icon><Refresh /></el-icon>
+          <span>刷新</span>
+        </button>
+
+        <button
           v-perm="['visual:banner:patrol', 'ops:patrol:scan']"
-          size="small"
-          plain
-          :icon="Plus"
+          type="button"
+          class="aj-btn aj-btn--secondary"
           data-testid="open-banner-create-btn"
           @click="openBannerDrawer()"
         >
-          登记首页海报坑位
-        </el-button>
-        <el-button
+          <el-icon><Plus /></el-icon>
+          <span>登记海报坑位</span>
+        </button>
+
+        <button
           v-perm="['visual:banner:patrol', 'ops:patrol:scan']"
-          size="small"
-          type="primary"
-          :icon="WarningFilled"
-          :loading="patrolling"
+          type="button"
+          class="aj-btn aj-btn--primary"
+          :disabled="patrolling"
           data-testid="run-banner-patrol-btn"
           @click="handleRunBannerPatrol"
         >
-          执行首页海报死链巡检 (CHK-017)
-        </el-button>
-      </div>
-    </div>
-
-    <div class="toolbar-row">
-      <div class="filter-group">
-        <el-select
-          v-model="filters.channel_code"
-          clearable
-          size="small"
-          placeholder="全部四渠道"
-          style="width: 145px"
-          @change="handleSearch"
-        >
-          <el-option v-for="ch in CHANNELS" :key="ch.code" :label="ch.label" :value="ch.code" />
-        </el-select>
-
-        <el-select
-          v-model="filters.patrol_result"
-          clearable
-          size="small"
-          placeholder="全部巡检状态"
-          style="width: 175px"
-          @change="handleSearch"
-        >
-          <el-option label="可达且匹配 (OK)" value="OK" />
-          <el-option label="死链/不可达 (DEAD_LINK)" value="DEAD_LINK" />
-          <el-option label="落地货号错配 (TARGET_MISMATCH)" value="TARGET_MISMATCH" />
-        </el-select>
-
-        <el-checkbox v-model="filters.online_only" size="small" @change="handleSearch">
-          仅看在线海报 (is_online)
-        </el-checkbox>
-
-        <el-switch
-          v-model="filters.probe_live_urls"
-          size="small"
-          active-text="实网探测"
-          inactive-text="快速校验"
-          data-testid="banner-probe-live-switch"
-        />
-
-        <el-button size="small" plain :icon="Refresh" :loading="loadingList" @click="fetchBanners">
-          刷新
-        </el-button>
+          <span>立即检测海报</span>
+        </button>
       </div>
     </div>
 
     <el-alert v-if="listError" :title="listError" type="error" show-icon />
 
-    <!-- CHK-017 死链/错配告警工单汇总卡片 -->
+    <!-- 海报异常汇总卡片 -->
     <div v-if="chk017Hits.length > 0" class="chk017-hits-box" data-testid="banner-chk017-hits">
       <div class="hits-title">
-        <strong>本次巡检捕获 {{ chk017Hits.length }} 项首页海报死链 / 落地页错配异常 (CHK-017)</strong>
+        本次检测发现 {{ chk017Hits.length }} 项首页海报链接失效或落地款号错配
       </div>
-      <div
-        v-for="(hit, idx) in chk017Hits"
-        :key="`${hit.ticket_no ?? idx}`"
-        class="hit-line"
-      >
+      <div v-for="(hit, idx) in chk017Hits" :key="`${hit.ticket_no ?? idx}`" class="hit-line">
         <StatusBadge
           status="warning"
-          :label="`${hit.rule_code} · ${hit.ticket_no || '已记录'}`"
+          :label="`督办工单 ${hit.ticket_no || '已记录'}`"
           data-testid="chk017-ticket-badge"
         />
         <AjChannelChip v-if="hit.channel_code" :channel="hit.channel_code" size="sm" />
-        <strong class="aj-num">{{ hit.spu_code || '首页坑位' }}</strong>
+        <span class="hit-spu aj-num">{{ hit.spu_code || '首页坑位' }}</span>
         <span class="hit-snippet">{{ hit.evidence_snippet }}</span>
         <span class="hit-fix">建议：{{ hit.suggested_fix }}</span>
       </div>
@@ -401,14 +413,14 @@ defineExpose({
       data-testid="banner-manual-checklist-card"
     >
       <div class="checklist-head">
-        <strong>《视觉装修岗每日巡店打卡单》（反爬/超时自动降级兜底 · REQ-026）</strong>
+        <span class="checklist-title">《视觉装修岗每日巡店打卡单》</span>
         <StatusBadge
           status="warning"
           :label="`共 ${manualChecklist.length} 个坑位需人工核验打卡`"
         />
       </div>
       <p class="checklist-desc">
-        因电商平台风控反爬 (403/429/CAPTCHA) 或公网探测超时，系统已安全降级不误报；请视觉装修岗逐项点击跳转核对落地款号后打钩留痕：
+        部分平台触发访问风控或超时，系统已安全切换为人工核验，请逐项点击跳转确认落地款号无误后勾选：
       </p>
       <div class="checklist-list">
         <label
@@ -421,24 +433,23 @@ defineExpose({
           <div class="checklist-row__info">
             <div class="checklist-row__title">
               <AjChannelChip :channel="item.channel_code" size="sm" />
-              <strong class="aj-num">{{ item.slot_code }}</strong>
+              <span class="slot-code aj-num">{{ item.slot_code }}</span>
               <span v-if="item.expected_spu_code" class="aj-num sub-line">
-                (预期款号: {{ item.expected_spu_code }})
+                预期款号：{{ item.expected_spu_code }}
               </span>
             </div>
             <div class="aj-mono sub-line">{{ item.target_jump_url }}</div>
-            <div class="reason-line">降级原因：{{ item.reason }}</div>
+            <div class="reason-line">说明：{{ item.reason }}</div>
           </div>
         </label>
       </div>
     </section>
 
-    <!-- 四渠道首页海报台账表 (0 成本字段) -->
+    <!-- 5 列清爽首页海报台账表（0 成本字段） -->
     <SmartBizTable
       :data="bannerTableRows"
       :columns="bannerColumns"
       :loading="loadingList"
-      density="compact"
       row-key="id"
       data-testid="banner-patrol-table"
     >
@@ -446,29 +457,38 @@ defineExpose({
         <div class="cell-stack">
           <div class="slot-inline">
             <AjChannelChip :channel="asBannerRow(row).channel_code" size="sm" />
-            <strong class="aj-num">{{ asBannerRow(row).slot_code }}</strong>
+            <span class="slot-code aj-num">{{ asBannerRow(row).slot_code }}</span>
           </div>
-          <span class="sub-line aj-num">{{ asBannerRow(row).shop_code }}</span>
+          <span class="sub-line">
+            {{ asBannerRow(row).is_online ? '在线展示中' : '已下线' }} · {{ formatHumanTime(asBannerRow(row).last_patrol_at) }}
+          </span>
         </div>
-      </template>
-
-      <template #jumpUrlCol="{ row }">
-        <span class="aj-mono url-text">{{ asBannerRow(row).target_jump_url }}</span>
       </template>
 
       <template #expectedCol="{ row }">
-        <div class="cell-stack">
-          <strong class="aj-num">{{ asBannerRow(row).expected_spu_code || '专题活动页' }}</strong>
-          <span v-if="asBannerRow(row).expected_topic_keyword" class="sub-line">
-            关键词：{{ asBannerRow(row).expected_topic_keyword }}
-          </span>
-        </div>
+        <el-popover placement="top-start" :width="340" trigger="hover">
+          <template #reference>
+            <div class="cell-stack url-hover-trigger">
+              <span class="expected-spu aj-num">
+                {{ asBannerRow(row).expected_spu_code || '专题活动落地页' }}
+                <template v-if="asBannerRow(row).expected_topic_keyword">
+                  · {{ asBannerRow(row).expected_topic_keyword }}
+                </template>
+              </span>
+              <span class="url-preview aj-mono">{{ asBannerRow(row).target_jump_url }}</span>
+            </div>
+          </template>
+          <div class="url-popover">
+            <div class="url-popover__label">落地跳转链接</div>
+            <div class="url-popover__val aj-mono">{{ asBannerRow(row).target_jump_url }}</div>
+          </div>
+        </el-popover>
       </template>
 
       <template #httpCol="{ row }">
         <StatusBadge
           :status="httpBadgeStatus(asBannerRow(row).last_http_status)"
-          :label="`HTTP ${asBannerRow(row).last_http_status || 'TIMEOUT'}`"
+          :label="`HTTP ${asBannerRow(row).last_http_status || '超时'}`"
           :data-testid="`banner-http-${asBannerRow(row).id}`"
         />
       </template>
@@ -484,30 +504,22 @@ defineExpose({
           <StatusBadge
             v-if="asBannerRow(row).degraded_to_manual"
             status="warning"
-            label="降级人工打卡"
+            label="人工打卡"
           />
         </div>
       </template>
 
-      <template #onlineCol="{ row }">
-        <StatusBadge
-          :status="asBannerRow(row).is_online ? 'success' : 'muted'"
-          :label="asBannerRow(row).is_online ? '在线' : '已下线'"
-        />
-      </template>
-
       <template #rowActions="{ row }">
-        <el-button
+        <button
           v-perm="['visual:banner:patrol', 'ops:patrol:scan']"
-          link
-          type="primary"
-          size="small"
-          :icon="Edit"
+          type="button"
+          class="aj-flow-link"
           :data-testid="`edit-banner-btn-${asBannerRow(row).id}`"
           @click="openBannerDrawer(asBannerRow(row))"
         >
-          维护
-        </el-button>
+          <el-icon><Edit /></el-icon>
+          <span>维护</span>
+        </button>
       </template>
     </SmartBizTable>
 
@@ -522,18 +534,24 @@ defineExpose({
       />
     </div>
 
-    <!-- 登记/维护首页海报坑位抽屉 -->
+    <!-- 登记 / 维护首页海报坑位滑出抽屉 -->
     <el-drawer
       v-model="editDrawerVisible"
-      :title="editForm.banner_id ? `维护首页海报坑位 #${editForm.banner_id}` : '登记首页海报坑位 (REQ-026)'"
+      :title="editForm.banner_id ? `维护首页海报坑位 #${editForm.banner_id}` : '登记首页海报坑位'"
       size="500px"
       data-testid="banner-edit-drawer"
     >
-      <el-alert v-if="editError" :title="editError" type="error" show-icon style="margin-bottom: 10px" />
+      <el-alert
+        v-if="editError"
+        :title="editError"
+        type="error"
+        show-icon
+        style="margin-bottom: 14px"
+      />
 
-      <el-form label-position="top" size="small">
+      <el-form label-position="top">
         <div class="two-col">
-          <el-form-item label="渠道" required>
+          <el-form-item label="所属渠道" required>
             <el-select
               v-model="editForm.channel_code"
               :disabled="editForm.banner_id !== null"
@@ -543,7 +561,7 @@ defineExpose({
               <el-option v-for="ch in CHANNELS" :key="ch.code" :label="ch.label" :value="ch.code" />
             </el-select>
           </el-form-item>
-          <el-form-item label="店铺编码">
+          <el-form-item label="店铺标识">
             <el-input
               v-model="editForm.shop_code"
               :disabled="editForm.banner_id !== null"
@@ -552,25 +570,25 @@ defineExpose({
           </el-form-item>
         </div>
 
-        <el-form-item label="首页海报坑位编码 (slot_code)" required>
+        <el-form-item label="首页海报坑位编码" required>
           <el-input
             v-model="editForm.slot_code"
             :disabled="editForm.banner_id !== null"
-            placeholder="如 HOME_HERO_01"
+            placeholder="例如 HOME_HERO_01"
             data-testid="banner-slot-input"
             @input="editDirty = true"
           />
         </el-form-item>
 
-        <el-form-item label="海报图片 URL">
+        <el-form-item label="海报图片地址">
           <el-input
             v-model="editForm.banner_img_url"
-            placeholder="https://oss.local/biz-assets/banner-01.jpg"
+            placeholder="输入海报图片地址"
             @input="editDirty = true"
           />
         </el-form-item>
 
-        <el-form-item label="目标跳转落地链接 (target_jump_url)" required>
+        <el-form-item label="目标落地跳转链接" required>
           <el-input
             v-model="editForm.target_jump_url"
             placeholder="https://detail.tmall.com/item.htm?spu=SPU-2026AW-088"
@@ -580,17 +598,17 @@ defineExpose({
         </el-form-item>
 
         <div class="two-col">
-          <el-form-item label="预期落地标准货号 SPU">
+          <el-form-item label="预期落地款式货号">
             <el-input
               v-model="editForm.expected_spu_code"
-              placeholder="如 SPU-2026AW-088"
+              placeholder="例如 SPU-2026AW-088"
               @input="editDirty = true"
             />
           </el-form-item>
-          <el-form-item label="预期落地主题关键词">
+          <el-form-item label="预期落地主题词">
             <el-input
               v-model="editForm.expected_topic_keyword"
-              placeholder="如 冬季羊绒大衣"
+              placeholder="例如 冬季羊绒大衣"
               @input="editDirty = true"
             />
           </el-form-item>
@@ -599,7 +617,7 @@ defineExpose({
         <el-form-item label="当前在线状态">
           <el-switch
             v-model="editForm.is_online"
-            active-text="在线参与每日 09:05 巡检"
+            active-text="在线参与每日巡检"
             inactive-text="已下线"
             @change="editDirty = true"
           />
@@ -628,18 +646,9 @@ defineExpose({
 .banner-patrol-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 20px;
 }
 
-.toolbar-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.filter-group,
 .btn-group,
 .slot-inline,
 .checklist-row__title {
@@ -649,18 +658,31 @@ defineExpose({
   gap: 8px;
 }
 
+.popover-filter-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.popover-filter-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .chk017-hits-box {
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-risk-high-tint);
   border: 1px solid rgba(229, 72, 77, 0.28);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .hits-title {
-  font-size: 13px;
+  font-size: var(--aj-fs-body, 14px);
+  font-weight: 500;
   color: var(--aj-risk-high-ink);
 }
 
@@ -669,8 +691,12 @@ defineExpose({
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label, 13px);
   color: var(--aj-ink);
+}
+
+.hit-spu {
+  font-weight: 500;
 }
 
 .hit-snippet {
@@ -682,13 +708,13 @@ defineExpose({
 }
 
 .manual-checklist-card {
-  padding: 14px 16px;
-  border-radius: var(--aj-r-md);
+  padding: 16px 18px;
+  border-radius: 12px;
   background-color: var(--aj-sun-tint);
   border: 1px solid rgba(255, 184, 0, 0.4);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .checklist-head {
@@ -697,13 +723,17 @@ defineExpose({
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 13px;
+}
+
+.checklist-title {
+  font-size: var(--aj-fs-body, 14px);
+  font-weight: 600;
   color: var(--aj-sun-ink);
 }
 
 .checklist-desc {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label, 13px);
   color: var(--aj-ink-2);
 }
 
@@ -717,51 +747,85 @@ defineExpose({
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md);
   background-color: var(--aj-surface);
   border: 1px solid var(--aj-line);
-  font-size: 12.5px;
+  font-size: var(--aj-fs-label, 13px);
   cursor: pointer;
 }
 
 .checklist-row__info {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .reason-line {
   color: var(--aj-sun-ink);
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
 }
 
-.cell-stack,
-.result-cell {
+.cell-stack {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
+  min-width: 0;
+}
+
+.slot-code,
+.expected-spu {
+  font-size: var(--aj-fs-body, 14px);
+  font-weight: 500;
+  color: var(--aj-ink);
 }
 
 .result-cell {
+  display: inline-flex;
   align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .sub-line {
-  font-size: 12px;
+  font-size: var(--aj-fs-caption, 12px);
   color: var(--aj-ink-3);
 }
 
-.url-text {
-  font-size: 12px;
+.url-hover-trigger {
+  cursor: pointer;
+}
+
+.url-preview {
+  font-size: var(--aj-fs-caption, 12px);
   color: var(--aj-ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 300px;
+}
+
+.url-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.url-popover__label {
+  font-size: var(--aj-fs-caption, 12px);
+  color: var(--aj-ink-3);
+}
+
+.url-popover__val {
+  font-size: var(--aj-fs-caption, 12px);
+  color: var(--aj-ink);
   word-break: break-all;
 }
 
 .two-col {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .pager-bar {
@@ -772,6 +836,6 @@ defineExpose({
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
 }
 </style>

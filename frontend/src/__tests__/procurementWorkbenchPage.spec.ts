@@ -236,6 +236,9 @@ describe('DEV-020 PAGE-013 采购三要素下单测算、虚高拦截复核与�
       expect(procText).toContain('¥128.50')
       expect(procText).toContain('¥64250.00')
       expect(procText).toContain('月结30天')
+
+      await procWrapper.find('[data-testid="open-po-calc-wizard-btn"]').trigger('click')
+      await procWrapper.find('[data-testid="wizard-step-2-btn"]').trigger('click')
       expect(procWrapper.find('[data-testid="calc-unit-cost-input"]').exists()).toBe(true)
 
       const unmaskedCsv = procApi.buildInboundDiscrepancyCsv([diff], false)
@@ -344,6 +347,12 @@ describe('DEV-020 PAGE-013 采购三要素下单测算、虚高拦截复核与�
         expect(procWrapper.find('[data-testid="po-status-PO-2026-INF01"]').exists()).toBe(true)
       })
 
+      // 唤起「追单测算向导」两步滑出抽屉
+      await procWrapper.find('[data-testid="open-po-calc-wizard-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(procWrapper.find('[data-testid="po-calc-card"]').exists()).toBe(true)
+      })
+
       // 初始 300 vs 300 -> 0%，无红灯预警
       expect(procWrapper.find('[data-testid="live-inflation-alert"]').exists()).toBe(false)
 
@@ -371,7 +380,8 @@ describe('DEV-020 PAGE-013 采购三要素下单测算、虚高拦截复核与�
         expect(procWrapper.find('[data-testid="live-inflation-badge"]').text()).toContain('+66.67%')
         expect(procWrapper.find('[data-testid="live-inflation-alert"]').exists()).toBe(true)
       })
-      expect(procWrapper.find('[data-testid="live-inflation-alert"]').text()).toContain('RISK_INTERCEPTED')
+      expect(procWrapper.find('[data-testid="live-inflation-alert"]').text()).toContain('超量拦截待特批')
+      expect(procWrapper.find('[data-testid="live-inflation-alert"]').text()).toContain('CHK-045')
 
       // 未勾选产能核实直接提交 -> 触发 42220 红色拦截提示条
       await procWrapper.find('[data-testid="create-submit-po-btn"]').trigger('click')
@@ -1049,11 +1059,18 @@ describe('DEV-020 PAGE-013 采购三要素下单测算、虚高拦截复核与�
     })
 
     try {
+      // 唤起「追单测算向导」滑出抽屉并录入 SPU 后进入第 ② 步「比价与产能核实」
+      await wrapper.find('[data-testid="open-po-calc-wizard-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="po-calc-card"]').exists()).toBe(true)
+      })
+      await wrapper.find('input[data-testid="calc-spu-input"]').setValue('SPU-2026AW-088')
+      await wrapper.find('[data-testid="wizard-step-2-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="capacity-sidebar-card"]').exists()).toBe(true)
       })
 
-      // REQ-048: 拉取右侧供应商产能摘要与超载预警
+      // REQ-048: 拉取供应商产能摘要与超载预警
       await wrapper.find('[data-testid="fetch-capacity-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="capacity-source-tag"]').text()).toContain('双源')
@@ -1062,7 +1079,6 @@ describe('DEV-020 PAGE-013 采购三要素下单测算、虚高拦截复核与�
       })
 
       // REQ-049: 历史/180天 P50 实时比价与 CHK-044 预警条（仅授权角色可见）
-      await wrapper.find('input[data-testid="calc-spu-input"]').setValue('SPU-2026AW-088')
       await wrapper.find('input[data-testid="calc-unit-cost-input"]').setValue('150.00')
       await wrapper.find('[data-testid="run-price-compare-btn"]').trigger('click')
       await vi.waitFor(() => {
@@ -1070,9 +1086,39 @@ describe('DEV-020 PAGE-013 采购三要素下单测算、虚高拦截复核与�
         expect(wrapper.find('[data-testid="price-hist-latest"]').text()).toContain('¥120.00')
         expect(wrapper.find('[data-testid="price-cat-p50"]').text()).toContain('¥125.00')
       })
-      expect(wrapper.find('[data-testid="price-compare-card"]').text()).toContain('REQ-017')
+      expect(wrapper.find('[data-testid="price-compare-card"]').text()).toContain('重大事项双签')
+      expect(wrapper.find('[data-testid="wizard-supplier-flow-link"]').text()).toContain('供应商档案')
     } finally {
       wrapper.unmount()
+    }
+
+    // 验证从库存台/直播排期带 ?action=calc&spu=SPU-2026AW-088 直达时自动唤起两步追单测算向导并预填 SPU
+    const flowRouter = createAppRouter(createMemoryHistory())
+    await flowRouter.push('/procurement/workbench?action=calc&spu=SPU-2026AW-088')
+    await flowRouter.isReady()
+    const flowWrapper = mount(ProcurementWorkbenchView, {
+      attachTo: document.body,
+      global: {
+        plugins: [
+          ElementPlus,
+          flowRouter,
+          {
+            install(app) {
+              registerDirectives(app)
+            },
+          },
+        ],
+      },
+    })
+    try {
+      await vi.waitFor(() => {
+        expect(flowWrapper.find('[data-testid="po-calc-card"]').exists()).toBe(true)
+      })
+      const spuInput = flowWrapper.find('input[data-testid="calc-spu-input"]')
+        .element as HTMLInputElement
+      expect(spuInput.value).toBe('SPU-2026AW-088')
+    } finally {
+      flowWrapper.unmount()
     }
   })
 })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ArrowLeft, Check, WarningFilled } from '@element-plus/icons-vue'
 import { ApiBizError } from '@/api/http'
 import {
@@ -15,17 +15,21 @@ import {
   type SampleGarmentDetail,
   type SampleLoanAndPatrolResponse,
 } from '@/api/samples'
+import AjSegmented, { type AjSegmentedOption } from '@/components/AjSegmented.vue'
 import StatusBadge, { type BadgeStatus } from '@/components/StatusBadge.vue'
 import { useAuthStore } from '@/stores/authStore'
+import { formatHumanTime, useCrossPageFlow } from '@/utils/crossPageFlows'
 import {
   isWecomScanAvailable,
   parseScannedSampleCode,
   scanWecomQrCode,
 } from '@/utils/wecomSdk'
 
+type SampleActionMode = 'loan' | 'abnormal'
+
 const route = useRoute()
-const router = useRouter()
 const authStore = useAuthStore()
+const { goToFlow } = useCrossPageFlow()
 
 const wecomAvailable = computed<boolean>(() => isWecomScanAvailable())
 const manualInput = ref<string>('')
@@ -34,6 +38,7 @@ const loadingSample = ref<boolean>(false)
 const submitting = ref<boolean>(false)
 
 const activeSample = ref<SampleGarmentDetail | null>(null)
+const actionMode = ref<SampleActionMode>('loan')
 const selectedPurpose = ref<SampleBorrowPurpose>('SHOOTING')
 const selectedAbnormalStatus = ref<SampleAbnormalStatus>('DAMAGED')
 const remark = ref<string>('')
@@ -41,6 +46,23 @@ const remark = ref<string>('')
 const errorMessage = ref<string>('')
 const borrowConflict = ref<SampleBorrowConflictDetail | null>(null)
 const lastSuccess = ref<SampleLoanAndPatrolResponse | null>(null)
+
+const actionModeOptions: AjSegmentedOption[] = [
+  { value: 'loan', label: '借出与归还' },
+  { value: 'abnormal', label: '异常登记' },
+]
+
+const ACTION_TYPE_LABELS: Record<string, string> = {
+  BORROW: '借出',
+  RETURN_OK: '完好归还',
+  REPORT_ABNORMAL: '登记异常',
+  FOLLOW_ABNORMAL: '异常跟进',
+  STOCK_IN: '样衣入库',
+}
+
+function formatActionLabel(raw: string): string {
+  return ACTION_TYPE_LABELS[raw] ?? raw
+}
 
 async function loadSample(rawCode: string): Promise<void> {
   const sampleCode = parseScannedSampleCode(rawCode)
@@ -57,7 +79,7 @@ async function loadSample(rawCode: string): Promise<void> {
   } catch (err: unknown) {
     activeSample.value = null
     errorMessage.value =
-      err instanceof ApiBizError ? `[${err.code}] ${err.message}` : '查询样衣信息失败'
+      err instanceof ApiBizError ? err.message : '查询样衣信息失败'
   } finally {
     loadingSample.value = false
   }
@@ -117,7 +139,7 @@ async function handleQuickAction(
     if (conflict) {
       borrowConflict.value = conflict
     } else if (err instanceof ApiBizError) {
-      errorMessage.value = `[${err.code}] ${err.message}`
+      errorMessage.value = err.message
     } else if (err instanceof Error) {
       errorMessage.value = err.message
     } else {
@@ -129,7 +151,7 @@ async function handleQuickAction(
 }
 
 function goBackDesktopLedger(): void {
-  void router.push('/samples')
+  void goToFlow('/samples')
 }
 
 function statusToBadge(status: string): BadgeStatus {
@@ -167,12 +189,12 @@ defineExpose({
         <el-icon><ArrowLeft /></el-icon>
         <span>台账</span>
       </button>
-      <div class="h5-header__title">样衣扫码秒借秒还</div>
+      <div class="h5-header__title">样衣扫码借还</div>
       <div class="h5-header__user">{{ authStore.user?.name || '员工' }}</div>
     </header>
 
     <main class="h5-main">
-      <!-- 炭黑企微扫一扫主英雄卡片 (matching 16-login-and-wecom-h5.jpg) -->
+      <!-- 炭黑企微扫一扫主英雄卡片 -->
       <section class="aj-card h5-card">
         <button
           type="button"
@@ -201,19 +223,13 @@ defineExpose({
                 ? '正在唤起企微扫码...'
                 : wecomAvailable
                   ? '点击调用企微扫一扫'
-                  : '点击调用企微扫一扫（非企微走下方兜底）'
+                  : '点击扫一扫（非企微可下方直录）'
             }}
           </span>
         </button>
 
         <div class="h5-fallback-box">
-          <div class="h5-fallback-label">
-            {{
-              wecomAvailable
-                ? '或手动输入 / 粘贴样衣编码'
-                : '扫码枪直扫或手动输入样衣编码'
-            }}
-          </div>
+          <div class="h5-fallback-label">扫码枪直扫或手动输入样衣编码</div>
           <div class="h5-input-row">
             <input
               v-model="manualInput"
@@ -235,7 +251,7 @@ defineExpose({
         </div>
       </section>
 
-      <!-- 40905 并发抢借红色阻断横幅 -->
+      <!-- 并发抢借红色阻断横幅 -->
       <div
         v-if="borrowConflict"
         class="h5-conflict-banner"
@@ -244,12 +260,12 @@ defineExpose({
       >
         <div class="h5-conflict-banner__head">
           <el-icon><WarningFilled /></el-icon>
-          <strong>并发抢借拦截 (40905)</strong>
+          <span>样衣已被借出，无法重复借领</span>
         </div>
         <div class="h5-conflict-banner__body">
-          该样衣已被 <strong>{{ borrowConflict.current_holder_name }}</strong> 借出（状态：{{
+          当前由 {{ borrowConflict.current_holder_name }} 持有（{{
             formatSampleStatusLabel(borrowConflict.current_status)
-          }}），预计归还：{{ borrowConflict.expected_return_at || '未指定' }}。
+          }}），预计归还：{{ formatHumanTime(borrowConflict.expected_return_at) }}。
         </div>
       </div>
 
@@ -262,19 +278,19 @@ defineExpose({
         data-testid="h5-error-alert"
       />
 
-      <!-- 祖母绿柔和底操作成功确认卡 -->
+      <!-- 操作成功确认卡 -->
       <div v-if="lastSuccess" class="h5-success-card" data-testid="h5-action-success">
         <div class="h5-success-card__head">
           <el-icon><Check /></el-icon>
-          <strong>
-            已写入仅追加防篡改流水 #{{ lastSuccess.loan_log_id }} ·
+          <span>
+            流转已记录 #{{ lastSuccess.loan_log_id }} ·
             {{ formatSampleStatusLabel(lastSuccess.prev_status) }} →
             {{ formatSampleStatusLabel(lastSuccess.current_status) }}
-          </strong>
+          </span>
         </div>
       </div>
 
-      <!-- 扫描命中的样衣卡片与一键操作按钮 -->
+      <!-- 扫描命中的样衣卡片与单步聚焦操作 -->
       <section v-if="activeSample" class="aj-card h5-card" data-testid="h5-sample-card">
         <div class="h5-sample-head">
           <div>
@@ -288,112 +304,138 @@ defineExpose({
         </div>
 
         <div class="h5-sample-meta">
-          <div>库位：<strong>{{ activeSample.storage_zone }}</strong></div>
-          <div>当前持有人：<strong>{{ activeSample.current_holder_name || '在库可用' }}</strong></div>
-          <div>预计归还：<strong class="aj-num">{{ activeSample.expected_return_at || '-' }}</strong></div>
+          <div>库位：{{ activeSample.storage_zone }}</div>
+          <div>持有人：{{ activeSample.current_holder_name || '在库可用' }}</div>
+          <div>预计归还：<span class="aj-num">{{ formatHumanTime(activeSample.expected_return_at) }}</span></div>
         </div>
 
-        <div class="h5-field-block">
-          <div class="h5-field-label">借出用途</div>
-          <div class="h5-purpose-row">
-            <button
-              v-for="opt in [
-                { val: 'SHOOTING', text: '拍摄' },
-                { val: 'LIVE', text: '直播' },
-                { val: 'CONFIRM', text: '确认' },
-                { val: 'RETURN_PENDING', text: '待还' },
-              ] as const"
-              :key="opt.val"
-              type="button"
-              class="h5-purpose-btn"
-              :class="{ 'is-active': selectedPurpose === opt.val }"
-              @click="selectedPurpose = opt.val"
-            >
-              {{ opt.text }}
-            </button>
+        <AjSegmented
+          v-model="actionMode"
+          :options="actionModeOptions"
+          size="sm"
+          aria-label="样衣操作模式"
+        />
+
+        <!-- 模式 A: 借出与归还 -->
+        <template v-if="actionMode === 'loan'">
+          <div class="h5-field-block">
+            <div class="h5-field-label">借出用途</div>
+            <div class="h5-purpose-row">
+              <button
+                v-for="opt in [
+                  { val: 'SHOOTING', text: '拍摄' },
+                  { val: 'LIVE', text: '直播' },
+                  { val: 'CONFIRM', text: '确认' },
+                  { val: 'RETURN_PENDING', text: '待还' },
+                ] as const"
+                :key="opt.val"
+                type="button"
+                class="h5-purpose-btn"
+                :class="{ 'is-active': selectedPurpose === opt.val }"
+                @click="selectedPurpose = opt.val"
+              >
+                {{ opt.text }}
+              </button>
+            </div>
           </div>
-        </div>
 
-        <div class="h5-field-block">
-          <div class="h5-field-label">异常类型（仅登记异常时使用）</div>
-          <div class="h5-purpose-row">
-            <button
-              v-for="opt in [
-                { val: 'DAMAGED', text: '损坏/污渍' },
-                { val: 'MISSING_NOT_FOUND', text: '找不到' },
-                { val: 'LOST', text: '丢失' },
-              ] as const"
-              :key="opt.val"
-              type="button"
-              class="h5-purpose-btn"
-              :class="{ 'is-active': selectedAbnormalStatus === opt.val }"
-              @click="selectedAbnormalStatus = opt.val"
-            >
-              {{ opt.text }}
-            </button>
+          <div class="h5-field-block">
+            <div class="h5-field-label">流转备注（可选）</div>
+            <input
+              v-model="remark"
+              type="text"
+              class="h5-input"
+              placeholder="例如：棚拍外借 / 完好归还"
+            />
           </div>
-        </div>
 
-        <div class="h5-field-block">
-          <div class="h5-field-label">核验 / 跟进备注（可选）</div>
-          <input
-            v-model="remark"
-            type="text"
-            class="h5-input"
-            placeholder="例如：棚拍外借 / 完好归还 / 已联系清洗修复"
-          />
-        </div>
+          <div class="h5-action-grid">
+            <el-button
+              type="primary"
+              size="large"
+              :loading="submitting"
+              data-testid="h5-borrow-btn"
+              @click="handleQuickAction('BORROW')"
+            >
+              一键借出
+            </el-button>
+            <el-button
+              plain
+              size="large"
+              :loading="submitting"
+              data-testid="h5-return-btn"
+              @click="handleQuickAction('RETURN_OK')"
+            >
+              完好归还
+            </el-button>
+          </div>
+        </template>
 
-        <div class="h5-action-grid">
-          <el-button
-            type="primary"
-            size="large"
-            :loading="submitting"
-            data-testid="h5-borrow-btn"
-            @click="handleQuickAction('BORROW')"
-          >
-            一键借出
-          </el-button>
-          <el-button
-            plain
-            size="large"
-            :loading="submitting"
-            data-testid="h5-return-btn"
-            @click="handleQuickAction('RETURN_OK')"
-          >
-            完好归还
-          </el-button>
-          <el-button
-            type="danger"
-            plain
-            size="large"
-            :loading="submitting"
-            data-testid="h5-report-abnormal-btn"
-            @click="handleQuickAction('REPORT_ABNORMAL')"
-          >
-            登记异常
-          </el-button>
-          <el-button
-            plain
-            size="large"
-            :loading="submitting"
-            data-testid="h5-follow-abnormal-btn"
-            @click="handleQuickAction('FOLLOW_ABNORMAL')"
-          >
-            提交异常跟进
-          </el-button>
-        </div>
+        <!-- 模式 B: 异常登记与跟进 -->
+        <template v-else>
+          <div class="h5-field-block">
+            <div class="h5-field-label">异常类型</div>
+            <div class="h5-purpose-row">
+              <button
+                v-for="opt in [
+                  { val: 'DAMAGED', text: '损坏/污渍' },
+                  { val: 'MISSING_NOT_FOUND', text: '找不到' },
+                  { val: 'LOST', text: '丢失' },
+                ] as const"
+                :key="opt.val"
+                type="button"
+                class="h5-purpose-btn"
+                :class="{ 'is-active': selectedAbnormalStatus === opt.val }"
+                @click="selectedAbnormalStatus = opt.val"
+              >
+                {{ opt.text }}
+              </button>
+            </div>
+          </div>
+
+          <div class="h5-field-block">
+            <div class="h5-field-label">异常情况说明</div>
+            <input
+              v-model="remark"
+              type="text"
+              class="h5-input"
+              placeholder="例如：袖口轻微沾渍，已送清洗"
+            />
+          </div>
+
+          <div class="h5-action-grid">
+            <el-button
+              type="danger"
+              plain
+              size="large"
+              :loading="submitting"
+              data-testid="h5-report-abnormal-btn"
+              @click="handleQuickAction('REPORT_ABNORMAL')"
+            >
+              登记异常
+            </el-button>
+            <el-button
+              plain
+              size="large"
+              :loading="submitting"
+              data-testid="h5-follow-abnormal-btn"
+              @click="handleQuickAction('FOLLOW_ABNORMAL')"
+            >
+              提交跟进
+            </el-button>
+          </div>
+        </template>
 
         <!-- 最近流转记录 -->
         <div v-if="activeSample.loan_logs.length > 0" class="h5-logs">
-          <div class="h5-field-label">最近借还记录（仅追加防篡改流水）</div>
+          <div class="h5-field-label">最近借还记录（不可删改）</div>
           <div
             v-for="log in activeSample.loan_logs.slice(0, 5)"
             :key="log.id"
             class="h5-log-row"
           >
-            <span>{{ log.action_type }} · {{ formatSampleStatusLabel(log.to_status) }}</span>
-            <span class="aj-num">{{ log.created_at.slice(5, 16).replace('T', ' ') }}</span>
+            <span>{{ formatActionLabel(log.action_type) }} · {{ formatSampleStatusLabel(log.to_status) }}</span>
+            <span class="aj-num">{{ formatHumanTime(log.created_at) }}</span>
           </div>
         </div>
       </section>
@@ -450,14 +492,14 @@ defineExpose({
 .h5-main {
   width: 100%;
   max-width: 520px;
-  padding: 14px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .h5-card {
-  padding: 16px;
+  padding: 18px;
   border: 1px solid var(--aj-line, #e6e3de);
   display: flex;
   flex-direction: column;
@@ -490,7 +532,7 @@ defineExpose({
 }
 
 .h5-qr-hero-label {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.92);
 }
@@ -515,13 +557,13 @@ defineExpose({
 
 .h5-input {
   flex: 1;
-  height: 36px;
+  height: 38px;
   padding: 0 12px;
   border: 1px solid var(--aj-line, #e6e3de);
   border-radius: var(--aj-r-md, 10px);
   background-color: var(--aj-surface, #ffffff);
   color: var(--aj-ink, #1f1f1f);
-  font-size: 13px;
+  font-size: 14px;
   width: 100%;
 }
 
@@ -541,11 +583,12 @@ defineExpose({
   align-items: center;
   gap: 6px;
   font-size: 14px;
+  font-weight: 500;
 }
 
 .h5-conflict-banner__body {
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .h5-success-card {
@@ -561,6 +604,7 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 6px;
+  font-weight: 500;
 }
 
 .h5-sample-head {
@@ -577,20 +621,20 @@ defineExpose({
 }
 
 .h5-sample-name {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--aj-ink-2, #5f5a53);
   margin-top: 2px;
 }
 
 .h5-sample-meta {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--aj-r-md, 10px);
   background-color: var(--aj-surface-sunken, #f6f5f2);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--aj-ink-2, #5f5a53);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .h5-field-block {
@@ -602,7 +646,7 @@ defineExpose({
 .h5-purpose-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
-  gap: 6px;
+  gap: 8px;
 }
 
 .h5-purpose-btn {
@@ -610,8 +654,8 @@ defineExpose({
   background-color: var(--aj-surface-sunken, #f6f5f2);
   color: var(--aj-ink-2, #5f5a53);
   border-radius: var(--aj-r-full, 9999px);
-  padding: 7px 8px;
-  font-size: 12px;
+  padding: 8px 10px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   transition:
@@ -638,7 +682,7 @@ defineExpose({
 
 .h5-logs {
   border-top: 1px solid var(--aj-grid, #efede9);
-  padding-top: 10px;
+  padding-top: 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;

@@ -350,6 +350,7 @@ describe('DEV-025 PAGE-006 Tab 2 供应商 7 类履约异常与 5 大重大事�
       ).toBe(false)
       expect(document.body.querySelector('[data-testid="gm-final-approve-btn"]')).toBeNull()
       expect(document.body.querySelector('[data-testid="gm-only-final-hint"]')).not.toBeNull()
+      expect(document.body.querySelector('[data-testid="drawer-flow-po"]')).not.toBeNull()
       expect(listSuppliersSpy).toHaveBeenCalledTimes(1)
 
       // 3. 切换为总经理 (ROLE_GM, user_id=1) -> 第 2 棒终审签批生效，刷新 Tab 1 供应商主档

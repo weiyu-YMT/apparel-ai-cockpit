@@ -1,6 +1,7 @@
 /* ==========================================================================
- * Atelier Jewel v2 — Element Plus Theme & Component Overrides
+ * Atelier Jewel v3 — Element Plus Theme & Component Overrides
  * Imported strictly after element-plus/dist/index.css and atelier-jewel.css
+ * Breathable 8pt spacing, 56px tables, 36px controls, clean non-muddy CJK.
  * ========================================================================== */
 
 :root {
@@ -26,7 +27,7 @@
   --el-border-radius-round: 9999px;
   --el-border-color: #e6e3de;
   --el-border-color-light: #e6e3de;
-  --el-border-color-lighter: #efede9;
+  --el-border-color-lighter: #ece9e4;
   --el-border-color-hover: #d6d2cb;
 
   --el-text-color-primary: #1f1f1f;
@@ -42,6 +43,8 @@
   --el-bg-color-overlay: #ffffff;
   --el-mask-color: rgba(28, 29, 31, 0.28);
   --el-font-family: var(--aj-font-sans);
+  --el-component-size: 36px;
+  --el-component-size-small: 32px;
 }
 
 /* Cards */
@@ -58,24 +61,38 @@
 }
 
 .el-card__header {
-  border-bottom-color: var(--aj-line);
-  padding: 16px 20px;
+  border-bottom-color: var(--aj-line-subtle);
+  padding: 18px 24px;
 }
 
 .el-card__body {
   padding: var(--aj-card-pad);
 }
 
-/* Buttons */
+/* Buttons — breathable 36px default / 32px small, clean 10px radius */
 .el-button {
+  min-height: 36px;
+  padding: 8px 16px;
   border-radius: var(--aj-r-md);
   font-weight: 500;
+  font-size: 13.5px;
   transition:
     background-color var(--aj-dur-hover) var(--aj-ease-standard),
     border-color var(--aj-dur-hover) var(--aj-ease-standard),
     color var(--aj-dur-hover) var(--aj-ease-standard),
     box-shadow var(--aj-dur-hover) var(--aj-ease-standard),
     transform var(--aj-dur-press) var(--aj-ease-standard);
+}
+
+.el-button--small {
+  min-height: 32px;
+  padding: 6px 13px;
+  font-size: 13px;
+}
+
+.el-button.is-circle {
+  min-height: 32px;
+  padding: 0;
 }
 
 .el-button:active:not(.is-disabled) {
@@ -94,7 +111,7 @@
   color: var(--aj-ink);
 }
 
-/* Inputs & Selects */
+/* Inputs & Selects — breathable 36px height */
 .el-input__wrapper,
 .el-select__wrapper,
 .el-textarea__inner {
@@ -106,15 +123,27 @@
     background-color var(--aj-dur-hover) var(--aj-ease-standard);
 }
 
+.el-input__wrapper {
+  min-height: 36px;
+}
+
+.el-input--small .el-input__wrapper {
+  min-height: 32px;
+}
+
+.el-select--small .el-select__wrapper {
+  min-height: 32px;
+}
+
 .el-input__wrapper.is-focus,
 .el-select__wrapper.is-focused,
 .el-textarea__inner:focus {
   box-shadow: 0 0 0 1.5px var(--aj-focus) inset;
 }
 
-/* Tables — Atelier Jewel #F6F5F2 header, 52px no-zebra rows, clean hairlines */
+/* Tables — Atelier Jewel v3: #F6F5F2 44px header, 56px spacious no-zebra rows, hair-thin #ECE9E4 dividers */
 .el-table {
-  --el-table-border-color: var(--aj-line);
+  --el-table-border-color: var(--aj-line-subtle);
   --el-table-header-bg-color: var(--aj-surface-sunken);
   --el-table-header-text-color: var(--aj-ink-2);
   --el-table-row-hover-bg-color: var(--aj-surface-hover);
@@ -123,29 +152,61 @@
   --el-table-tr-bg-color: var(--aj-surface);
   color: var(--aj-ink);
   font-size: var(--aj-fs-body);
+  font-weight: 400;
   border-radius: var(--aj-r-md);
 }
 
 .el-table th.el-table__cell {
   background-color: var(--aj-surface-sunken);
   color: var(--aj-ink-2);
-  font-size: var(--aj-fs-label);
+  font-size: var(--aj-fs-caption);
   font-weight: 500;
-  height: 40px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--aj-line);
+  height: 44px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--aj-line-subtle);
 }
 
 .el-table td.el-table__cell {
   height: var(--aj-row);
-  padding: 10px 0;
-  border-bottom: 1px solid var(--aj-line);
+  padding: 14px 0;
+  font-size: var(--aj-fs-body);
+  font-weight: 400;
+  border-bottom: 1px solid var(--aj-line-subtle);
   transition: background-color var(--aj-dur-hover) var(--aj-ease-standard);
+}
+
+.el-table .cell {
+  padding-left: 16px;
+  padding-right: 16px;
+  line-height: 1.55;
+}
+
+/* Prevent legacy size="small" tables from crushing below 48px / 13px */
+.aj-card .el-table--small,
+.aj-panel .el-table--small,
+.smart-biz-table .el-table--small {
+  font-size: 13.5px;
+}
+
+.aj-card .el-table--small th.el-table__cell,
+.aj-panel .el-table--small th.el-table__cell,
+.smart-biz-table .el-table--small th.el-table__cell {
+  height: 44px;
+  font-size: var(--aj-fs-caption);
+  padding: 10px 0;
+}
+
+.aj-card .el-table--small td.el-table__cell,
+.aj-panel .el-table--small td.el-table__cell,
+.smart-biz-table .el-table--small td.el-table__cell {
+  height: var(--aj-row-compact);
+  padding: 12px 0;
+  font-size: 13.5px;
 }
 
 .aj-table--compact .el-table td.el-table__cell {
   height: var(--aj-row-compact);
-  padding: 6px 0;
+  padding: 10px 0;
 }
 
 .el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
@@ -156,12 +217,13 @@
 .el-table--border::after,
 .el-table--border::before,
 .el-table__border-left-patch {
-  background-color: var(--aj-line);
+  background-color: var(--aj-line-subtle);
 }
 
 .el-table .is-right .cell {
   font-family: var(--aj-font-num);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 
 /* Tabs */
@@ -212,30 +274,31 @@
 
 .el-drawer__header {
   margin-bottom: 0;
-  padding: 20px 24px 16px;
-  border-bottom: 1px solid var(--aj-line);
+  padding: 22px 28px 18px;
+  border-bottom: 1px solid var(--aj-line-subtle);
   color: var(--aj-ink);
+  font-size: 16px;
   font-weight: 600;
 }
 
 .el-drawer__body {
-  padding: 20px 24px;
+  padding: 24px 28px;
 }
 
 .el-drawer__footer {
-  padding: 14px 24px;
-  border-top: 1px solid var(--aj-line);
+  padding: 16px 28px;
+  border-top: 1px solid var(--aj-line-subtle);
 }
 
 /* Dialogs */
 .el-dialog {
   border-radius: var(--aj-r-xl);
   box-shadow: var(--aj-e4);
-  padding: 20px 24px;
+  padding: 24px 28px;
 }
 
 .el-dialog__header {
-  border-bottom: 1px solid var(--aj-line);
+  border-bottom: 1px solid var(--aj-line-subtle);
   padding-bottom: 14px;
   margin-right: 0;
 }
@@ -246,7 +309,7 @@
   border: none;
   border-radius: 12px;
   box-shadow: var(--aj-e3);
-  padding: 12px 16px;
+  padding: 12px 18px;
 }
 
 .el-message .el-message__content {
@@ -280,15 +343,24 @@
   box-shadow: var(--aj-e3);
 }
 
-/* Radio buttons pill polish */
+/* Radio buttons pill polish (AA+ contrast for active & disabled-active states) */
 .el-radio-button__inner {
   border-color: var(--aj-line-strong);
   color: var(--aj-ink-2);
 }
 
+.el-radio-button.is-active .el-radio-button__inner,
 .el-radio-button__original-radio:checked + .el-radio-button__inner {
-  background-color: var(--aj-ink);
-  border-color: var(--aj-ink);
-  color: var(--aj-on-hero);
-  box-shadow: -1px 0 0 0 var(--aj-ink);
+  background-color: var(--aj-ink, #1f1f1f);
+  border-color: var(--aj-ink, #1f1f1f);
+  color: var(--aj-on-hero, #ffffff);
+  box-shadow: -1px 0 0 0 var(--aj-ink, #1f1f1f);
+}
+
+.el-radio-button.is-disabled.is-active .el-radio-button__inner,
+.el-radio-button__original-radio:disabled:checked + .el-radio-button__inner {
+  background-color: var(--aj-cobalt-tint, #e8eeff);
+  border-color: rgba(45, 91, 255, 0.28);
+  color: var(--aj-cobalt-ink, #1f45d6);
+  box-shadow: -1px 0 0 0 rgba(45, 91, 255, 0.28);
 }

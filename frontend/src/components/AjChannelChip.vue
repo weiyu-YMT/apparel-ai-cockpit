@@ -83,9 +83,9 @@ const resolved = computed<ChannelMeta>(() => {
 }
 
 .aj-channel-chip.is-sm {
-  height: 20px;
-  padding: 0 6px;
-  font-size: 11px;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 12px;
 }
 
 .aj-channel-chip.is-tmall {

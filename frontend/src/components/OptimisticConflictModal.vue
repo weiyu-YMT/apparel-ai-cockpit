@@ -295,7 +295,7 @@ function handleAdoptServer(): void {
 }
 
 .field-key {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--aj-ink-3, #78736b);
   font-family: var(--aj-font-mono);
 }

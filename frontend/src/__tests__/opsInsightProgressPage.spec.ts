@@ -198,12 +198,17 @@ describe('DEV-028 PAGE-012 三渠道评价脱敏聚类 (API-028) & 周月工作�
         expect(wrapper.find('[data-testid="selling-pain-list-card"]').exists()).toBe(true)
       })
 
-      // 1. 卖点与痛点、AI 超时降级徽标、打码买家秀护盾、脱敏手机号/昵称 (0 明文手机号 & 0 成本字段)
+      // 1. 卖点与痛点、AI 超时降级徽标、跨页流转入口、切换子页签查看打码买家秀与脱敏原评 (0 明文手机号 & 0 成本字段)
       expect(wrapper.find('[data-testid="selling-pain-list-card"]').text()).toContain(
         '羊绒手感细腻保暖',
       )
       expect(wrapper.find('[data-testid="selling-pain-list-card"]').text()).toContain('袖长略偏长')
+      expect(wrapper.find('[data-testid="flow-to-product-size"]').text()).toContain('去优化主档尺码')
+      expect(wrapper.find('[data-testid="flow-to-cs-script"]').text()).toContain('沉淀客服话术')
       expect(wrapper.find('[data-testid="review-degraded-badge"]').exists()).toBe(true)
+
+      await wrapper.find('[data-testid="review-subtab-samples"]').trigger('click')
+      await nextTick()
       expect(wrapper.find('[data-testid="look-privacy-badge"]').text()).toContain('人脸隐私已打码')
       expect(wrapper.find('[data-testid="masked-reviews-table"]').text()).toContain('138****8888')
       expect(wrapper.find('[data-testid="masked-reviews-table"]').text()).toContain('张**')

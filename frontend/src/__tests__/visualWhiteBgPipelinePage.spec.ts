@@ -169,7 +169,7 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
     document.body.innerHTML = ''
   })
 
-  it('REGULAR 常规款: 执行锁纹理白底图流水线 -> 展示纯白底 RGB(255,255,255)、SSIM>=0.9800、4 平台画廊，一键载入 API-019 叠影比对且乐观锁版本递增不回退', async () => {
+  it('常规面料款: 抽屉内执行锁纹理白底图流水线 -> 展示纯白底 RGB(255,255,255)、SSIM>=0.9800、4 平台画廊，一键载入主画布叠影比对且乐观锁版本递增不回退', async () => {
     const authStore = useAuthStore()
     authStore.token = 'jwt-designer'
     authStore.user = makeDesignerUser()
@@ -248,11 +248,15 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
     })
 
     try {
-      expect(wrapper.find('[data-testid="craft-complexity-badge"]').text()).toContain('REGULAR')
-      // 未执行白底图生成时，真实后端默认 bg_pure_white_ok=false / bg_corner_rgb=null 不应误报红标
+      expect(wrapper.find('[data-testid="craft-complexity-badge"]').text()).toContain('常规面料')
+      // 未执行白底图生成时，真实后端默认 bg_pure_white_ok=false / bg_corner_rgb=null 不误报红标
       expect(wrapper.find('[data-testid="bg-pure-white-badge"]').exists()).toBe(false)
 
-      // 1. 触发锁纹理白底图生成 (version=2)
+      // 1. 打开「素材与裁切库」抽屉，触发锁纹理白底图生成 (version=2)
+      await wrapper.find('[data-testid="open-studio-assets-drawer-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="run-white-bg-btn"]').exists()).toBe(true)
+      })
       await wrapper.find('[data-testid="run-white-bg-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="white-bg-crop-gallery"]').exists()).toBe(true)
@@ -277,7 +281,7 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
       expect(wrapper.find('[data-testid="white-bg-crop-card-portrait_3_4_900x1200"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="white-bg-crop-card-douyin_card_800"]').exists()).toBe(true)
 
-      // 3. 点击一键载入右侧叠影色差审核 (API-019) -> 拉取 aligned_master Blob 并传入 ImageOverlayCompare
+      // 3. 点击一键载入主画布叠影比对 -> 拉取 aligned_master Blob 并传入 ImageOverlayCompare
       await wrapper.find('[data-testid="load-aligned-overlay-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(previewBlobSpy).toHaveBeenCalledWith('SPU-2026AW-088', 'aligned_master')
@@ -285,7 +289,7 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
       const overlayCmp = wrapper.findComponent(ImageOverlayCompare)
       expect(overlayCmp.props('candidateUrl')).toBe('blob:http://localhost/aligned_master-088')
 
-      // 4. 40901 版本安全校验：RUN_WHITE_BG 升至 v3 后，后续 API-019 PASS 必须携带 version=3（绝不携带过期 v2）
+      // 4. 40901 版本安全校验：RUN_WHITE_BG 升至 v3 后，后续 API-019 PASS 必须携带 version=3
       await wrapper.find('[data-testid="audit-pass-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(auditSpy).toHaveBeenCalledTimes(1)
@@ -302,7 +306,7 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
     }
   })
 
-  it('非常规工艺 HOLLOW_LACE 自动转人工、SSIM<0.9800 熔断转人工并锁放行、10s 超时降级与 42213 无原图拦截', async () => {
+  it('非常规工艺镂空蕾丝自动分流人工精修、SSIM<0.9800 熔断转人工并锁放行、10s 超时降级与 42213 无原图拦截', async () => {
     const authStore = useAuthStore()
     authStore.token = 'jwt-designer'
     authStore.user = makeDesignerUser()
@@ -333,7 +337,7 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
         degraded_to_manual: false,
         pipeline_status: 'ROUTED_MANUAL',
         craft_complexity_tag: 'HOLLOW_LACE',
-        routing_reason: '命中 20% 非常规工艺标签 [HOLLOW_LACE]，严禁 AI 自动抠图，已分流设计师人工精修队列',
+        routing_reason: '命中非常规工艺标签 [HOLLOW_LACE]，严禁自动抠图，已分流设计师人工精修队列',
         bg_corner_rgb: null,
         bg_pure_white_ok: false,
         ssim_circuit_broken: false,
@@ -392,22 +396,26 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
     })
 
     try {
-      // 1. 初始即显示 HOLLOW_LACE 20% 非常规工艺标签，且未测算时不误显红色纯白底未达标标签
-      expect(wrapper.find('[data-testid="craft-complexity-badge"]').text()).toContain('HOLLOW_LACE')
+      // 1. 初始即显示「镂空蕾丝」中文工艺标签，且未测算时不误显纯白底未达标标签
+      expect(wrapper.find('[data-testid="craft-complexity-badge"]').text()).toContain('镂空蕾丝')
       expect(wrapper.find('[data-testid="bg-pure-white-badge"]').exists()).toBe(false)
 
-      // 2. 触发 RUN_WHITE_BG -> 自动转人工精修队列，不展示 AI 裁切画廊且不误显红标
+      // 2. 打开素材抽屉触发 RUN_WHITE_BG -> 自动分流人工精修，不展示 AI 裁切画廊
+      await wrapper.find('[data-testid="open-studio-assets-drawer-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="run-white-bg-btn"]').exists()).toBe(true)
+      })
       await wrapper.find('[data-testid="run-white-bg-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="white-bg-route-mode-badge"]').text()).toContain(
-          'MANUAL_DESIGNER',
+          '分流人工精修',
         )
       })
       expect(wrapper.find('[data-testid="bg-pure-white-badge"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="routing-reason-text"]').text()).toContain('HOLLOW_LACE')
       expect(wrapper.find('[data-testid="white-bg-crop-gallery"]').exists()).toBe(false)
 
-      // 3. 模拟 SSIM < 0.9800 熔断 + 降级清单 -> 显示红色熔断横幅、锁定放行按钮、渲染人工清单
+      // 3. 模拟 SSIM < 0.9800 熔断 + 降级清单 -> 显示红色熔断提示、锁定放行按钮、渲染人工清单
       await wrapper.find('[data-testid="run-white-bg-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="ssim-circuit-broken-banner"]').exists()).toBe(true)
@@ -510,9 +518,15 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
     })
 
     try {
-      // 1. 挂载重载时自动调用 fetchWhiteBgPreviewBlobUrl 渲染画廊缩略图，且正确识别持久化 bg_white_ok:false
+      // 1. 挂载重载时自动调用 fetchWhiteBgPreviewBlobUrl，打开素材抽屉可见画廊缩略图与 bg_white_ok:false
       await vi.waitFor(() => {
         expect(previewBlobSpy).toHaveBeenCalledWith('SPU-2026AW-108', 'tmall_white_bg_800')
+      })
+      await wrapper.find('[data-testid="open-studio-assets-drawer-btn"]').trigger('click')
+      await vi.waitFor(() => {
+        expect(wrapper.find('[data-testid="white-bg-crop-card-tmall_white_bg_800"]').exists()).toBe(
+          true,
+        )
       })
       const cropCard = wrapper.find('[data-testid="white-bg-crop-card-tmall_white_bg_800"]')
       expect(cropCard.text()).toContain('底色待复核')
@@ -527,7 +541,7 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
         true,
       )
 
-      // 3. aligned_master_preview_path=null 时点击【载入右侧叠影色差审核】降级加载首个 cropKey (tmall_white_bg_800)
+      // 3. aligned_master_preview_path=null 时点击【载入主画布比对】降级加载首个 cropKey (tmall_white_bg_800)
       await wrapper.find('[data-testid="load-aligned-overlay-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(wrapper.findComponent(ImageOverlayCompare).props('candidateUrl')).toBe(
@@ -535,7 +549,7 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
         )
       })
 
-      // 4. 重跑 RUN_WHITE_BG 恢复正常 (v3, ssim_circuit_broken=false, SSIM=0.9940) -> 立即解除熔断横幅并解锁放行按钮（不等 props.detail 刷新）
+      // 4. 重跑 RUN_WHITE_BG 恢复正常 (v3, ssim_circuit_broken=false, SSIM=0.9940) -> 立即解除熔断横幅并解锁放行按钮
       await wrapper.find('[data-testid="run-white-bg-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(wrapper.find('[data-testid="ssim-circuit-broken-banner"]').exists()).toBe(false)
@@ -549,7 +563,7 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
     }
   })
 
-  it('PAGE-008 设计师人工精修队列抽屉、批量白底图生成与 RULE-036 零成本泄漏校验', async () => {
+  it('PAGE-008 人工精修单屏视图、批量白底图生成与 RULE-036 零成本泄漏校验', async () => {
     const authStore = useAuthStore()
     authStore.token = 'jwt-designer'
     authStore.user = makeDesignerUser()
@@ -695,25 +709,24 @@ describe('DEV-030 PAGE-008 锁纹理零重绘白底图流水线 (API-018)、四�
 
     try {
       await vi.waitFor(() => {
-        expect(wrapper.find('[data-testid="visual-package-table"]').exists()).toBe(true)
+        expect(wrapper.find('[data-testid="visual-studio-workspace"]').exists()).toBe(true)
       })
 
-      // 1. 打开人工精修队列抽屉 -> 拉取 manual-queue 并展示 KPI、HOLLOW_LACE 与 SSIM 熔断款
+      // 1. 切换至「人工精修」单屏视图 -> 拉取 manual-queue 并展示 4 卡 KPI、镂空蕾丝与纹理熔断款
       await wrapper.find('[data-testid="open-manual-queue-btn"]').trigger('click')
       await vi.waitFor(() => {
         expect(manualQueueSpy).toHaveBeenCalledTimes(1)
-        expect(document.body.querySelector('[data-testid="manual-queue-kpis"]')).not.toBeNull()
+        expect(wrapper.find('[data-testid="manual-queue-kpis"]').exists()).toBe(true)
       })
-      expect(document.body.textContent).toContain('SPU-2026AW-099')
-      expect(document.body.textContent).toContain('SPU-2026AW-100')
-      expect(document.body.textContent).toContain('SSIM 熔断')
+      expect(wrapper.text()).toContain('SPU-2026AW-099')
+      expect(wrapper.text()).toContain('SPU-2026AW-100')
+      expect(wrapper.text()).toContain('纹理熔断')
 
-      // 2. 点击「立即检视审核」-> 自动选中 SPU-2026AW-099 加载详情
-      document.body
-        .querySelector<HTMLButtonElement>('[data-testid="inspect-manual-queue-btn-SPU-2026AW-099"]')
-        ?.click()
+      // 2. 点击「进入工作室 →」-> 切回保真工作室并自动选中 SPU-2026AW-099 加载详情
+      await wrapper.find('[data-testid="inspect-manual-queue-btn-SPU-2026AW-099"]').trigger('click')
       await vi.waitFor(() => {
         expect(getDetailSpy).toHaveBeenCalledWith('SPU-2026AW-099')
+        expect(wrapper.find('[data-testid="visual-studio-workspace"]').exists()).toBe(true)
       })
 
       // 3. 打开批量白底图生成抽屉并提交 -> 调用 runWhiteBgBatch 并展示汇总结果

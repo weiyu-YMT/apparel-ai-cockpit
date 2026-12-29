@@ -408,7 +408,9 @@ describe('DEV-027 PAGE-011 异常库存18:00报备(CHK-048)、流量48h归因(CH
         expect(wrapper.find('[data-testid="return-batch-trace-section"]').text()).toContain('48.00%')
       })
 
-      // 1. Section A: 流量 48h 归因检测 (CHK-009) — 默认不注入伪造 ad_spend_change_pct
+      // 1. Section A: 打开「48h 流量检测录入」滑出抽屉执行流量 48h 归因检测 (CHK-009) — 默认不注入伪造 ad_spend_change_pct
+      await wrapper.find('[data-testid="open-traffic-eval-drawer-btn"]').trigger('click')
+      await nextTick()
       await wrapper.find('input[data-testid="traffic-spu-input"]').setValue('SPU-2026AW-088')
       await wrapper.find('[data-testid="run-traffic-attribution-btn"]').trigger('click')
 
@@ -423,7 +425,9 @@ describe('DEV-027 PAGE-011 异常库存18:00报备(CHK-048)、流量48h归因(CH
       expect(wrapper.find('[data-testid="traffic-clue-chip-STOCK_SIZE_BREAK"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="traffic-clue-chip-NEGATIVE_REVIEW"]').exists()).toBe(true)
 
-      // 2. Section B: 7 日高退货率与近 15 天关联采购批次定位 (CHK-010 + RULE-036 0 成本字段)
+      // 2. Section B: 打开「7日高退货扫描录入」滑出抽屉执行 7 日高退货率与近 15 天关联采购批次定位 (CHK-010 + RULE-036 0 成本字段)
+      await wrapper.find('[data-testid="open-return-eval-drawer-btn"]').trigger('click')
+      await nextTick()
       expect(wrapper.find('[data-testid="return-paid-orders-input"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="return-refund-orders-input"]').exists()).toBe(true)
       const tab3Panel = wrapper.findComponent(TrafficReturnMonitorPanel)
