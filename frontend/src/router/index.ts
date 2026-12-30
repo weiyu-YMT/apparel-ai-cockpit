@@ -25,8 +25,11 @@ declare module 'vue-router' {
     tierLevels?: WorkbenchTier[]
     requiresAuth?: boolean
     syncTier?: WorkbenchTier
+    legacyWorkbenchRedirect?: boolean
   }
 }
+
+const LegacyRedirectStub = { template: '<div />' }
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -69,7 +72,7 @@ export const routes: RouteRecordRaw[] = [
       {
         path: '',
         name: 'WorkbenchRoot',
-        component: () => import('@/views/WorkbenchLandingView.vue'),
+        component: LegacyRedirectStub,
         meta: {
           title: '工作台首页',
           requiresAuth: true,
@@ -80,7 +83,7 @@ export const routes: RouteRecordRaw[] = [
         name: 'CockpitOverview',
         component: () => import('@/views/GmCockpitView.vue'),
         meta: {
-          title: '总经理驾驶舱总览',
+          title: '总经理驾驶舱',
           pageId: 'PAGE-001',
           requiresAuth: true,
           tierLevels: ['GM', 'MGMT'],
@@ -93,7 +96,7 @@ export const routes: RouteRecordRaw[] = [
         name: 'AlertCenter',
         component: () => import('@/views/AlertCenterView.vue'),
         meta: {
-          title: '红黄蓝异常督办与双签中心',
+          title: '异常督办中心',
           pageId: 'PAGE-003',
           requiresAuth: true,
           tierLevels: ['EMP', 'MGMT', 'GM'],
@@ -103,40 +106,40 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'workbench/mgmt',
         name: 'MgmtWorkbench',
-        component: () => import('@/views/WorkbenchLandingView.vue'),
+        component: LegacyRedirectStub,
         meta: {
-          title: '部门管理检查台',
-          pageId: 'PAGE-001-MGMT',
+          title: '部门管理视角',
           requiresAuth: true,
           tierLevels: ['MGMT', 'GM'],
           permCode: 'cockpit:alerts:read',
           syncTier: 'MGMT',
+          legacyWorkbenchRedirect: true,
         },
       },
       {
         path: 'workbench/emp',
         name: 'EmpWorkbench',
-        component: () => import('@/views/WorkbenchLandingView.vue'),
+        component: LegacyRedirectStub,
         meta: {
-          title: '员工协同执行台',
-          pageId: 'PAGE-001-EMP',
+          title: '一线执行视角',
           requiresAuth: true,
           tierLevels: ['EMP', 'MGMT', 'GM'],
           permCode: 'cockpit:alerts:read',
           syncTier: 'EMP',
+          legacyWorkbenchRedirect: true,
         },
       },
       {
         path: 'workbench/admin',
         name: 'AdminWorkbench',
-        component: () => import('@/views/WorkbenchLandingView.vue'),
+        component: LegacyRedirectStub,
         meta: {
-          title: '系统管理与权限审计台',
-          pageId: 'PAGE-000-ADMIN',
+          title: '系统运维诊断',
           requiresAuth: true,
           tierLevels: ['ADMIN'],
           permCode: ['sys:user:manage', 'sys:audit:read', 'sys:health:read'],
           syncTier: 'ADMIN',
+          legacyWorkbenchRedirect: true,
         },
       },
       {
@@ -451,9 +454,14 @@ export function createAppRouter(history?: RouterHistory): Router {
       }
     }
 
-    // 直接访问某层级工作台路由时，若用户具备该层级权限则同步顶栏视角
+    // 直接访问某层级工作台路由时，若用户具备该层级权限则同步视角
     if (to.meta.syncTier && authStore.availableTiers.includes(to.meta.syncTier)) {
       authStore.setActiveTier(to.meta.syncTier)
+    }
+
+    // 兼容历史 /workbench/* 书签链接：鉴权与视角同步后直达该岗位核心业务主页
+    if (to.meta.legacyWorkbenchRedirect) {
+      return authStore.defaultRouteForTier(to.meta.syncTier)
     }
 
     return true

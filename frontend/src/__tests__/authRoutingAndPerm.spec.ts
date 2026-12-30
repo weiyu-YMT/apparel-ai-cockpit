@@ -7,6 +7,7 @@ import ElementPlus from 'element-plus'
 import type { AuthMeData, LoginResponseData, WorkbenchTier } from '@/api/auth'
 import * as authApi from '@/api/auth'
 import { ApiBizError } from '@/api/http'
+import { getTierNavItems, WORKBENCH_NAV_ITEMS } from '@/config/navigation'
 import { registerDirectives } from '@/directives'
 import WorkbenchLayout from '@/layouts/WorkbenchLayout.vue'
 import { createAppRouter } from '@/router'
@@ -39,7 +40,7 @@ function makeLoginResponse(user: AuthMeData): LoginResponseData {
   }
 }
 
-describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm 指令', () => {
+describe('角色直达业务主页路由、遗留 /workbench/* 重定向、403 守卫与 v-perm 指令', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     setDevAutoLoginOverrideForTest(null)
@@ -59,7 +60,23 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
     expectedPath: string
   }>([
     {
-      label: 'EMP 员工执行台',
+      label: '视觉设计师直达视觉保真工作室',
+      tier: 'EMP',
+      user: makeUser({
+        user_id: 102,
+        username: 'designer',
+        name: '许设计师',
+        dept_code: 'VISUAL',
+        dept_name: '视觉组',
+        tier_level: 'EMP',
+        available_tiers: ['EMP'],
+        roles: ['ROLE_DESIGNER'],
+        perm_codes: ['cockpit:alerts:read', 'visual:package:read', 'visual:package:write'],
+      }),
+      expectedPath: '/visual/packages',
+    },
+    {
+      label: '一线客服直达客服智能工作台',
       tier: 'EMP',
       user: makeUser({
         username: 'emp_cs',
@@ -68,10 +85,75 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
         roles: ['ROLE_CS_SPEC'],
         perm_codes: ['cockpit:alerts:read', 'cs:assistant:use'],
       }),
-      expectedPath: '/workbench/emp',
+      expectedPath: '/cs/assistant',
     },
     {
-      label: 'MGMT 部门管理检查台',
+      label: '后道仓管直达客服品控闭环工作台',
+      tier: 'EMP',
+      user: makeUser({
+        user_id: 103,
+        username: 'warehouse_qc',
+        name: '仓管老周',
+        dept_code: 'WAREHOUSE',
+        dept_name: '仓储质检',
+        tier_level: 'EMP',
+        available_tiers: ['EMP'],
+        roles: ['ROLE_WAREHOUSE_QC'],
+        perm_codes: ['cockpit:alerts:read', 'cs:qc_defect:warehouse_sign'],
+      }),
+      expectedPath: '/cs/assistant',
+    },
+    {
+      label: '采购专员直达采购与入库对账台',
+      tier: 'EMP',
+      user: makeUser({
+        user_id: 104,
+        username: 'proc_spec',
+        name: '采购专员',
+        dept_code: 'PROC',
+        dept_name: '采购组',
+        tier_level: 'EMP',
+        available_tiers: ['EMP'],
+        roles: ['ROLE_PROC_SPEC'],
+        perm_codes: ['cockpit:alerts:read', 'proc:po:read', 'proc:cost:view'],
+        mask_cost_price: false,
+      }),
+      expectedPath: '/procurement/workbench',
+    },
+    {
+      label: '商品专员直达商品主档',
+      tier: 'EMP',
+      user: makeUser({
+        user_id: 105,
+        username: 'prod_spec',
+        name: '商品专员',
+        dept_code: 'PROD',
+        dept_name: '商品组',
+        tier_level: 'EMP',
+        available_tiers: ['EMP'],
+        roles: ['ROLE_PROD_SPEC'],
+        perm_codes: ['cockpit:alerts:read', 'product:spu:read', 'product:spu:write'],
+      }),
+      expectedPath: '/products/master',
+    },
+    {
+      label: '合规专员直达价格与合规风控',
+      tier: 'EMP',
+      user: makeUser({
+        user_id: 106,
+        username: 'compliance_spec',
+        name: '合规专员',
+        dept_code: 'OPS',
+        dept_name: '合规组',
+        tier_level: 'EMP',
+        available_tiers: ['EMP'],
+        roles: ['ROLE_COMPLIANCE'],
+        perm_codes: ['cockpit:alerts:read', 'ops:patrol:scan'],
+      }),
+      expectedPath: '/risk/compliance',
+    },
+    {
+      label: '运营主管（有上架权限）直达四渠道上架流水线',
       tier: 'MGMT',
       user: makeUser({
         user_id: 201,
@@ -82,12 +164,33 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
         tier_level: 'MGMT',
         available_tiers: ['MGMT', 'EMP'],
         roles: ['ROLE_DEPT_HEAD'],
-        perm_codes: ['cockpit:overview:read', 'cockpit:alerts:read', 'cockpit:alerts:supervise'],
+        perm_codes: [
+          'cockpit:overview:read',
+          'cockpit:alerts:read',
+          'cockpit:alerts:supervise',
+          'ops:listing:read',
+        ],
       }),
-      expectedPath: '/workbench/mgmt',
+      expectedPath: '/listings/pipeline',
     },
     {
-      label: 'GM 总经理驾驶舱',
+      label: '运营主管（仅异常督办权限）直达异常督办中心',
+      tier: 'MGMT',
+      user: makeUser({
+        user_id: 202,
+        username: 'ops_head_alerts',
+        name: '周主管',
+        dept_code: 'OPS',
+        dept_name: '运营组',
+        tier_level: 'MGMT',
+        available_tiers: ['MGMT', 'EMP'],
+        roles: ['ROLE_DEPT_HEAD'],
+        perm_codes: ['cockpit:overview:read', 'cockpit:alerts:read', 'cockpit:alerts:supervise'],
+      }),
+      expectedPath: '/alerts',
+    },
+    {
+      label: 'GM 总经理直达总经理驾驶舱',
       tier: 'GM',
       user: makeUser({
         user_id: 301,
@@ -110,7 +213,7 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
       expectedPath: '/cockpit',
     },
     {
-      label: 'ADMIN 系统管理与健康诊断',
+      label: 'ADMIN 系统管理员直达基础设施连通自检',
       tier: 'ADMIN',
       user: makeUser({
         user_id: 401,
@@ -125,7 +228,7 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
       }),
       expectedPath: '/system-health',
     },
-  ])('登录 $label 后自动路由至 $expectedPath', async ({ user, expectedPath }) => {
+  ])('登录「$label」后自动直达 $expectedPath', async ({ user, expectedPath }) => {
     const activePinia = createPinia()
     setActivePinia(activePinia)
     vi.spyOn(authApi, 'loginApi').mockResolvedValueOnce(makeLoginResponse(user))
@@ -166,7 +269,7 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
     expect(router.currentRoute.value.name).toBe('SystemHealth')
   })
 
-  it('路由守卫在有 token 但无 user 时自动水合 fetchMe，并把越权角色拦截至 /403', async () => {
+  it('路由守卫自动水合 fetchMe，越权拦截至 /403，且遗留 /workbench/* 书签自动重定向至真实业务页', async () => {
     const empUser = makeUser({
       tier_level: 'EMP',
       available_tiers: ['EMP'],
@@ -193,19 +296,46 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
     expect(router.currentRoute.value.name).toBe('Forbidden')
     expect(router.currentRoute.value.query.reason).toBe('perm')
 
-    // 访问自身授权的员工执行台与客服助手页面均放行
-    await router.push('/workbench/emp')
-    expect(router.currentRoute.value.name).toBe('EmpWorkbench')
+    // EMP 越权访问 /workbench/mgmt 仍被拦截至 /403
+    await router.push('/workbench/mgmt')
+    expect(router.currentRoute.value.name).toBe('Forbidden')
 
+    // 遗留书签 /workbench/emp 自动重定向至客服核心业务页 (/cs/assistant)
+    await router.push('/workbench/emp')
+    expect(router.currentRoute.value.path).toBe('/cs/assistant')
+    expect(router.currentRoute.value.name).toBe('CsAssistantCenter')
+
+    // 直接访问授权业务页放行
     await router.push('/cs-assistant')
     expect(router.currentRoute.value.name).toBe('CsAssistantCenter')
   })
 
-  it('多层级跨角色用户在顶栏展示层级切换器并可无缝切换工作台；单层级用户隐藏切换器', async () => {
+  it('侧边栏与 ⌘K 菜单对 GM/MGMT/EMP 彻底隐藏 /workbench/* 占位页与 /system-health；仅 ADMIN 展示基础设施自检', () => {
+    const allowAll = () => true
+
+    for (const bizTier of ['GM', 'MGMT', 'EMP'] as const) {
+      const items = getTierNavItems(bizTier, allowAll)
+      expect(items.some((item) => item.path.startsWith('/workbench/'))).toBe(false)
+      expect(items.some((item) => item.path === '/system-health')).toBe(false)
+    }
+
+    const adminItems = getTierNavItems('ADMIN', (code) =>
+      Array.isArray(code) ? code.includes('sys:health:read') : code === 'sys:health:read',
+    )
+    expect(adminItems.map((item) => item.path)).toEqual(['/system-health'])
+
+    // ⌘K 描述文案保持纯中文业务表达，无研发内部编码
+    const allDescriptions = WORKBENCH_NAV_ITEMS.map((item) => item.description).join(' ')
+    expect(allDescriptions).not.toMatch(/40303|42211|CHK-\d+|REQ-\d+|app_rw_user|Mode [AB]/)
+  })
+
+  it('多层级跨角色用户在菜单展示层级切换器并无缝切换业务主页；遗留 /workbench/mgmt 亦自动重定向至 /alerts；单层级隐藏切换器', async () => {
     const activePinia = createPinia()
     setActivePinia(activePinia)
     const authStore = useAuthStore()
     const gmUser = makeUser({
+      dept_code: 'GM',
+      dept_name: '总经办',
       tier_level: 'GM',
       available_tiers: ['GM', 'MGMT', 'EMP'],
       roles: ['ROLE_GM'],
@@ -236,14 +366,23 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
 
     expect(wrapper.find('[data-testid="tier-switcher"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="active-tier-badge"]').text()).toContain('GM')
+    // GM 侧栏不含基础设施自检图标
+    expect(wrapper.find('[data-testid="nav-item-system-health"]').exists()).toBe(false)
 
-    // 切换至 MGMT 管理检查层
+    // 切换至 MGMT 管理检查层 -> 直达异常督办中心 (/alerts)
     await wrapper.find('[data-testid="tier-switch-MGMT"]').trigger('click')
     await vi.waitFor(() => {
-      expect(router.currentRoute.value.path).toBe('/workbench/mgmt')
+      expect(router.currentRoute.value.path).toBe('/alerts')
     })
     expect(authStore.activeTier).toBe('MGMT')
     expect(wrapper.find('[data-testid="active-tier-badge"]').text()).toContain('MGMT')
+
+    // 遗留书签 /workbench/mgmt 同步 MGMT 视角并重定向至 /alerts
+    await router.push('/cockpit')
+    expect(authStore.activeTier).toBe('GM')
+    await router.push('/workbench/mgmt')
+    expect(authStore.activeTier).toBe('MGMT')
+    expect(router.currentRoute.value.path).toBe('/alerts')
 
     // 切换为单层级 EMP 用户 -> 切换器消失
     authStore.setUser(
@@ -256,6 +395,7 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
     )
     await nextTick()
     expect(wrapper.find('[data-testid="tier-switcher"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('v-perm 指令物理移除未授权按钮，支持 hide 模式与 authStore.permCodes 响应式变更', async () => {
@@ -292,16 +432,13 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
     })
 
     expect(wrapper.find('#btn-allowed').exists()).toBe(true)
-    // 默认 remove 模式物理移出 DOM
     expect(wrapper.find('#btn-denied').exists()).toBe(false)
-    // hide 模式保留 DOM 但设置 display: none
     const hiddenBtn = wrapper.find('#btn-hidden')
     expect(hiddenBtn.exists()).toBe(true)
     expect((hiddenBtn.element as HTMLElement).style.display).toBe('none')
     expect(wrapper.find('#btn-any').exists()).toBe(true)
     expect(wrapper.find('#btn-all').exists()).toBe(false)
 
-    // 权限动态升级为 GM -> 被移除按钮自动响应恢复到 DOM
     authStore.setUser(
       makeUser({
         tier_level: 'GM',
@@ -321,14 +458,13 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
     expect((wrapper.find('#btn-hidden').element as HTMLElement).style.display).not.toBe('none')
     expect(wrapper.find('#btn-all').exists()).toBe(true)
 
-    // 登出后全部受控按钮自动移除
     authStore.logout()
     await nextTick()
     expect(wrapper.find('#btn-allowed').exists()).toBe(false)
     expect(wrapper.find('#btn-denied').exists()).toBe(false)
   })
 
-  it('开发态免密预览开启时：访问 / 自动调用 devAutoLoginApi 直达 /cockpit，且 LoginView 展示一键免密角色胶囊', async () => {
+  it('开发态免密预览开启时：访问 / 自动调用 devAutoLoginApi 直达 /cockpit，且一键切换角色直达对应核心业务主页', async () => {
     setDevAutoLoginOverrideForTest(true)
     const gmUser = makeUser({
       user_id: 301,
@@ -342,15 +478,32 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
       perm_codes: ['cockpit:overview:read', 'cockpit:alerts:read'],
       mask_cost_price: false,
     })
+    const designerUser = makeUser({
+      user_id: 302,
+      username: 'designer',
+      name: '许设计师',
+      dept_code: 'VISUAL',
+      dept_name: '视觉组',
+      tier_level: 'EMP',
+      available_tiers: ['EMP'],
+      roles: ['ROLE_DESIGNER'],
+      perm_codes: ['cockpit:alerts:read', 'visual:package:read'],
+      mask_cost_price: true,
+    })
 
     const autoSpy = vi
       .spyOn(authApi, 'devAutoLoginApi')
-      .mockResolvedValue(makeLoginResponse(gmUser))
+      .mockImplementation(async (username?: string) => {
+        if (username === 'designer') {
+          return makeLoginResponse(designerUser)
+        }
+        return makeLoginResponse(gmUser)
+      })
     vi.spyOn(authApi, 'listDevAccountsApi').mockResolvedValue([
       { username: 'gm', real_name: '林总', dept_code: 'GM', role_codes: ['ROLE_GM'] },
       {
         username: 'designer',
-        real_name: '视觉设计师',
+        real_name: '许设计师',
         dept_code: 'VISUAL',
         role_codes: ['ROLE_DESIGNER'],
       },
@@ -378,10 +531,11 @@ describe('三层工作台角色登录自动路由、403 权限守卫与 v-perm �
       },
     })
     expect(loginWrapper.find('[data-testid="dev-quick-login-panel"]').exists()).toBe(true)
-    await loginWrapper.find('[data-testid="dev-quick-enter-gm"]').trigger('click')
+    await loginWrapper.find('[data-testid="dev-quick-enter-designer"]').trigger('click')
     await vi.waitFor(() => {
-      expect(router.currentRoute.value.path).toBe('/cockpit')
+      expect(router.currentRoute.value.path).toBe('/visual/packages')
     })
+    loginWrapper.unmount()
   })
 
   it('开发态免密预览开启但后端返回 403 时，优雅回退至 /login 且不触发无限循环', async () => {

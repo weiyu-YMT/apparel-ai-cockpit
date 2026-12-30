@@ -9,6 +9,7 @@ import {
   type LoginResponseData,
   type WorkbenchTier,
 } from '@/api/auth'
+import { resolveUserDefaultHome } from '@/config/navigation'
 
 export const AUTH_TOKEN_STORAGE_KEY = 'apparel_cockpit_access_token'
 export const AUTH_TIER_STORAGE_KEY = 'apparel_cockpit_active_tier'
@@ -128,13 +129,12 @@ export function getDefaultRouteForTier(tier: WorkbenchTier): string {
   switch (tier) {
     case 'GM':
       return '/cockpit'
-    case 'MGMT':
-      return '/workbench/mgmt'
     case 'ADMIN':
       return '/system-health'
+    case 'MGMT':
     case 'EMP':
     default:
-      return '/workbench/emp'
+      return '/alerts'
   }
 }
 
@@ -322,6 +322,9 @@ export const useAuthStore = defineStore('auth', () => {
 
   function defaultRouteForTier(tier?: WorkbenchTier): string {
     const resolvedTier = tier ?? activeTier.value ?? tierLevel.value
+    if (user.value) {
+      return resolveUserDefaultHome(user.value, resolvedTier)
+    }
     return getDefaultRouteForTier(resolvedTier)
   }
 

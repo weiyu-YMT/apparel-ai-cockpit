@@ -6,7 +6,6 @@ import {
   Bell,
   Box,
   ChatDotRound,
-  Checked,
   DataAnalysis,
   Goods,
   Grid,
@@ -14,10 +13,8 @@ import {
   InfoFilled,
   Lock,
   Monitor,
-  Odometer,
   Picture,
   Search,
-  Setting,
   ShoppingCart,
   SwitchButton,
   Tickets,
@@ -176,8 +173,6 @@ const currentPageTitle = computed<string>(
 const NAV_ICON_MAP: Record<string, Component> = {
   cockpit: Grid,
   'alerts-center': Warning,
-  'mgmt-workbench': Checked,
-  'emp-workbench': Odometer,
   reports: DataAnalysis,
   products: Goods,
   'live-schedules': VideoCamera,
@@ -190,9 +185,12 @@ const NAV_ICON_MAP: Record<string, Component> = {
   'ops-insight-progress': ChatDotRound,
   procurement: ShoppingCart,
   'cs-assistant': Headset,
-  'admin-workbench': Setting,
   'system-health': Monitor,
 }
+
+const canViewSystemHealth = computed<boolean>(
+  () => authStore.activeTier === 'ADMIN' || authStore.hasPerm('sys:health:read'),
+)
 
 function resolveNavIcon(key: string): Component {
   return NAV_ICON_MAP[key] ?? Grid
@@ -388,10 +386,14 @@ onBeforeUnmount(() => {
                   </div>
                 </el-dropdown-item>
               </template>
-              <el-dropdown-item divided @click="handleNavigate('/system-health')">
+              <el-dropdown-item
+                v-if="canViewSystemHealth"
+                divided
+                @click="handleNavigate('/system-health')"
+              >
                 基础设施连通自检
               </el-dropdown-item>
-              <el-dropdown-item @click="handleLogout">
+              <el-dropdown-item :divided="!canViewSystemHealth" @click="handleLogout">
                 <el-icon><SwitchButton /></el-icon>
                 <span>退出登录</span>
               </el-dropdown-item>
@@ -604,10 +606,18 @@ onBeforeUnmount(() => {
                     </div>
                   </el-dropdown-item>
                 </template>
-                <el-dropdown-item divided @click="handleNavigate('/system-health')">
+                <el-dropdown-item
+                  v-if="canViewSystemHealth"
+                  divided
+                  @click="handleNavigate('/system-health')"
+                >
                   基础设施连通自检
                 </el-dropdown-item>
-                <el-dropdown-item data-testid="logout-btn" @click="handleLogout">
+                <el-dropdown-item
+                  :divided="!canViewSystemHealth"
+                  data-testid="logout-btn"
+                  @click="handleLogout"
+                >
                   <el-icon><SwitchButton /></el-icon>
                   <span>退出登录</span>
                 </el-dropdown-item>
