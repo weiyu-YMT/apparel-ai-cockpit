@@ -27,10 +27,13 @@ const quickLoadingUser = ref<string>('')
 const COST_VISIBLE_ROLES = new Set(['ROLE_GM', 'ROLE_PROC_SPEC', 'ROLE_DEPT_HEAD'])
 
 function normalizeDevAccounts(accounts: DevSandboxAccount[]): DevQuickRoleOption[] {
-  if (accounts.length === 0) {
+  const businessAccounts = accounts.filter(
+    (acc) => acc.username !== 'sys_admin' && !(acc.role_codes ?? []).includes('ROLE_SYS_ADMIN'),
+  )
+  if (businessAccounts.length === 0) {
     return [...DEFAULT_DEV_QUICK_ROLES]
   }
-  const map = new Map(accounts.map((a) => [a.username, a]))
+  const map = new Map(businessAccounts.map((a) => [a.username, a]))
   return DEFAULT_DEV_QUICK_ROLES.map((preset) => {
     const live = map.get(preset.username)
     if (!live) return preset
@@ -216,18 +219,18 @@ async function handleSubmit(): Promise<void> {
       <section class="aj-login-form-pane">
         <div class="aj-login-head">
           <h1 class="aj-login-title">登录工作台</h1>
-          <p class="aj-login-sub">员工执行层 · 部门管理检查层 · 总经理驾驶舱</p>
+          <p class="aj-login-sub">女装多渠道协同与经营工作台</p>
         </div>
 
-        <!-- 仅本地预览态展示：免密一键进入角色胶囊 -->
+        <!-- 仅本地预览态展示：快捷切换岗位胶囊 -->
         <section
           v-if="devAutoLoginOn"
           class="aj-dev-quick-card"
           data-testid="dev-quick-login-panel"
         >
           <div class="aj-dev-quick-head">
-            <span class="aj-dev-quick-title">免密一键进入（本地预览）</span>
-            <span class="aj-pill aj-pill--success">无需密码</span>
+            <span class="aj-dev-quick-title">快捷体验岗位</span>
+            <span class="aj-pill aj-pill--success">本地预览</span>
           </div>
           <div class="aj-dev-quick-pills">
             <button
@@ -241,7 +244,6 @@ async function handleSubmit(): Promise<void> {
               @click="handleQuickEnter(role.username)"
             >
               <span>{{ role.label }}</span>
-              <span v-if="role.maskedCost" class="aj-dev-quick-mask">脱敏</span>
             </button>
           </div>
         </section>
@@ -490,14 +492,6 @@ async function handleSubmit(): Promise<void> {
 .aj-dev-quick-pill:disabled {
   opacity: 0.6;
   cursor: wait;
-}
-
-.aj-dev-quick-mask {
-  font-size: 12px;
-  color: var(--aj-sun-ink, #8a6100);
-  background-color: var(--aj-sun-tint, #fff6db);
-  padding: 0 6px;
-  border-radius: 9999px;
 }
 
 .aj-login-options {

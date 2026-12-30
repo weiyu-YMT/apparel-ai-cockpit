@@ -329,11 +329,32 @@ describe('角色直达业务主页路由、遗留 /workbench/* 重定向、403 �
     expect(allDescriptions).not.toMatch(/40303|42211|CHK-\d+|REQ-\d+|app_rw_user|Mode [AB]/)
   })
 
-  it('多层级跨角色用户在菜单展示层级切换器并无缝切换业务主页；遗留 /workbench/mgmt 亦自动重定向至 /alerts；单层级隐藏切换器', async () => {
+  it('用户菜单仅展示清爽中文姓名与部门职务，彻底移除层级切换器与技术字段，并按权限动态更新侧边栏导航', async () => {
+    setDevAutoLoginOverrideForTest(true)
+    vi.spyOn(authApi, 'listDevAccountsApi').mockResolvedValue([
+      { username: 'gm', real_name: '林总', dept_code: 'GM', dept_name: '总经办', role_codes: ['ROLE_GM'] },
+      {
+        username: 'designer',
+        real_name: '许设计师',
+        dept_code: 'VISUAL',
+        dept_name: '视觉组',
+        role_codes: ['ROLE_DESIGNER'],
+      },
+      {
+        username: 'sys_admin',
+        real_name: '系统运维',
+        dept_code: 'IT',
+        dept_name: '信息部',
+        role_codes: ['ROLE_SYS_ADMIN'],
+      },
+    ])
+
     const activePinia = createPinia()
     setActivePinia(activePinia)
     const authStore = useAuthStore()
     const gmUser = makeUser({
+      username: 'gm',
+      name: '林总',
       dept_code: 'GM',
       dept_name: '总经办',
       tier_level: 'GM',
@@ -364,37 +385,56 @@ describe('角色直达业务主页路由、遗留 /workbench/* 重定向、403 �
       },
     })
 
-    expect(wrapper.find('[data-testid="tier-switcher"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="active-tier-badge"]').text()).toContain('GM')
-    // GM 侧栏不含基础设施自检图标
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="quick-role-designer"]').text()).toContain('许设计师')
+    })
+
+    // 彻底移除旧层级切换器、active-tier-badge、技术角色码、账号/成本隔离字段与 sys_admin 选项
+    expect(wrapper.find('[data-testid="tier-switcher"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="active-tier-badge"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="quick-role-sys_admin"]').exists()).toBe(false)
+
+    const profileHeader = wrapper.find('[data-testid="user-profile-header"]')
+    expect(profileHeader.text()).toContain('林总')
+    expect(profileHeader.text()).toContain('总经办')
+    expect(profileHeader.text()).not.toContain('ROLE_GM')
+    expect(profileHeader.text()).not.toContain('账号：')
+    expect(profileHeader.text()).not.toContain('成本隔离')
+
+    const designerOptionText = wrapper.find('[data-testid="quick-role-designer"]').text()
+    expect(designerOptionText).toContain('许设计师')
+    expect(designerOptionText).toContain('视觉组')
+    expect(designerOptionText).not.toContain('designer')
+    expect(designerOptionText).not.toContain('脱敏')
+
+    // 侧边栏纯按 perm_codes 动态裁剪，业务岗不显示基础设施自检
+    expect(wrapper.find('[data-testid="nav-item-cockpit"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="nav-item-alerts-center"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="nav-item-visual-packages"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="nav-item-system-health"]').exists()).toBe(false)
 
-    // 切换至 MGMT 管理检查层 -> 直达异常督办中心 (/alerts)
-    await wrapper.find('[data-testid="tier-switch-MGMT"]').trigger('click')
-    await vi.waitFor(() => {
-      expect(router.currentRoute.value.path).toBe('/alerts')
-    })
-    expect(authStore.activeTier).toBe('MGMT')
-    expect(wrapper.find('[data-testid="active-tier-badge"]').text()).toContain('MGMT')
-
-    // 遗留书签 /workbench/mgmt 同步 MGMT 视角并重定向至 /alerts
-    await router.push('/cockpit')
-    expect(authStore.activeTier).toBe('GM')
+    // 遗留书签 /workbench/mgmt 自动重定向至 /alerts
     await router.push('/workbench/mgmt')
-    expect(authStore.activeTier).toBe('MGMT')
     expect(router.currentRoute.value.path).toBe('/alerts')
 
-    // 切换为单层级 EMP 用户 -> 切换器消失
+    // 动态变更用户权限为视觉设计师 -> 侧边栏自动移除驾驶舱、显示视觉保真工作室
     authStore.setUser(
       makeUser({
+        username: 'designer',
+        name: '许设计师',
+        dept_code: 'VISUAL',
+        dept_name: '视觉组',
         tier_level: 'EMP',
         available_tiers: ['EMP'],
-        roles: ['ROLE_CS_SPEC'],
-        perm_codes: ['cockpit:alerts:read'],
+        roles: ['ROLE_DESIGNER'],
+        perm_codes: ['cockpit:alerts:read', 'visual:package:read'],
       }),
     )
     await nextTick()
-    expect(wrapper.find('[data-testid="tier-switcher"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="nav-item-cockpit"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="nav-item-visual-packages"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="nav-item-system-health"]').exists()).toBe(false)
+
     wrapper.unmount()
   })
 

@@ -273,6 +273,82 @@ export function getTierNavItems(
   })
 }
 
+const ROLE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  ROLE_GM: '总经理',
+  ROLE_DEPT_HEAD: '部门主管',
+  ROLE_DESIGNER: '视觉设计师',
+  ROLE_CS_SPEC: '一线客服',
+  ROLE_CS_AGENT: '一线客服',
+  ROLE_PROC_SPEC: '采购专员',
+  ROLE_PROD_SPEC: '商品专员',
+  ROLE_MERCH_SPEC: '商品专员',
+  ROLE_OPS_SPEC: '运营专员',
+  ROLE_OPS_CHANNEL: '渠道运营',
+  ROLE_COMPLIANCE: '合规专员',
+  ROLE_WAREHOUSE_QC: '后道仓管',
+  ROLE_SYS_ADMIN: '系统管理员',
+}
+
+const DEPT_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  GM: '总经办',
+  EXEC: '总经办',
+  VISUAL: '视觉组',
+  CS: '客服组',
+  PROC: '采购组',
+  PROD: '商品组',
+  OPS: '运营组',
+  WAREHOUSE: '仓储质检',
+  IT: '信息部',
+}
+
+export function formatDeptDisplayName(deptName?: string | null, deptCode?: string | null): string {
+  const cleanName = (deptName || '').trim()
+  if (cleanName && !/^[A-Z0-9_]+$/.test(cleanName)) {
+    return cleanName
+  }
+  const code = (deptCode || cleanName).trim().toUpperCase()
+  return DEPT_DISPLAY_NAMES[code] ?? (cleanName || '')
+}
+
+export function formatUserIdentitySubtitle(user: AuthMeData | null): string {
+  if (!user) {
+    return ''
+  }
+  const deptLabel = formatDeptDisplayName(user.dept_name, user.dept_code)
+  const primaryRole = (user.roles ?? [])
+    .map((code) => ROLE_DISPLAY_NAMES[code])
+    .find((label): label is string => Boolean(label))
+  if (deptLabel && primaryRole && deptLabel !== primaryRole) {
+    return `${deptLabel} · ${primaryRole}`
+  }
+  return deptLabel || primaryRole || ''
+}
+
+/**
+ * 纯权限驱动导航菜单：按当前登录用户的实际 perm_codes 裁剪业务入口，
+ * 无需手动切换“总经理层/管理检查层/员工执行层”；基础设施自检仅对系统管理员展示。
+ */
+export function getPermittedNavItems(
+  user: AuthMeData | null,
+  hasPerm: (code: string | string[]) => boolean,
+): NavMenuItem[] {
+  if (!user) {
+    return []
+  }
+  const isAdmin =
+    user.tier_level === 'ADMIN' || (user.roles ?? []).includes('ROLE_SYS_ADMIN')
+
+  return WORKBENCH_NAV_ITEMS.filter((item) => {
+    if (item.key === 'system-health') {
+      return isAdmin && (!item.permCode || hasPerm(item.permCode))
+    }
+    if (item.permCode && !hasPerm(item.permCode)) {
+      return false
+    }
+    return true
+  })
+}
+
 /**
  * 按岗位角色、部门与实际已授权权限码，直接解析各岗位登录/切换后的核心业务主页。
  * 严格校验 perm_codes，杜绝跳入无权限 403 页面或已下线占位页。

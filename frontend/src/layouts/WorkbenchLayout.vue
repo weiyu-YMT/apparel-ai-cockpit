@@ -11,28 +11,23 @@ import {
   Grid,
   Headset,
   InfoFilled,
-  Lock,
   Monitor,
   Picture,
   Search,
   ShoppingCart,
   SwitchButton,
   Tickets,
-  Unlock,
   UploadFilled,
   UserFilled,
   VideoCamera,
   Warning,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
+import { listDevAccountsApi, type DevSandboxAccount } from '@/api/auth'
 import {
-  listDevAccountsApi,
-  type DevSandboxAccount,
-  type WorkbenchTier,
-} from '@/api/auth'
-import {
-  TIER_PROFILES,
-  getTierNavItems,
+  formatDeptDisplayName,
+  formatUserIdentitySubtitle,
+  getPermittedNavItems,
   type NavMenuItem,
 } from '@/config/navigation'
 import {
@@ -64,12 +59,17 @@ const totalOpenAlerts = computed<number>(
 
 const COST_VISIBLE_ROLES = new Set(['ROLE_GM', 'ROLE_PROC_SPEC', 'ROLE_DEPT_HEAD'])
 
+function isSystemAdminAccount(acc: DevSandboxAccount): boolean {
+  return acc.username === 'sys_admin' || (acc.role_codes ?? []).includes('ROLE_SYS_ADMIN')
+}
+
 function mergeDevAccounts(accounts: DevSandboxAccount[]): DevQuickRoleOption[] {
-  if (accounts.length === 0) {
+  const businessAccounts = accounts.filter((acc) => !isSystemAdminAccount(acc))
+  if (businessAccounts.length === 0) {
     return [...DEFAULT_DEV_QUICK_ROLES]
   }
   const byUsername = new Map<string, DevSandboxAccount>()
-  for (const acc of accounts) {
+  for (const acc of businessAccounts) {
     if (acc.username) {
       byUsername.set(acc.username, acc)
     }
@@ -81,7 +81,7 @@ function mergeDevAccounts(accounts: DevSandboxAccount[]): DevQuickRoleOption[] {
       ordered.push({
         username: live.username,
         label: live.real_name || live.name || preset.label,
-        deptTag: live.dept_name || live.dept_code || preset.deptTag,
+        deptTag: formatDeptDisplayName(live.dept_name, live.dept_code) || preset.deptTag,
         maskedCost:
           typeof live.mask_cost_price === 'boolean'
             ? live.mask_cost_price
@@ -97,7 +97,7 @@ function mergeDevAccounts(accounts: DevSandboxAccount[]): DevQuickRoleOption[] {
     ordered.push({
       username: extra.username,
       label: extra.real_name || extra.name || extra.username,
-      deptTag: extra.dept_name || extra.dept_code || '',
+      deptTag: formatDeptDisplayName(extra.dept_name, extra.dept_code),
       maskedCost:
         typeof extra.mask_cost_price === 'boolean'
           ? extra.mask_cost_price
@@ -127,22 +127,22 @@ async function handleQuickSwitchRole(username: string): Promise<void> {
   try {
     const res = await authStore.autoLoginAs(username)
     alertStore.reset()
-    ElMessage.success(`已免密切换为 ${res.user.name}（${res.user.username}）`)
+    ElMessage.success(`已切换为 ${res.user.name}`)
     await router.push(authStore.defaultRouteForTier())
   } catch (err: unknown) {
-    ElMessage.error(err instanceof Error ? err.message : '免密切换角色失败')
+    ElMessage.error(err instanceof Error ? err.message : '切换预览岗位失败')
   } finally {
     switchingRole.value = ''
   }
 }
 
-const activeProfile = computed(() => TIER_PROFILES[authStore.activeTier])
+const userIdentitySubtitle = computed<string>(() => formatUserIdentitySubtitle(authStore.user))
 
 const visibleNavItems = computed<NavMenuItem[]>(() => {
   if (!authStore.isAuthenticated || !authStore.user) {
     return []
   }
-  return getTierNavItems(authStore.activeTier, (code) => authStore.hasPerm(code))
+  return getPermittedNavItems(authStore.user, (code) => authStore.hasPerm(code))
 })
 
 const filteredQuickJumpItems = computed<NavMenuItem[]>(() => {
@@ -189,21 +189,14 @@ const NAV_ICON_MAP: Record<string, Component> = {
 }
 
 const canViewSystemHealth = computed<boolean>(
-  () => authStore.activeTier === 'ADMIN' || authStore.hasPerm('sys:health:read'),
+  () =>
+    (authStore.user?.tier_level === 'ADMIN' ||
+      Boolean(authStore.user?.roles.includes('ROLE_SYS_ADMIN'))) &&
+    authStore.hasPerm('sys:health:read'),
 )
 
 function resolveNavIcon(key: string): Component {
   return NAV_ICON_MAP[key] ?? Grid
-}
-
-function handleSwitchTier(tier: WorkbenchTier): void {
-  if (tier === authStore.activeTier) {
-    return
-  }
-  const ok = authStore.setActiveTier(tier)
-  if (ok) {
-    void router.push(authStore.defaultRouteForTier(tier))
-  }
 }
 
 function handleNavigate(path: string): void {
@@ -337,35 +330,15 @@ onBeforeUnmount(() => {
             <el-dropdown-menu>
               <el-dropdown-item disabled>
                 <div class="wb-user-dropdown-info">
-                  <div class="wb-user-dropdown-name">
-                    {{ authStore.user.name }} · {{ authStore.user.dept_name }}
-                  </div>
-                  <div>账号：{{ authStore.user.username }}</div>
-                  <div>角色：{{ authStore.user.roles.join(' / ') || '-' }}</div>
-                  <div class="wb-cost-indicator">
-                    <el-icon>
-                      <Lock v-if="authStore.maskCostPrice" />
-                      <Unlock v-else />
-                    </el-icon>
-                    <span>
-                      {{ authStore.maskCostPrice ? '成本隔离：采购成本已按岗位隐藏' : '成本隔离：已授权查看采购成本' }}
-                    </span>
+                  <div class="wb-user-dropdown-name">{{ authStore.user.name }}</div>
+                  <div v-if="userIdentitySubtitle" class="wb-user-dropdown-sub">
+                    {{ userIdentitySubtitle }}
                   </div>
                 </div>
               </el-dropdown-item>
-              <template v-if="authStore.isMultiTier">
-                <el-dropdown-item
-                  v-for="tier in authStore.availableTiers"
-                  :key="`rail-tier-${tier}`"
-                  :divided="tier === authStore.availableTiers[0]"
-                  @click="handleSwitchTier(tier)"
-                >
-                  切换至：{{ TIER_PROFILES[tier].label }}
-                </el-dropdown-item>
-              </template>
               <template v-if="devAutoLoginOn">
                 <el-dropdown-item divided disabled>
-                  <span class="wb-role-switch-heading">免密切换角色（本地预览）</span>
+                  <span class="wb-role-switch-heading">切换预览岗位</span>
                 </el-dropdown-item>
                 <el-dropdown-item
                   v-for="role in quickRoleOptions"
@@ -374,15 +347,14 @@ onBeforeUnmount(() => {
                   @click="handleQuickSwitchRole(role.username)"
                 >
                   <div class="wb-role-switch-row">
-                    <span>
+                    <span class="wb-role-switch-name">
                       <span
                         v-if="authStore.user.username === role.username"
                         class="wb-role-active-dot"
                       />
                       {{ role.label }}
-                      <span class="wb-role-code aj-mono">{{ role.username }}</span>
                     </span>
-                    <span v-if="role.maskedCost" class="wb-role-mask-tag">脱敏</span>
+                    <span v-if="role.deptTag" class="wb-role-dept">{{ role.deptTag }}</span>
                   </div>
                 </el-dropdown-item>
               </template>
@@ -523,7 +495,7 @@ onBeforeUnmount(() => {
             </div>
           </el-popover>
 
-          <!-- Anchor 3: 用户与工作台视角切换菜单（层级徽标与多视角切换器收纳在此，顶栏保持零堆砌） -->
+          <!-- Anchor 3: 极简用户菜单 -->
           <el-dropdown
             v-if="authStore.isAuthenticated && authStore.user"
             trigger="click"
@@ -537,54 +509,16 @@ onBeforeUnmount(() => {
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item disabled>
-                  <div class="wb-user-dropdown-info">
-                    <div class="wb-user-dropdown-name">
-                      {{ authStore.user.name }} · {{ authStore.user.dept_name }}
-                    </div>
-                    <span class="wb-tier-badge" data-testid="active-tier-badge">
-                      <span
-                        class="wb-tier-badge__dot"
-                        :style="{ backgroundColor: activeProfile.accentColor }"
-                        aria-hidden="true"
-                      />
-                      <span>{{ activeProfile.badgeText }}</span>
-                    </span>
-                    <div>账号：{{ authStore.user.username }}</div>
-                    <div>角色：{{ authStore.user.roles.join(' / ') || '-' }}</div>
-                    <div class="wb-cost-indicator">
-                      <el-icon>
-                        <Lock v-if="authStore.maskCostPrice" />
-                        <Unlock v-else />
-                      </el-icon>
-                      <span>
-                        {{ authStore.maskCostPrice ? '成本隔离：采购成本已按岗位隐藏' : '成本隔离：已授权查看采购成本' }}
-                      </span>
+                  <div class="wb-user-dropdown-info" data-testid="user-profile-header">
+                    <div class="wb-user-dropdown-name">{{ authStore.user.name }}</div>
+                    <div v-if="userIdentitySubtitle" class="wb-user-dropdown-sub">
+                      {{ userIdentitySubtitle }}
                     </div>
                   </div>
                 </el-dropdown-item>
-                <div v-if="authStore.isMultiTier" class="wb-dropdown-tier-wrap">
-                  <div
-                    class="wb-tier-switcher"
-                    role="group"
-                    aria-label="工作台视角切换"
-                    data-testid="tier-switcher"
-                  >
-                    <button
-                      v-for="tier in authStore.availableTiers"
-                      :key="tier"
-                      type="button"
-                      class="wb-tier-switcher__btn"
-                      :class="{ 'is-active': tier === authStore.activeTier }"
-                      :data-testid="`tier-switch-${tier}`"
-                      @click.stop="handleSwitchTier(tier)"
-                    >
-                      {{ TIER_PROFILES[tier].shortLabel }}
-                    </button>
-                  </div>
-                </div>
                 <template v-if="devAutoLoginOn">
                   <el-dropdown-item divided disabled>
-                    <span class="wb-role-switch-heading">免密切换角色（本地预览）</span>
+                    <span class="wb-role-switch-heading">切换预览岗位</span>
                   </el-dropdown-item>
                   <el-dropdown-item
                     v-for="role in quickRoleOptions"
@@ -594,15 +528,14 @@ onBeforeUnmount(() => {
                     @click="handleQuickSwitchRole(role.username)"
                   >
                     <div class="wb-role-switch-row">
-                      <span>
+                      <span class="wb-role-switch-name">
                         <span
                           v-if="authStore.user.username === role.username"
                           class="wb-role-active-dot"
                         />
                         {{ role.label }}
-                        <span class="wb-role-code aj-mono">{{ role.username }}</span>
                       </span>
-                      <span v-if="role.maskedCost" class="wb-role-mask-tag">脱敏</span>
+                      <span v-if="role.deptTag" class="wb-role-dept">{{ role.deptTag }}</span>
                     </div>
                   </el-dropdown-item>
                 </template>
@@ -920,72 +853,6 @@ onBeforeUnmount(() => {
   color: var(--aj-ink, #1f1f1f);
 }
 
-.wb-tier-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: var(--aj-r-full, 9999px);
-  border: 1px solid var(--aj-line, #e6e3de);
-  background-color: var(--aj-surface-sunken, #f6f5f2);
-  color: var(--aj-ink-2, #5f5a53);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.wb-tier-badge__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.wb-dropdown-tier-wrap {
-  padding: 8px 12px;
-  border-top: 1px solid var(--aj-line, #e6e3de);
-  display: flex;
-  justify-content: center;
-}
-
-.wb-tier-switcher {
-  display: inline-flex;
-  align-items: center;
-  background-color: var(--aj-surface-sunken, #f6f5f2);
-  padding: 3px;
-  border-radius: var(--aj-r-full, 9999px);
-  border: 1px solid var(--aj-line, #e6e3de);
-  gap: 2px;
-}
-
-.wb-tier-switcher__btn {
-  border: 0;
-  background: transparent;
-  height: 26px;
-  padding: 0 11px;
-  border-radius: var(--aj-r-full, 9999px);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--aj-ink-2, #5f5a53);
-  cursor: pointer;
-  transition:
-    background-color var(--aj-dur-state, 240ms) var(--aj-ease-standard),
-    color var(--aj-dur-state, 240ms) var(--aj-ease-standard),
-    box-shadow var(--aj-dur-state, 240ms) var(--aj-ease-standard);
-}
-
-.wb-tier-switcher__btn:hover {
-  color: var(--aj-ink, #1f1f1f);
-}
-
-.wb-tier-switcher__btn.is-active {
-  background-color: var(--aj-surface, #ffffff);
-  color: var(--aj-ink, #1f1f1f);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(31, 31, 31, 0.1);
-}
-
 .aj-cmdk-btn {
   display: inline-flex;
   align-items: center;
@@ -1190,23 +1057,20 @@ onBeforeUnmount(() => {
 .wb-user-dropdown-info {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--aj-ink-2, #5f5a53);
-  min-width: 210px;
+  gap: 2px;
+  min-width: 176px;
 }
 
 .wb-user-dropdown-name {
+  font-size: 14px;
   font-weight: 600;
   color: var(--aj-ink, #1f1f1f);
 }
 
-.wb-cost-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--aj-ink, #1f1f1f);
-  font-weight: 500;
+.wb-user-dropdown-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--aj-ink-3, #78736b);
 }
 
 .aj-main {
@@ -1288,18 +1152,23 @@ onBeforeUnmount(() => {
 
 .wb-role-switch-heading {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--aj-ink-3, #78736b);
-  letter-spacing: 0.02em;
 }
 
 .wb-role-switch-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-width: 196px;
+  gap: 16px;
+  min-width: 184px;
   font-size: 13px;
+}
+
+.wb-role-switch-name {
+  display: inline-flex;
+  align-items: center;
+  color: var(--aj-ink, #1f1f1f);
 }
 
 .wb-role-active-dot {
@@ -1308,23 +1177,13 @@ onBeforeUnmount(() => {
   height: 6px;
   border-radius: 50%;
   background-color: var(--aj-emerald, #00a67e);
-  margin-right: 5px;
-  vertical-align: middle;
+  margin-right: 6px;
+  flex-shrink: 0;
 }
 
-.wb-role-code {
-  margin-left: 4px;
+.wb-role-dept {
   font-size: 12px;
   color: var(--aj-ink-3, #78736b);
-}
-
-.wb-role-mask-tag {
-  padding: 1px 6px;
-  border-radius: 9999px;
-  background-color: var(--aj-sun-tint, #fff6db);
-  color: var(--aj-sun-ink, #8a6100);
-  font-size: 12px;
-  font-weight: 500;
 }
 
 @media (max-width: 1440px) {
