@@ -95,9 +95,11 @@
   --aj-sp-9: 36px;
   --aj-sp-10: 40px;
 
-  --aj-sidebar-w: 68px;
+  --aj-rail-w: 216px;
+  --aj-sidebar-w: 216px;
+  --aj-sidebar-collapsed-w: 68px;
   --aj-topbar-h: 64px;
-  --aj-page-pad: 32px 36px 44px;
+  --aj-page-pad: 28px 28px 40px;
   --aj-section-gap: 24px;
   --aj-gap: 20px;
   --aj-card-pad: 24px 28px;

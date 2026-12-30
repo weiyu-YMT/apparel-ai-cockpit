@@ -7,6 +7,8 @@ import {
   Box,
   ChatDotRound,
   DataAnalysis,
+  Expand,
+  Fold,
   Goods,
   Grid,
   Headset,
@@ -28,6 +30,8 @@ import {
   formatDeptDisplayName,
   formatUserIdentitySubtitle,
   getPermittedNavItems,
+  groupNavItemsByCategory,
+  type NavMenuGroup,
   type NavMenuItem,
 } from '@/config/navigation'
 import {
@@ -49,6 +53,8 @@ const appTitle = import.meta.env.VITE_APP_TITLE || 'Atelier Jewel · 服装多�
 const quickJumpVisible = ref<boolean>(false)
 const quickJumpKeyword = ref<string>('')
 const alertPopoverVisible = ref<boolean>(false)
+const isRailCollapsed = ref<boolean>(false)
+const userToggledRail = ref<boolean>(false)
 const devAutoLoginOn = computed<boolean>(() => isDevAutoLoginEnabled())
 const quickRoleOptions = ref<DevQuickRoleOption[]>([...DEFAULT_DEV_QUICK_ROLES])
 const switchingRole = ref<string>('')
@@ -145,6 +151,10 @@ const visibleNavItems = computed<NavMenuItem[]>(() => {
   return getPermittedNavItems(authStore.user, (code) => authStore.hasPerm(code))
 })
 
+const groupedNavItems = computed<NavMenuGroup[]>(() =>
+  groupNavItemsByCategory(visibleNavItems.value),
+)
+
 const filteredQuickJumpItems = computed<NavMenuItem[]>(() => {
   const kw = quickJumpKeyword.value.trim().toLowerCase()
   if (!kw) {
@@ -152,12 +162,17 @@ const filteredQuickJumpItems = computed<NavMenuItem[]>(() => {
   }
   return visibleNavItems.value.filter(
     (item) =>
+      item.navLabel.toLowerCase().includes(kw) ||
       item.title.toLowerCase().includes(kw) ||
       item.pageId.toLowerCase().includes(kw) ||
       item.group.toLowerCase().includes(kw) ||
       item.description.toLowerCase().includes(kw),
   )
 })
+
+const groupedQuickJumpItems = computed<NavMenuGroup[]>(() =>
+  groupNavItemsByCategory(filteredQuickJumpItems.value),
+)
 
 const currentNavItem = computed<NavMenuItem | null>(
   () => visibleNavItems.value.find((item) => item.path === route.path) ?? null,
@@ -231,9 +246,27 @@ function handleLogout(): void {
   void router.push({ name: 'Login' })
 }
 
+function toggleRailCollapsed(): void {
+  userToggledRail.value = true
+  isRailCollapsed.value = !isRailCollapsed.value
+}
+
+function syncResponsiveRail(): void {
+  if (typeof window === 'undefined' || userToggledRail.value) {
+    return
+  }
+  if (window.innerWidth > 0 && window.innerWidth < 1024) {
+    isRailCollapsed.value = true
+  } else {
+    isRailCollapsed.value = false
+  }
+}
+
 onMounted(() => {
   if (typeof window !== 'undefined') {
+    syncResponsiveRail()
     window.addEventListener('keydown', handleGlobalKeydown)
+    window.addEventListener('resize', syncResponsiveRail)
   }
   if (devAutoLoginOn.value) {
     void hydrateDevQuickRoles()
@@ -243,6 +276,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', handleGlobalKeydown)
+    window.removeEventListener('resize', syncResponsiveRail)
   }
 })
 </script>
@@ -253,78 +287,99 @@ onBeforeUnmount(() => {
     :class="{ 'is-authenticated': authStore.isAuthenticated && authStore.user }"
     :data-tier="authStore.isAuthenticated ? authStore.activeTier : 'GUEST'"
   >
-    <!-- 68px Slim Dark Charcoal Icon Rail (Atelier Jewel v2) -->
+    <!-- Categorized Charcoal Sidebar (216px default expanded / 68px optional collapsed) -->
     <aside
       v-if="authStore.isAuthenticated && authStore.user"
       class="aj-rail"
+      :class="{ 'is-collapsed': isRailCollapsed }"
       aria-label="工作台侧边导航"
       data-testid="workbench-sidebar"
     >
-      <button
-        type="button"
-        class="aj-rail__logo"
-        :title="appTitle"
-        @click="handleNavigate(authStore.defaultRouteForTier())"
-      >
-        A
-      </button>
+      <div class="aj-rail__brand-bar">
+        <button
+          type="button"
+          class="aj-rail__brand-btn"
+          :title="appTitle"
+          @click="handleNavigate(authStore.defaultRouteForTier())"
+        >
+          <span class="aj-rail__logo">A</span>
+          <span v-if="!isRailCollapsed" class="aj-rail__brand-title">女装协同工作台</span>
+        </button>
+
+        <button
+          type="button"
+          class="aj-rail__toggle"
+          :aria-label="isRailCollapsed ? '展开侧边栏' : '收起侧边栏'"
+          :title="isRailCollapsed ? '展开侧边栏' : '收起侧边栏'"
+          data-testid="rail-collapse-toggle"
+          @click="toggleRailCollapsed"
+        >
+          <el-icon>
+            <Expand v-if="isRailCollapsed" />
+            <Fold v-else />
+          </el-icon>
+        </button>
+      </div>
 
       <nav class="aj-rail__nav" aria-label="主功能导航">
-        <el-tooltip
-          v-for="item in visibleNavItems"
-          :key="item.key"
-          :content="item.title"
-          placement="right"
-          :show-after="120"
+        <div
+          v-for="(group, gIdx) in groupedNavItems"
+          :key="group.group"
+          class="aj-rail__group"
+          :class="{ 'is-first': gIdx === 0 }"
         >
-          <button
-            type="button"
-            class="aj-rail__item"
-            :class="{ 'is-active': route.path === item.path }"
-            :aria-label="item.title"
-            :title="item.title"
-            :data-testid="`nav-item-${item.key}`"
-            @click="handleNavigate(item.path)"
+          <div
+            v-if="!isRailCollapsed"
+            class="aj-rail__group-label"
+            :data-testid="`nav-group-${group.group}`"
           >
-            <span class="aj-rail__pip" aria-hidden="true" />
-            <el-icon class="aj-rail__icon">
-              <component :is="resolveNavIcon(item.key)" />
-            </el-icon>
-          </button>
-        </el-tooltip>
-      </nav>
+            {{ group.group }}
+          </div>
+          <div
+            v-else-if="gIdx > 0"
+            class="aj-rail__group-divider"
+            aria-hidden="true"
+          />
 
-      <!-- Bottom Subtle Compliance Info + Circular Surname Avatar -->
-      <div class="aj-rail__footer">
-        <el-popover placement="right-end" :width="268" trigger="click">
-          <template #reference>
+          <el-tooltip
+            v-for="item in group.items"
+            :key="item.key"
+            :content="item.navLabel"
+            placement="right"
+            :show-after="120"
+            :disabled="!isRailCollapsed"
+          >
             <button
               type="button"
-              class="aj-rail__info"
-              aria-label="隐私与协同说明"
-              title="隐私与协同说明"
-              data-testid="rail-info-trigger"
+              class="aj-rail__item"
+              :class="{ 'is-active': route.path === item.path }"
+              :aria-label="item.navLabel"
+              :title="isRailCollapsed ? item.navLabel : undefined"
+              :data-testid="`nav-item-${item.key}`"
+              @click="handleNavigate(item.path)"
             >
-              <el-icon><InfoFilled /></el-icon>
+              <span class="aj-rail__pip" aria-hidden="true" />
+              <el-icon class="aj-rail__icon">
+                <component :is="resolveNavIcon(item.key)" />
+              </el-icon>
+              <span v-if="!isRailCollapsed" class="aj-rail__label">{{ item.navLabel }}</span>
             </button>
-          </template>
-          <div class="aj-rail-info-card" data-testid="rail-info-popover">
-            <div class="aj-rail-info-card__title">隐私与协同说明</div>
-            <p class="aj-rail-info-card__desc">
-              采购成本按岗位自动物理隔离 · AI 建议仅供辅助决策，合规与定价判定权归平台及人工复核。
-            </p>
-          </div>
-        </el-popover>
+          </el-tooltip>
+        </div>
+      </nav>
 
+      <!-- Bottom User Identity Dropdown + Subtle Compliance Info Popover -->
+      <div class="aj-rail__footer">
         <el-dropdown trigger="click" placement="right-end">
           <button
             type="button"
-            class="aj-rail__avatar"
+            class="aj-rail__user-btn"
             :title="`${authStore.user.name} · ${authStore.user.dept_name}`"
             aria-label="当前账号菜单"
             data-testid="rail-avatar-trigger"
           >
-            {{ authStore.user.name.slice(0, 1) }}
+            <span class="aj-rail__avatar">{{ authStore.user.name.slice(0, 1) }}</span>
+            <span v-if="!isRailCollapsed" class="aj-rail__user-name">{{ authStore.user.name }}</span>
           </button>
           <template #dropdown>
             <el-dropdown-menu>
@@ -372,6 +427,26 @@ onBeforeUnmount(() => {
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+
+        <el-popover placement="right-end" :width="268" trigger="click">
+          <template #reference>
+            <button
+              type="button"
+              class="aj-rail__info"
+              aria-label="隐私与协同说明"
+              title="隐私与协同说明"
+              data-testid="rail-info-trigger"
+            >
+              <el-icon><InfoFilled /></el-icon>
+            </button>
+          </template>
+          <div class="aj-rail-info-card" data-testid="rail-info-popover">
+            <div class="aj-rail-info-card__title">隐私与协同说明</div>
+            <p class="aj-rail-info-card__desc">
+              采购成本按岗位自动物理隔离 · AI 建议仅供辅助决策，合规与定价判定权归平台及人工复核。
+            </p>
+          </div>
+        </el-popover>
       </div>
     </aside>
 
@@ -594,25 +669,32 @@ onBeforeUnmount(() => {
         data-testid="cmd-k-input"
       />
       <div class="cmdk-list">
-        <button
-          v-for="item in filteredQuickJumpItems"
-          :key="`cmdk-${item.key}`"
-          type="button"
-          class="cmdk-item"
-          :class="{ 'is-current': route.path === item.path }"
-          :data-testid="`cmd-k-item-${item.key}`"
-          @click="handleNavigate(item.path)"
+        <div
+          v-for="group in groupedQuickJumpItems"
+          :key="`cmdk-group-${group.group}`"
+          class="cmdk-group"
         >
-          <el-icon class="cmdk-item__icon">
-            <component :is="resolveNavIcon(item.key)" />
-          </el-icon>
-          <div class="cmdk-item__text">
-            <div class="cmdk-item__title">
-              <span>{{ item.title }}</span>
+          <div class="cmdk-group__label">{{ group.group }}</div>
+          <button
+            v-for="item in group.items"
+            :key="`cmdk-${item.key}`"
+            type="button"
+            class="cmdk-item"
+            :class="{ 'is-current': route.path === item.path }"
+            :data-testid="`cmd-k-item-${item.key}`"
+            @click="handleNavigate(item.path)"
+          >
+            <el-icon class="cmdk-item__icon">
+              <component :is="resolveNavIcon(item.key)" />
+            </el-icon>
+            <div class="cmdk-item__text">
+              <div class="cmdk-item__title">
+                <span>{{ item.navLabel }}</span>
+              </div>
+              <div class="cmdk-item__desc">{{ item.description }}</div>
             </div>
-            <div class="cmdk-item__desc">{{ item.description }}</div>
-          </div>
-        </button>
+          </button>
+        </div>
         <div v-if="filteredQuickJumpItems.length === 0" class="cmdk-empty">
           未匹配到当前权限范围内的页面
         </div>
@@ -629,9 +711,9 @@ onBeforeUnmount(() => {
   color: var(--aj-ink, #1f1f1f);
 }
 
-/* 68px Slim Charcoal Icon Rail */
+/* Categorized Charcoal Sidebar (216px default / 68px collapsed) */
 .aj-rail {
-  width: var(--aj-sidebar-w, 68px);
+  width: var(--aj-rail-w, 216px);
   flex-shrink: 0;
   position: sticky;
   top: 0;
@@ -639,31 +721,95 @@ onBeforeUnmount(() => {
   background-color: var(--aj-sidebar, #1c1d1f);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding: 16px 0 18px;
-  gap: 10px;
   z-index: 35;
+  transition: width var(--aj-dur-state, 240ms) var(--aj-ease-standard);
+}
+
+.aj-rail.is-collapsed {
+  width: var(--aj-sidebar-collapsed-w, 68px);
+}
+
+.aj-rail__brand-bar {
+  height: 56px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.aj-rail.is-collapsed .aj-rail__brand-bar {
+  padding: 0;
+  justify-content: center;
+  flex-direction: column;
+  height: auto;
+  padding-top: 12px;
+  padding-bottom: 10px;
+  gap: 8px;
+}
+
+.aj-rail__brand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  min-width: 0;
 }
 
 .aj-rail__logo {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  border: 0;
-  background-color: #ffffff;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background-color: #f6f5f2;
   color: var(--aj-hero, #1c1d1f);
   font-family: Georgia, 'Times New Roman', serif;
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 600;
   display: grid;
   place-items: center;
-  cursor: pointer;
-  margin-bottom: 10px;
+  flex-shrink: 0;
   transition: transform var(--aj-dur-press, 100ms) var(--aj-ease-standard);
 }
 
-.aj-rail__logo:active {
+.aj-rail__brand-btn:active .aj-rail__logo {
   transform: scale(0.95);
+}
+
+.aj-rail__brand-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f6f5f2;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aj-rail__toggle {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: rgba(246, 245, 242, 0.48);
+  font-size: 15px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    color var(--aj-dur-hover, 160ms) var(--aj-ease-standard),
+    background-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard);
+}
+
+.aj-rail__toggle:hover {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.08);
 }
 
 .aj-rail__nav {
@@ -671,27 +817,66 @@ onBeforeUnmount(() => {
   width: 100%;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 4px;
   overflow-y: auto;
-  padding: 2px 0;
+  padding: 6px 10px 8px;
   scrollbar-width: none;
+}
+
+.aj-rail.is-collapsed .aj-rail__nav {
+  align-items: center;
+  padding: 8px 0;
+  gap: 2px;
 }
 
 .aj-rail__nav::-webkit-scrollbar {
   display: none;
 }
 
+.aj-rail__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.aj-rail.is-collapsed .aj-rail__group {
+  align-items: center;
+  width: 100%;
+}
+
+.aj-rail__group-label {
+  padding: 9px 10px 3px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: rgba(246, 245, 242, 0.44);
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.aj-rail__group.is-first .aj-rail__group-label {
+  padding-top: 2px;
+}
+
+.aj-rail__group-divider {
+  width: 24px;
+  height: 1px;
+  margin: 6px 0;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
 .aj-rail__item {
   position: relative;
-  width: 42px;
-  height: 40px;
-  border-radius: 10px;
+  width: 100%;
+  height: 33px;
+  padding: 0 10px;
+  border-radius: 8px;
   border: 0;
   background: transparent;
-  color: rgba(255, 255, 255, 0.56);
-  display: grid;
-  place-items: center;
+  color: rgba(255, 255, 255, 0.76);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
   cursor: pointer;
   flex-shrink: 0;
   transition:
@@ -700,29 +885,42 @@ onBeforeUnmount(() => {
     transform var(--aj-dur-press, 100ms) var(--aj-ease-standard);
 }
 
+.aj-rail.is-collapsed .aj-rail__item {
+  width: 42px;
+  height: 38px;
+  padding: 0;
+  justify-content: center;
+}
+
 .aj-rail__item:hover {
   color: #ffffff;
   background-color: rgba(255, 255, 255, 0.08);
 }
 
 .aj-rail__item:active {
-  transform: scale(0.95);
+  transform: scale(0.98);
 }
 
 .aj-rail__item.is-active {
   color: #ffffff;
-  background-color: rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.11);
 }
 
 .aj-rail__pip {
   position: absolute;
-  left: -13px;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
   width: 3px;
-  height: 18px;
+  height: 15px;
   border-radius: 0 3px 3px 0;
   background-color: var(--aj-champagne, #c9a86a);
   opacity: 0;
   transition: opacity var(--aj-dur-state, 240ms) var(--aj-ease-standard);
+}
+
+.aj-rail.is-collapsed .aj-rail__pip {
+  left: -13px;
 }
 
 .aj-rail__item.is-active .aj-rail__pip {
@@ -730,23 +928,95 @@ onBeforeUnmount(() => {
 }
 
 .aj-rail__icon {
-  font-size: 18px;
+  font-size: 16px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.aj-rail__item.is-active .aj-rail__icon {
+  opacity: 1;
+}
+
+.aj-rail__label {
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aj-rail__item.is-active .aj-rail__label {
+  font-weight: 500;
 }
 
 .aj-rail__footer {
-  padding-top: 10px;
+  height: 50px;
+  flex-shrink: 0;
+  padding: 0 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  width: 44px;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aj-rail.is-collapsed .aj-rail__footer {
+  height: auto;
+  padding: 10px 0 14px;
+  flex-direction: column-reverse;
+  justify-content: center;
+  gap: 8px;
+}
+
+.aj-rail__user-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  border: 0;
+  background: transparent;
+  padding: 4px 6px 4px 2px;
+  border-radius: 8px;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard);
+}
+
+.aj-rail__user-btn:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.aj-rail.is-collapsed .aj-rail__user-btn {
+  padding: 0;
+}
+
+.aj-rail__avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(201, 168, 106, 0.45);
+  background-color: #35363a;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.aj-rail__user-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: #f6f5f2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .aj-rail__info {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   border: 0;
   background: transparent;
   color: rgba(255, 255, 255, 0.48);
@@ -754,6 +1024,7 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   cursor: pointer;
+  flex-shrink: 0;
   transition:
     color var(--aj-dur-hover, 160ms) var(--aj-ease-standard),
     background-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard);
@@ -783,28 +1054,6 @@ onBeforeUnmount(() => {
   color: var(--aj-ink-2, #5f5a53);
 }
 
-.aj-rail__avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  border: 1px solid rgba(201, 168, 106, 0.45);
-  background-color: #35363a;
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 600;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition:
-    background-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard),
-    border-color var(--aj-dur-hover, 160ms) var(--aj-ease-standard);
-}
-
-.aj-rail__avatar:hover {
-  background-color: #45474c;
-  border-color: var(--aj-champagne, #c9a86a);
-}
-
 /* Right Main Column */
 .aj-shell__body {
   flex: 1;
@@ -818,7 +1067,7 @@ onBeforeUnmount(() => {
   top: 0;
   z-index: 30;
   min-height: var(--aj-topbar-h, 64px);
-  padding: 10px 36px;
+  padding: 10px 28px;
   background-color: var(--aj-canvas, #eceae6);
   border-bottom: 1px solid var(--aj-line, #e6e3de);
   display: flex;
@@ -1088,11 +1337,24 @@ onBeforeUnmount(() => {
 /* ⌘K Quick Jump List */
 .cmdk-list {
   margin-top: 14px;
-  max-height: 360px;
+  max-height: 380px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 10px;
+}
+
+.cmdk-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cmdk-group__label {
+  padding: 4px 12px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--aj-ink-3, #78736b);
 }
 
 .cmdk-item {

@@ -213,7 +213,7 @@ const importTemplateColumns = computed<string[]>(() => {
 
 // 全宽 5~6 列舒展主表（总宽 <= 930px，1440px 视口零横向裁切；unit_cost_price 按 RULE-036 物理裁剪）
 const tableColumns = computed<SmartBizTableColumn[]>(() => [
-  { prop: 'spu_code', label: '款式', minWidth: 196, slotName: 'spuGarment' },
+  { prop: 'spu_code', label: '款式', minWidth: 184, slotName: 'spuGarment' },
   { prop: 'exec_standard', label: '执行标准与规格', minWidth: 152, slotName: 'execStandard' },
   {
     prop: 'unit_cost_price',
@@ -925,7 +925,14 @@ defineExpose({
         </template>
 
         <template #actions>
-          <el-table-column label="流转与操作" width="256" fixed="right" align="right">
+          <el-table-column
+            label="流转与操作"
+            width="268"
+            fixed="right"
+            align="right"
+            class-name="pm-actions-col"
+            :show-overflow-tooltip="false"
+          >
             <template #default="{ row }">
               <div class="row-actions">
                 <button
@@ -1544,6 +1551,11 @@ defineExpose({
 .row-actions :deep(.el-button.is-text) {
   padding: 4px 8px;
   min-height: 28px;
+}
+
+:deep(.pm-actions-col .cell) {
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .pm-pagination {

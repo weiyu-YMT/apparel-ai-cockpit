@@ -12,17 +12,35 @@ export interface TierVisualProfile {
   guidanceText: string
 }
 
+export const NAV_CATEGORY_ORDER = [
+  '总览与督办',
+  '运营',
+  '商品',
+  '采购',
+  '设计',
+  '客服',
+  '系统运维',
+] as const
+
+export type NavCategory = (typeof NAV_CATEGORY_ORDER)[number]
+
 export interface NavMenuItem {
   key: string
   title: string
+  navLabel: string
   path: string
   pageId: string
-  group: string
+  group: NavCategory
   tiers: WorkbenchTier[]
   permCode?: string | string[]
   description: string
   badge?: string
   status?: 'live' | 'upcoming'
+}
+
+export interface NavMenuGroup {
+  group: NavCategory
+  items: NavMenuItem[]
 }
 
 export const TIER_PROFILES: Record<WorkbenchTier, TierVisualProfile> = {
@@ -73,37 +91,29 @@ export const TIER_PROFILES: Record<WorkbenchTier, TierVisualProfile> = {
 }
 
 /**
- * 动态业务导航菜单清单（按层级与权限码实时裁剪；业务角色隐藏基础设施自检）
+ * 按「总览与督办 / 运营 / 商品 / 采购 / 设计 / 客服 / 系统运维」分组的业务导航菜单清单
  */
 export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
+  // 1. 总览与督办
   {
     key: 'cockpit',
     title: '总经理驾驶舱',
+    navLabel: '总经理驾驶舱',
     path: '/cockpit',
     pageId: 'PAGE-001',
-    group: '经营与督办中枢',
+    group: '总览与督办',
     tiers: ['GM', 'MGMT'],
     permCode: 'cockpit:overview:read',
     description: '五部门闭环进度、四渠道销售达成与红灯置顶异常督办',
     status: 'live',
   },
   {
-    key: 'alerts-center',
-    title: '异常督办中心',
-    path: '/alerts',
-    pageId: 'PAGE-003',
-    group: '经营与督办中枢',
-    tiers: ['GM', 'MGMT', 'EMP'],
-    permCode: 'cockpit:alerts:read',
-    description: '高风险红灯当日督办、整改前后凭证留痕与主管合规双签消警',
-    status: 'live',
-  },
-  {
     key: 'reports',
     title: '经营汇总报表',
+    navLabel: '经营汇总报表',
     path: '/reports',
     pageId: 'PAGE-002',
-    group: '经营与督办中枢',
+    group: '总览与督办',
     tiers: ['GM', 'MGMT', 'EMP'],
     permCode: [
       'reports:sales:read',
@@ -115,11 +125,76 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
     status: 'live',
   },
   {
+    key: 'alerts-center',
+    title: '异常督办中心',
+    navLabel: '异常督办中心',
+    path: '/alerts',
+    pageId: 'PAGE-003',
+    group: '总览与督办',
+    tiers: ['GM', 'MGMT', 'EMP'],
+    permCode: 'cockpit:alerts:read',
+    description: '高风险红灯当日督办、整改前后凭证留痕与主管合规双签消警',
+    status: 'live',
+  },
+
+  // 2. 运营
+  {
+    key: 'listings-pipeline',
+    title: '四渠道上架流水线',
+    navLabel: '四渠道上架',
+    path: '/listings/pipeline',
+    pageId: 'PAGE-009',
+    group: '运营',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: 'ops:listing:read',
+    description: '天猫、抖音、视频号、小红书上架草稿生成与前置质检拦截',
+    status: 'live',
+  },
+  {
+    key: 'risk-compliance',
+    title: '价格与合规风控',
+    navLabel: '价格与合规',
+    path: '/risk/compliance',
+    pageId: 'PAGE-010',
+    group: '运营',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: ['ops:patrol:scan', 'ops:price:read', 'visual:banner:patrol'],
+    description: '价格底线监控、在售链接与首页海报巡检、直播话术合规检测',
+    status: 'live',
+  },
+  {
+    key: 'inventory-orders',
+    title: '库存与履约监控',
+    navLabel: '库存与订单',
+    path: '/ops/inventory-orders',
+    pageId: 'PAGE-011',
+    group: '运营',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: ['ops:inventory:read', 'ops:orders:read'],
+    description: '四渠道可售库存分配、待发超时催办与高退货原因归因',
+    status: 'live',
+  },
+  {
+    key: 'ops-insight-progress',
+    title: '评价洞察与知识库',
+    navLabel: '评价与知识库',
+    path: '/ops/insight-progress',
+    pageId: 'PAGE-012',
+    group: '运营',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: ['ops:reviews:analyze', 'ops:reviews:read', 'ops:knowledge:write'],
+    description: '脱敏买家评价情感聚类、竞品差评对标、知识沉淀与周月汇报',
+    status: 'live',
+  },
+
+  // 3. 商品
+  {
     key: 'products',
     title: '商品主档',
+    navLabel: '商品主档',
     path: '/products/master',
     pageId: 'PAGE-004',
-    group: '商品与供应链',
+    group: '商品',
     tiers: ['EMP', 'MGMT', 'GM'],
     permCode: 'product:spu:read',
     description: '款式尺码与价格台账、分部位洗唛成分核验与 ERP 同步',
@@ -128,20 +203,48 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
   {
     key: 'live-schedules',
     title: '直播排期与准入',
+    navLabel: '直播排期',
     path: '/live-schedules',
     pageId: 'PAGE-005',
-    group: '商品与供应链',
+    group: '商品',
     tiers: ['EMP', 'MGMT', 'GM'],
     permCode: 'product:live:read',
     description: '直播场次资料齐套审核、产能负荷核验与播后追单衔接',
     status: 'live',
   },
   {
+    key: 'samples',
+    title: '样衣借还台账',
+    navLabel: '样衣借还',
+    path: '/samples',
+    pageId: 'PAGE-007',
+    group: '商品',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: 'product:sample:read',
+    description: '样衣在库状态追踪、扫码枪与企微秒借秒还及逾期预警',
+    status: 'live',
+  },
+
+  // 4. 采购
+  {
+    key: 'procurement',
+    title: '采购与入库对账',
+    navLabel: '采购与对账',
+    path: '/procurement/workbench',
+    pageId: 'PAGE-013',
+    group: '采购',
+    tiers: ['EMP', 'MGMT', 'GM'],
+    permCode: ['proc:po:read', 'proc:inbound:reconcile', 'proc:live_tier:collab'],
+    description: '播后追单尺码测算、历史比价与产能核实、交期与入库对账',
+    status: 'live',
+  },
+  {
     key: 'suppliers',
     title: '供应商与双签',
+    navLabel: '供应商管理',
     path: '/suppliers',
     pageId: 'PAGE-006',
-    group: '商品与供应链',
+    group: '采购',
     tiers: ['EMP', 'MGMT', 'GM'],
     permCode: [
       'supplier:profile:read',
@@ -152,89 +255,29 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
     description: '供应商准入资质完整率、履约异常台账与重大事项串行双签',
     status: 'live',
   },
-  {
-    key: 'samples',
-    title: '样衣借还台账',
-    path: '/samples',
-    pageId: 'PAGE-007',
-    group: '商品与供应链',
-    tiers: ['EMP', 'MGMT', 'GM'],
-    permCode: 'product:sample:read',
-    description: '样衣在库状态追踪、扫码枪与企微秒借秒还及逾期预警',
-    status: 'live',
-  },
+
+  // 5. 设计
   {
     key: 'visual-packages',
     title: '视觉保真工作室',
+    navLabel: '视觉与白底图',
     path: '/visual/packages',
     pageId: 'PAGE-008',
-    group: '视觉与多渠道运营',
+    group: '设计',
     tiers: ['EMP', 'MGMT', 'GM'],
     permCode: 'visual:package:read',
     description: '白底图色差叠影核验、五槽位视觉素材齐套库与四平台裁切',
     status: 'live',
   },
-  {
-    key: 'listings-pipeline',
-    title: '四渠道上架流水线',
-    path: '/listings/pipeline',
-    pageId: 'PAGE-009',
-    group: '视觉与多渠道运营',
-    tiers: ['EMP', 'MGMT', 'GM'],
-    permCode: 'ops:listing:read',
-    description: '天猫、抖音、视频号、小红书上架草稿生成与前置质检拦截',
-    status: 'live',
-  },
-  {
-    key: 'risk-compliance',
-    title: '价格与合规风控',
-    path: '/risk/compliance',
-    pageId: 'PAGE-010',
-    group: '风控与合规巡检',
-    tiers: ['EMP', 'MGMT', 'GM'],
-    permCode: ['ops:patrol:scan', 'ops:price:read', 'visual:banner:patrol'],
-    description: '价格底线监控、在售链接与首页海报巡检、直播话术合规检测',
-    status: 'live',
-  },
-  {
-    key: 'inventory-orders',
-    title: '库存与履约监控',
-    path: '/ops/inventory-orders',
-    pageId: 'PAGE-011',
-    group: '视觉与多渠道运营',
-    tiers: ['EMP', 'MGMT', 'GM'],
-    permCode: ['ops:inventory:read', 'ops:orders:read'],
-    description: '四渠道可售库存分配、待发超时催办与高退货原因归因',
-    status: 'live',
-  },
-  {
-    key: 'ops-insight-progress',
-    title: '评价洞察与知识库',
-    path: '/ops/insight-progress',
-    pageId: 'PAGE-012',
-    group: '视觉与多渠道运营',
-    tiers: ['EMP', 'MGMT', 'GM'],
-    permCode: ['ops:reviews:analyze', 'ops:reviews:read', 'ops:knowledge:write'],
-    description: '脱敏买家评价情感聚类、竞品差评对标、知识沉淀与周月汇报',
-    status: 'live',
-  },
-  {
-    key: 'procurement',
-    title: '采购与入库对账',
-    path: '/procurement/workbench',
-    pageId: 'PAGE-013',
-    group: '商品与供应链',
-    tiers: ['EMP', 'MGMT', 'GM'],
-    permCode: ['proc:po:read', 'proc:inbound:reconcile', 'proc:live_tier:collab'],
-    description: '播后追单尺码测算、历史比价与产能核实、交期与入库对账',
-    status: 'live',
-  },
+
+  // 6. 客服
   {
     key: 'cs-assistant',
     title: '客服智能工作台',
+    navLabel: '客服工作台',
     path: '/cs/assistant',
     pageId: 'PAGE-014',
-    group: '客服与品控',
+    group: '客服',
     tiers: ['EMP', 'MGMT', 'GM'],
     permCode: [
       'cs:assistant:use',
@@ -245,12 +288,15 @@ export const WORKBENCH_NAV_ITEMS: readonly NavMenuItem[] = [
     description: '款号与以图搜款一线秒查、标准话术复用与次品仓管品控闭环',
     status: 'live',
   },
+
+  // 7. 系统运维（仅 ADMIN 可见）
   {
     key: 'system-health',
     title: '基础设施连通自检',
+    navLabel: '基础设施检查',
     path: '/system-health',
     pageId: 'SYS-HEALTH',
-    group: '系统运维与诊断',
+    group: '系统运维',
     tiers: ['ADMIN'],
     permCode: 'sys:health:read',
     description: '数据库、缓存队列与双桶对象存储实时连通健康检查',
@@ -326,7 +372,7 @@ export function formatUserIdentitySubtitle(user: AuthMeData | null): string {
 
 /**
  * 纯权限驱动导航菜单：按当前登录用户的实际 perm_codes 裁剪业务入口，
- * 无需手动切换“总经理层/管理检查层/员工执行层”；基础设施自检仅对系统管理员展示。
+ * 基础设施自检仅对系统管理员展示。
  */
 export function getPermittedNavItems(
   user: AuthMeData | null,
@@ -347,6 +393,29 @@ export function getPermittedNavItems(
     }
     return true
   })
+}
+
+/**
+ * 按 NAV_CATEGORY_ORDER 对已授权导航项分组，严格过滤空分组。
+ */
+export function groupNavItemsByCategory(items: readonly NavMenuItem[]): NavMenuGroup[] {
+  const bucket = new Map<NavCategory, NavMenuItem[]>()
+  for (const item of items) {
+    const list = bucket.get(item.group)
+    if (list) {
+      list.push(item)
+    } else {
+      bucket.set(item.group, [item])
+    }
+  }
+  const result: NavMenuGroup[] = []
+  for (const category of NAV_CATEGORY_ORDER) {
+    const groupItems = bucket.get(category)
+    if (groupItems && groupItems.length > 0) {
+      result.push({ group: category, items: groupItems })
+    }
+  }
+  return result
 }
 
 /**
@@ -373,17 +442,14 @@ export function resolveUserDefaultHome(
   const dept = (user.dept_code || '').trim().toUpperCase()
   const effectiveTier: WorkbenchTier = tier ?? user.tier_level ?? 'EMP'
 
-  // 1. 系统管理员 / ADMIN 层级 -> 基础设施连通自检
   if (effectiveTier === 'ADMIN' || roleSet.has('ROLE_SYS_ADMIN')) {
     return '/system-health'
   }
 
-  // 2. 总经理视角 -> 总经理驾驶舱
   if (effectiveTier === 'GM' && hasPerm('cockpit:overview:read')) {
     return '/cockpit'
   }
 
-  // 3. 总经理切换至管理/执行视角时直达异常督办或对应层级首个非驾驶舱业务页
   if (roleSet.has('ROLE_GM') && effectiveTier !== 'GM') {
     if (hasPerm('cockpit:alerts:read')) {
       return '/alerts'
@@ -395,13 +461,10 @@ export function resolveUserDefaultHome(
     }
   }
 
-  // 4. 按岗位角色与部门直达各自核心业务主页
-  // 4a. 视觉设计师 / 视觉组 -> 视觉保真工作室
   if ((roleSet.has('ROLE_DESIGNER') || dept === 'VISUAL') && hasPerm('visual:package:read')) {
     return '/visual/packages'
   }
 
-  // 4b. 一线客服 / 后道仓管 -> 客服智能工作台
   if (
     (roleSet.has('ROLE_CS_SPEC') ||
       roleSet.has('ROLE_CS_AGENT') ||
@@ -418,7 +481,6 @@ export function resolveUserDefaultHome(
     return '/cs/assistant'
   }
 
-  // 4c. 采购专员 / 采购组 -> 采购与入库对账
   if (
     (roleSet.has('ROLE_PROC_SPEC') || dept === 'PROC') &&
     hasPerm(['proc:po:read', 'proc:inbound:reconcile', 'proc:live_tier:collab'])
@@ -426,7 +488,6 @@ export function resolveUserDefaultHome(
     return '/procurement/workbench'
   }
 
-  // 4d. 商品专员 / 商品组 -> 商品主档
   if (
     (roleSet.has('ROLE_MERCH_SPEC') || roleSet.has('ROLE_PROD_SPEC') || dept === 'PROD') &&
     hasPerm('product:spu:read')
@@ -434,7 +495,6 @@ export function resolveUserDefaultHome(
     return '/products/master'
   }
 
-  // 4e. 合规专员 -> 价格与合规风控
   if (
     roleSet.has('ROLE_COMPLIANCE') &&
     hasPerm(['ops:patrol:scan', 'ops:price:read', 'visual:banner:patrol'])
@@ -442,7 +502,6 @@ export function resolveUserDefaultHome(
     return '/risk/compliance'
   }
 
-  // 4f. 运营岗位 / 运营组 -> 四渠道上架 -> 库存监控 -> 经营报表 -> 异常督办
   if (roleSet.has('ROLE_OPS_SPEC') || roleSet.has('ROLE_OPS_CHANNEL') || dept === 'OPS') {
     if (hasPerm('ops:listing:read')) {
       return '/listings/pipeline'
@@ -465,7 +524,6 @@ export function resolveUserDefaultHome(
     }
   }
 
-  // 5. 通用已授权业务页兜底
   if (hasPerm('cockpit:alerts:read')) {
     return '/alerts'
   }

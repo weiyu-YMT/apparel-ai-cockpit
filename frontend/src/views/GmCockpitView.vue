@@ -623,7 +623,7 @@ onMounted(() => {
           data-testid="dept-matrix-table"
           @row-click="handleSelectDeptRow"
         >
-          <el-table-column prop="dept_name" label="部门" min-width="140">
+          <el-table-column prop="dept_name" label="部门" min-width="128">
             <template #default="{ row }">
               <div class="dept-cell" :data-testid="`matrix-dept-${row.dept_code}`">
                 <span :class="{ 'dept-name--total': row.is_total_row }">{{ row.dept_name }}</span>
@@ -632,7 +632,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column prop="total_cnt" label="协同项" width="88" align="right">
+          <el-table-column prop="total_cnt" label="协同项" width="80" align="right">
             <template #default="{ row }">
               <span
                 class="aj-num"
@@ -644,7 +644,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column prop="high_risk_rule_cnt" label="高风险项" width="96" align="center">
+          <el-table-column prop="high_risk_rule_cnt" label="高风险项" width="92" align="center">
             <template #default="{ row }">
               <span
                 v-if="row.high_risk_rule_cnt > 0"
@@ -657,7 +657,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="未闭环分布" min-width="180">
+          <el-table-column label="未闭环分布" min-width="168">
             <template #default="{ row }">
               <div class="risk-stack-cell">
                 <div class="risk-meta-line aj-num">
@@ -699,7 +699,13 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="7日闭环率" width="144" align="right">
+          <el-table-column
+            label="7日闭环率"
+            min-width="164"
+            align="right"
+            class-name="trend-col"
+            :show-overflow-tooltip="false"
+          >
             <template #default="{ row }">
               <div class="trend-cell">
                 <AjSparkline
@@ -1056,13 +1062,19 @@ onMounted(() => {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  white-space: nowrap;
 }
 
 .trend-pct {
   font-size: 13px;
   font-weight: 500;
   color: var(--aj-ink);
-  min-width: 44px;
+  min-width: 46px;
+}
+
+:deep(.trend-col .cell) {
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .cockpit-chart-card {

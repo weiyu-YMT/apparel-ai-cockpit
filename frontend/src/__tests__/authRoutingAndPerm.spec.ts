@@ -596,4 +596,111 @@ describe('角色直达业务主页路由、遗留 /workbench/* 重定向、403 �
     expect(autoSpy).toHaveBeenCalledTimes(1)
     expect(router.currentRoute.value.name).toBe('Login')
   })
+
+  it('侧边栏默认展开展示 6 大业务分类与中文菜单名，按角色自动裁剪空分组，并支持折叠切换', async () => {
+    const activePinia = createPinia()
+    setActivePinia(activePinia)
+    const authStore = useAuthStore()
+
+    const fullGmUser = makeUser({
+      username: 'gm',
+      name: '林总',
+      dept_code: 'GM',
+      dept_name: '总经办',
+      tier_level: 'GM',
+      available_tiers: ['GM', 'MGMT', 'EMP'],
+      roles: ['ROLE_GM'],
+      perm_codes: [
+        'cockpit:overview:read',
+        'reports:sales:read',
+        'cockpit:alerts:read',
+        'ops:listing:read',
+        'ops:patrol:scan',
+        'ops:inventory:read',
+        'ops:reviews:read',
+        'product:spu:read',
+        'product:live:read',
+        'product:sample:read',
+        'proc:po:read',
+        'supplier:profile:read',
+        'visual:package:read',
+        'cs:assistant:use',
+      ],
+      mask_cost_price: false,
+    })
+    authStore.setToken('gm-full-token')
+    authStore.setUser(fullGmUser)
+
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/cockpit')
+    await router.isReady()
+
+    const wrapper = mount(WorkbenchLayout, {
+      global: {
+        stubs: {
+          RouterView: { template: '<div data-testid="stub-router-view" />' },
+        },
+        plugins: [
+          activePinia,
+          router,
+          ElementPlus,
+          {
+            install(app) {
+              registerDirectives(app)
+            },
+          },
+        ],
+      },
+    })
+
+    // 1. GM 默认展开态展示全部 6 大业务分组与中文标签（无系统运维分组）
+    const sidebar = wrapper.find('[data-testid="workbench-sidebar"]')
+    expect(sidebar.classes()).not.toContain('is-collapsed')
+    for (const group of ['总览与督办', '运营', '商品', '采购', '设计', '客服']) {
+      expect(sidebar.find(`[data-testid="nav-group-${group}"]`).exists()).toBe(true)
+    }
+    expect(sidebar.find('[data-testid="nav-group-系统运维"]').exists()).toBe(false)
+    expect(sidebar.find('[data-testid="nav-item-cockpit"]').text()).toContain('总经理驾驶舱')
+    expect(sidebar.find('[data-testid="nav-item-listings-pipeline"]').text()).toContain('四渠道上架')
+    expect(sidebar.find('[data-testid="nav-item-products"]').text()).toContain('商品主档')
+    expect(sidebar.find('[data-testid="nav-item-procurement"]').text()).toContain('采购与对账')
+    expect(sidebar.find('[data-testid="nav-item-visual-packages"]').text()).toContain('视觉与白底图')
+    expect(sidebar.find('[data-testid="nav-item-cs-assistant"]').text()).toContain('客服工作台')
+
+    // 2. 点击折叠按钮 -> 切换为 68px 图标态，隐藏分组标题与文字标签；再点击恢复展开
+    await sidebar.find('[data-testid="rail-collapse-toggle"]').trigger('click')
+    await nextTick()
+    expect(sidebar.classes()).toContain('is-collapsed')
+    expect(sidebar.find('[data-testid="nav-group-运营"]').exists()).toBe(false)
+    expect(sidebar.find('.aj-rail__label').exists()).toBe(false)
+
+    await sidebar.find('[data-testid="rail-collapse-toggle"]').trigger('click')
+    await nextTick()
+    expect(sidebar.classes()).not.toContain('is-collapsed')
+    expect(sidebar.find('[data-testid="nav-group-运营"]').exists()).toBe(true)
+    expect(sidebar.find('.aj-rail__label').exists()).toBe(true)
+
+    // 3. 切换为视觉设计师 -> 仅渲染有权限的非空分组（总览与督办 / 设计），空分组自动隐藏
+    authStore.setUser(
+      makeUser({
+        username: 'designer',
+        name: '许设计师',
+        dept_code: 'VISUAL',
+        dept_name: '视觉组',
+        tier_level: 'EMP',
+        available_tiers: ['EMP'],
+        roles: ['ROLE_DESIGNER'],
+        perm_codes: ['cockpit:alerts:read', 'visual:package:read'],
+      }),
+    )
+    await nextTick()
+    expect(sidebar.find('[data-testid="nav-group-总览与督办"]').exists()).toBe(true)
+    expect(sidebar.find('[data-testid="nav-group-设计"]').exists()).toBe(true)
+    expect(sidebar.find('[data-testid="nav-group-运营"]').exists()).toBe(false)
+    expect(sidebar.find('[data-testid="nav-group-商品"]').exists()).toBe(false)
+    expect(sidebar.find('[data-testid="nav-group-采购"]').exists()).toBe(false)
+    expect(sidebar.find('[data-testid="nav-group-客服"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
 })
